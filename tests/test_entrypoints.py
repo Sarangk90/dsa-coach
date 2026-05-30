@@ -13,6 +13,24 @@ import pytest
 import coach
 from dsa_coach import main as package_main
 
+PROJECT_ROOT = str(Path(coach.__file__).resolve().parent)
+
+
+def _assert_project_root_on_pythonpath(env: dict | None) -> None:
+    """The streamlit subprocess must be able to import the dsa_coach package.
+
+    Streamlit sets sys.path[0] to the script's own folder, so the project root
+    has to be propagated explicitly via PYTHONPATH; otherwise importing
+    ``dsa_coach`` fails (e.g. after the project folder is renamed and the
+    editable-install path goes stale).
+    """
+    assert env is not None, "subprocess must receive an explicit environment"
+    pythonpath = env.get("PYTHONPATH", "")
+    entries = pythonpath.split(os.pathsep)
+    assert PROJECT_ROOT in entries, (
+        f"project root {PROJECT_ROOT!r} not on PYTHONPATH {pythonpath!r}"
+    )
+
 
 def test_package_main_help_prints_usage(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["dsa-coach", "--help"])
@@ -176,13 +194,14 @@ def test_cmd_dashboard_daemon_mode_starts_process_and_writes_pid(
 
     popen_calls = []
 
-    def fake_popen(cmd, stdout=None, stderr=None, start_new_session=False):
+    def fake_popen(cmd, stdout=None, stderr=None, start_new_session=False, env=None):
         popen_calls.append(
             {
                 "cmd": cmd,
                 "stdout": stdout,
                 "stderr": stderr,
                 "start_new_session": start_new_session,
+                "env": env,
             }
         )
         return FakeProcess()
@@ -202,14 +221,15 @@ def test_cmd_dashboard_daemon_mode_starts_process_and_writes_pid(
     assert popen_calls
     assert popen_calls[0]["cmd"][0:2] == ["streamlit", "run"]
     assert popen_calls[0]["cmd"][2].endswith("dsa_coach/web/dashboard.py")
+    _assert_project_root_on_pythonpath(popen_calls[0]["env"])
 
 
 def test_cmd_dashboard_foreground_mode_runs_streamlit(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     run_calls = []
 
-    def fake_run(cmd):
-        run_calls.append(cmd)
+    def fake_run(cmd, env=None):
+        run_calls.append({"cmd": cmd, "env": env})
         return types.SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -219,6 +239,7 @@ def test_cmd_dashboard_foreground_mode_runs_streamlit(monkeypatch, tmp_path, cap
     out = capsys.readouterr().out
     assert "Starting dashboard at http://localhost:8501" in out
     assert run_calls
-    assert run_calls[0][0:2] == ["streamlit", "run"]
-    assert run_calls[0][2].endswith("dsa_coach/web/dashboard.py")
-    assert run_calls[0][-2:] == ["--server.port", "8501"]
+    assert run_calls[0]["cmd"][0:2] == ["streamlit", "run"]
+    assert run_calls[0]["cmd"][2].endswith("dsa_coach/web/dashboard.py")
+    assert run_calls[0]["cmd"][-2:] == ["--server.port", "8501"]
+    _assert_project_root_on_pythonpath(run_calls[0]["env"])

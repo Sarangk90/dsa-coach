@@ -50,7 +50,21 @@ def cmd_dashboard(daemon: bool = False, stop: bool = False) -> None:
         except ProcessLookupError:
             pid_file.unlink()
 
-    dashboard_path = Path(__file__).parent / "dsa_coach" / "web" / "dashboard.py"
+    project_root = Path(__file__).parent
+    dashboard_path = project_root / "dsa_coach" / "web" / "dashboard.py"
+
+    # Streamlit runs the script with sys.path[0] set to the script's own folder,
+    # not the project root, so the `dsa_coach` package would not be importable
+    # unless it happens to be installed. Put the project root on PYTHONPATH so the
+    # dashboard works regardless of install state (e.g. a stale editable install
+    # after the project folder is renamed).
+    env = os.environ.copy()
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{project_root}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else str(project_root)
+    )
 
     if daemon:
         with log_file.open("w") as log:
@@ -59,6 +73,7 @@ def cmd_dashboard(daemon: bool = False, stop: bool = False) -> None:
                 stdout=log,
                 stderr=log,
                 start_new_session=True,
+                env=env,
             )
         pid_file.write_text(str(proc.pid))
         print(f"Dashboard started in background (PID {proc.pid})")
@@ -69,7 +84,8 @@ def cmd_dashboard(daemon: bool = False, stop: bool = False) -> None:
         print("Starting dashboard at http://localhost:8501")
         print("Press Ctrl+C to stop")
         subprocess.run(
-            ["streamlit", "run", str(dashboard_path), "--server.port", "8501"]
+            ["streamlit", "run", str(dashboard_path), "--server.port", "8501"],
+            env=env,
         )
 
 
