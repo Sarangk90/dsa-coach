@@ -11,6 +11,11 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dsa_coach.domain.readiness import (
+    classify_review_urgency,
+    compute_readiness,
+    review_due_date,
+)
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.storage.sync import SyncDatabase
 
@@ -351,6 +356,43 @@ def get_due_reviews_data(db: SyncDatabase, user_id: str = "default") -> list[dic
     return result
 
 
+def get_countdown(db: SyncDatabase, user_id: str = "default") -> dict | None:
+    """Days remaining until the interview, or None if no date is set."""
+    iso = db.get_interview_date(user_id)
+    if not iso:
+        return None
+    interview = date.fromisoformat(iso)
+    days_left = (interview - date.today()).days
+    return {"interview_date": iso, "days_left": days_left}
+
+
+def get_review_queue(
+    db: SyncDatabase, user_id: str = "default"
+) -> dict[str, list[dict]]:
+    """All completed problems bucketed by review urgency.
+
+    Uses the same classifier as the matrix row dots, so the two never disagree.
+    """
+    today = date.today()
+    buckets: dict[str, list[dict]] = {"overdue": [], "due_today": [], "upcoming": []}
+    for c in db.get_completed_quests(user_id):
+        due = review_due_date(c.completed_at, c.last_reviewed, c.next_review_in)
+        urgency = classify_review_urgency(due, today)
+        buckets[urgency].append(
+            {
+                "quest_id": c.quest_id,
+                "pattern_id": c.pattern_id,
+                "due_date": due.isoformat(),
+                "days_overdue": (today - due).days,
+                "review_count": c.review_count,
+            }
+        )
+    buckets["overdue"].sort(key=lambda r: r["days_overdue"], reverse=True)
+    buckets["due_today"].sort(key=lambda r: r["quest_id"])
+    buckets["upcoming"].sort(key=lambda r: r["due_date"])
+    return buckets
+
+
 def get_dashboard_data(user_id: str = "default") -> dict:
     """Main aggregator function that returns all dashboard data."""
     with SyncDatabase() as db:
@@ -366,6 +408,21 @@ def get_dashboard_data(user_id: str = "default") -> dict:
         total_slice_problems = sum(s["total"] for s in slices)
         total_slice_completed = sum(s["completed"] for s in slices)
 
+        # Command Center derived data
+        countdown = get_countdown(db, user_id)
+        review_queue = get_review_queue(db, user_id)
+        slice_fractions = [
+            (s["completed"] / s["total"]) if s["total"] else 0.0 for s in slices
+        ]
+        mastered_fraction = (
+            sum(1 for p in patterns if p["mastered"]) / len(patterns)
+            if patterns
+            else 0.0
+        )
+        readiness_estimate = compute_readiness(
+            slice_fractions, mastered_fraction, len(review_queue["overdue"])
+        )
+
         return {
             "foundation": foundation,
             "slices": slices,
@@ -376,6 +433,9 @@ def get_dashboard_data(user_id: str = "default") -> dict:
             "streak": streak,
             "total_slice_problems": total_slice_problems,
             "total_slice_completed": total_slice_completed,
+            "countdown": countdown,
+            "review_queue": review_queue,
+            "readiness_estimate": readiness_estimate,
         }
 
 

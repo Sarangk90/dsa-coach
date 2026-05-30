@@ -348,6 +348,7 @@ class TestGetDashboardData:
             mock_instance.get_completed_quests.return_value = []
             mock_instance.get_all_pattern_progress.return_value = []
             mock_instance.get_due_reviews.return_value = []
+            mock_instance.get_interview_date.return_value = None
             mock_db_class.return_value = mock_instance
 
             result = get_dashboard_data()
@@ -362,6 +363,9 @@ class TestGetDashboardData:
                 "streak",
                 "total_slice_problems",
                 "total_slice_completed",
+                "countdown",
+                "review_queue",
+                "readiness_estimate",
             ]
             for key in required_keys:
                 assert key in result, f"Missing key: {key}"
