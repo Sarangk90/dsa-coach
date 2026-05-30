@@ -4,6 +4,7 @@ Provides async database operations with automatic migrations.
 The Database class composes domain-specific mixins for a clean public API.
 """
 
+import uuid
 from pathlib import Path
 
 import aiosqlite
@@ -65,6 +66,7 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         # Migration: Add thinking column if it doesn't exist (for existing DBs)
         await self._migrate_add_thinking_column()
         await self._migrate_add_interview_date()
+        await self._migrate_seed_practice_events()
 
     async def _migrate_add_thinking_column(self) -> None:
         """Add thinking and thinking_signature columns to messages table if missing."""
@@ -92,6 +94,66 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
                 "ALTER TABLE user_profiles ADD COLUMN interview_date TEXT"
             )
             await self.conn.commit()
+
+    async def _migrate_seed_practice_events(self) -> None:
+        """One-time backfill of practice_events from quest_completions.
+
+        Idempotent: only seeds when practice_events is empty. Seeds one 'solve'
+        event per completion and one 'review' event for the most recent review
+        (older reviews were never stored). Seeded reviews assume success=1.
+        """
+        async with self.conn.execute(
+            "SELECT COUNT(*) AS n FROM practice_events"
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row["n"] > 0:
+                return
+
+        async with self.conn.execute(
+            """
+            SELECT user_id, quest_id, pattern_id, completed_at, time_minutes,
+                   hints_used, success, review_count, last_reviewed
+            FROM quest_completions
+            """
+        ) as cursor:
+            rows = [dict(r) async for r in cursor]
+
+        for r in rows:
+            await self.conn.execute(
+                """
+                INSERT INTO practice_events
+                    (id, user_id, quest_id, pattern_id, event_type, event_date,
+                     success, time_minutes, hints_used)
+                VALUES (?, ?, ?, ?, 'solve', ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    r["user_id"],
+                    r["quest_id"],
+                    r["pattern_id"],
+                    r["completed_at"],
+                    r["success"],
+                    r["time_minutes"],
+                    r["hints_used"],
+                ),
+            )
+            if r["review_count"] and r["last_reviewed"]:
+                await self.conn.execute(
+                    """
+                    INSERT INTO practice_events
+                        (id, user_id, quest_id, pattern_id, event_type, event_date,
+                         success, time_minutes, hints_used)
+                    VALUES (?, ?, ?, ?, 'review', ?, 1, NULL, 0)
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        r["user_id"],
+                        r["quest_id"],
+                        r["pattern_id"],
+                        r["last_reviewed"],
+                    ),
+                )
+        await self.conn.commit()
 
     async def _migrate_confidence_to_progress(self) -> None:
         """Rename 'confidence' column to 'progress' in pattern_progress table.
