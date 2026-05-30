@@ -27,6 +27,7 @@ class ProfileMixin:
                     quests_completed=row["quests_completed"],
                     created_at=datetime.fromisoformat(row["created_at"]),
                     last_active=datetime.fromisoformat(row["last_active"]),
+                    interview_date=row["interview_date"],
                 )
 
         # Create new profile
@@ -63,5 +64,24 @@ class ProfileMixin:
                 profile.last_active.isoformat(),
                 profile.id,
             ),
+        )
+        await self.conn.commit()
+
+    async def get_interview_date(self, user_id: str = "default") -> str | None:
+        """Return the stored interview date (ISO string) or None."""
+        async with self.conn.execute(
+            "SELECT interview_date FROM user_profiles WHERE id = ?", (user_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return row["interview_date"] if row else None
+
+    async def set_interview_date(
+        self, user_id: str, interview_date: str | None
+    ) -> None:
+        """Set/clear the interview date without touching other profile fields."""
+        await self.get_or_create_profile(user_id)
+        await self.conn.execute(
+            "UPDATE user_profiles SET interview_date = ? WHERE id = ?",
+            (interview_date, user_id),
         )
         await self.conn.commit()

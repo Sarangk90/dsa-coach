@@ -64,6 +64,7 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
 
         # Migration: Add thinking column if it doesn't exist (for existing DBs)
         await self._migrate_add_thinking_column()
+        await self._migrate_add_interview_date()
 
     async def _migrate_add_thinking_column(self) -> None:
         """Add thinking and thinking_signature columns to messages table if missing."""
@@ -81,6 +82,16 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
 
         # Run confidence -> progress migration
         await self._migrate_confidence_to_progress()
+
+    async def _migrate_add_interview_date(self) -> None:
+        """Add nullable interview_date column to user_profiles if missing."""
+        async with self.conn.execute("PRAGMA table_info(user_profiles)") as cursor:
+            columns = [row["name"] async for row in cursor]
+        if "interview_date" not in columns:
+            await self.conn.execute(
+                "ALTER TABLE user_profiles ADD COLUMN interview_date TEXT"
+            )
+            await self.conn.commit()
 
     async def _migrate_confidence_to_progress(self) -> None:
         """Rename 'confidence' column to 'progress' in pattern_progress table.

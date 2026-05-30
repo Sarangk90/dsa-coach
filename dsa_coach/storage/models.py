@@ -57,6 +57,9 @@ class UserProfile(BaseModel):
     quests_completed: int = Field(default=0, description="Total quests completed")
     created_at: datetime = Field(default_factory=datetime.now)
     last_active: datetime = Field(default_factory=datetime.now)
+    interview_date: str | None = Field(
+        default=None, description="Interview date (ISO 'YYYY-MM-DD') for countdown"
+    )
 
 
 class PatternProgress(BaseModel):
