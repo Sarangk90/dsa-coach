@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-# Weights for the three Google-L6 slices in the readiness estimate.
-SLICE_WEIGHTS: tuple[float, float, float] = (0.5, 0.3, 0.2)
+# How much overdue reviews can drag readiness down (retention floors at 1 - this).
+MAX_RETENTION_PENALTY: float = 0.5
 
 
 def review_due_date(
@@ -42,17 +42,23 @@ def pace_needed(remaining: int, days_left: int) -> float | None:
 
 
 def compute_readiness(
-    slice_fractions: list[float],
-    mastered_fraction: float,
+    solved_count: int,
+    total_count: int,
     overdue_count: int,
 ) -> int:
     """Transparent readiness estimate (0-100). Always surfaced as an estimate.
 
-    base = 0.7 * weighted slice coverage + 0.3 * fraction of patterns mastered,
-    minus a small capped penalty for overdue reviews.
+    readiness = coverage * retention, where
+      coverage  = solved_count / total_count   (how much of the curriculum is done)
+      retention = 1 - MAX_RETENTION_PENALTY * (overdue_count / solved_count)
+                  (stale reviews drag it down, but never below the floor)
+
+    Real work always counts: a learner who has solved problems is never 0% just
+    because reviews are overdue.
     """
-    coverage = sum(w * f for w, f in zip(SLICE_WEIGHTS, slice_fractions, strict=False))
-    base = 0.7 * coverage + 0.3 * mastered_fraction
-    penalty = min(overdue_count, 10) * 0.015
-    score = max(0.0, min(1.0, base - penalty))
-    return round(score * 100)
+    if total_count <= 0 or solved_count <= 0:
+        return 0
+    coverage = min(1.0, solved_count / total_count)
+    overdue_ratio = min(1.0, overdue_count / solved_count)
+    retention = 1.0 - MAX_RETENTION_PENALTY * overdue_ratio
+    return round(100 * coverage * retention)

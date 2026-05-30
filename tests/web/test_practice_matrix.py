@@ -40,6 +40,7 @@ def test_matrix_includes_all_problems_and_marks_solve(tmp_path):
     all_rows = [p for pat in matrix["patterns"] for p in pat["problems"]]
     two_sum = next(r for r in all_rows if r["name"].lower().startswith("two sum"))
     today_key = matrix["days"][-1]
+    assert "slice" in two_sum  # slice membership exposed for S1/S2/S3 clarity
     assert two_sum["cells"].get(today_key) == "first"
     # completed today, next review tomorrow -> not yet due -> "ok"
     assert two_sum["status"] == "ok"

@@ -57,20 +57,31 @@ st.markdown(
 
 
 def render_command_center(data: dict):
-    """Decision-first view: countdown + readiness, the review queue, then overview."""
+    """Decision-first view: one metrics row, one review queue, then progress."""
     countdown = data.get("countdown")
-    cols = st.columns(2)
+    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    due_now = len(queue["overdue"]) + len(queue["due_today"])
+
+    cols = st.columns(5)
     with cols[0]:
         st.metric("Interview in", f"{countdown['days_left']}d" if countdown else "—")
     with cols[1]:
         st.metric("Readiness (est.)", f"{data.get('readiness_estimate', 0)}%")
+    with cols[2]:
+        st.metric(
+            "Solved", f"{data.get('solved_total', 0)}/{data.get('total_problems', 0)}"
+        )
+    with cols[3]:
+        st.metric("Reviews due", due_now)
+    with cols[4]:
+        st.metric("Streak", f"{data.get('streak', 0)}d")
 
     if not countdown:
         st.warning(
             "Set your interview date in the Practice Matrix tab to see a countdown."
         )
 
-    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    # Single review queue (traffic-light) — no duplicate "Due Reviews" panel.
     st.markdown("**Today's review queue**")
     overdue, due_today = queue["overdue"], queue["due_today"]
     if not overdue and not due_today:
@@ -82,11 +93,16 @@ def render_command_center(data: dict):
         name = r["quest_id"].replace("_", " ").title()
         st.caption(f"🟠 {name} · {r['pattern_id']} — due today")
 
-    # Existing overview panels (preserved — no regression).
-    render_compact_stats(data)
+    # Slice coverage + what S1/S2/S3 actually mean.
+    st.markdown("**Slice coverage**")
+    st.caption(
+        "Slices group the curriculum by interview priority — S1 Foundation "
+        "(must-have breadth), S2 Expansion, S3 Mastery. X/Y = slice-tagged problems "
+        "solved; each problem's slice is shown in the Practice Matrix."
+    )
     render_slice_progress_compact(data)
+
     render_pattern_table_compact(data)
-    render_due_reviews_compact(data)
     render_activity_compact(data)
 
 
@@ -135,8 +151,12 @@ def render_practice_matrix(data: dict):
         lines.append(f"| | **{pat['pattern_name']}** | {empties} |")
         for prob in pat["problems"]:
             dot = _STATUS_DOT.get(prob["status"], "⬜")
+            slice_num = prob.get("slice", 0)
+            slice_tag = f" `S{slice_num}`" if slice_num else ""
             cells = [_CELL_GLYPH.get(prob["cells"].get(d, ""), "") for d in days]
-            lines.append(f"| {dot} | {prob['name']} | " + " | ".join(cells) + " |")
+            lines.append(
+                f"| {dot} | {prob['name']}{slice_tag} | " + " | ".join(cells) + " |"
+            )
 
     st.markdown("\n".join(lines))
     st.caption(

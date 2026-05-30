@@ -33,15 +33,29 @@ def test_pace_needed():
     assert pace_needed(5, 0) is None
 
 
-def test_compute_readiness_full_coverage_is_100():
-    assert compute_readiness([1.0, 1.0, 1.0], 1.0, 0) == 100
+def test_compute_readiness_zero_when_nothing_solved():
+    assert compute_readiness(0, 90, 0) == 0
 
 
-def test_compute_readiness_partial_coverage():
-    # coverage = 0.5*1 = 0.5; base = 0.7*0.5 = 0.35 -> 35
-    assert compute_readiness([1.0, 0.0, 0.0], 0.0, 0) == 35
+def test_compute_readiness_full_coverage_no_overdue_is_100():
+    assert compute_readiness(90, 90, 0) == 100
 
 
-def test_compute_readiness_overdue_penalty_applies():
-    # base = 1.0; penalty = min(10,10)*0.015 = 0.15 -> 0.85 -> 85
-    assert compute_readiness([1.0, 1.0, 1.0], 1.0, 10) == 85
+def test_compute_readiness_credits_work_even_when_all_overdue():
+    # 26/90 coverage = 0.2889; all overdue -> retention 0.5 -> ~14
+    assert compute_readiness(26, 90, 26) == 14
+
+
+def test_compute_readiness_full_credit_when_no_reviews_overdue():
+    # 26/90 coverage = 0.2889; retention 1.0 -> ~29
+    assert compute_readiness(26, 90, 0) == 29
+
+
+def test_compute_readiness_coverage_caps_at_100():
+    # more solved than counted (legacy ids) still caps at full coverage
+    assert compute_readiness(120, 90, 0) == 100
+
+
+def test_compute_readiness_overdue_ratio_caps_retention_at_half():
+    # overdue can exceed solved (legacy) but retention floors at 0.5
+    assert compute_readiness(10, 100, 50) == 5

@@ -439,6 +439,7 @@ def get_practice_matrix(
         by_pattern[p["pattern_id"]].append(
             {
                 "name": p["problem_name"],
+                "slice": p["slice"],
                 "status": status,
                 "first_solved": first_solved,
                 "cells": cells_by_quest.get(qid, {}),
@@ -474,16 +475,10 @@ def get_dashboard_data(user_id: str = "default") -> dict:
         # Command Center derived data
         countdown = get_countdown(db, user_id)
         review_queue = get_review_queue(db, user_id)
-        slice_fractions = [
-            (s["completed"] / s["total"]) if s["total"] else 0.0 for s in slices
-        ]
-        mastered_fraction = (
-            sum(1 for p in patterns if p["mastered"]) / len(patterns)
-            if patterns
-            else 0.0
-        )
+        solved_total = sum(1 for p in problems if p["status"] == "Done")
+        total_problems = len(problems)
         readiness_estimate = compute_readiness(
-            slice_fractions, mastered_fraction, len(review_queue["overdue"])
+            solved_total, total_problems, len(review_queue["overdue"])
         )
         matrix = get_practice_matrix(db, user_id=user_id)
 
@@ -500,6 +495,8 @@ def get_dashboard_data(user_id: str = "default") -> dict:
             "countdown": countdown,
             "review_queue": review_queue,
             "readiness_estimate": readiness_estimate,
+            "solved_total": solved_total,
+            "total_problems": total_problems,
             "matrix": matrix,
         }
 

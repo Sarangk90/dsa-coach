@@ -367,6 +367,8 @@ class TestGetDashboardData:
                 "countdown",
                 "review_queue",
                 "readiness_estimate",
+                "solved_total",
+                "total_problems",
                 "matrix",
             ]
             for key in required_keys:
