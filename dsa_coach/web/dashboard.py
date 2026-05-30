@@ -374,11 +374,18 @@ def render_activity_compact(data: dict):
         for day in days
     ]
 
+    # Anchor the scale at 0 so empty days render light (not a misleading solid
+    # green block when there has been no recent activity).
+    max_count = max((max(row) for row in z_data), default=0)
     fig = go.Figure(
         data=go.Heatmap(
             z=z_data,
             x=week_labels,
             y=days,
+            zmin=0,
+            zmax=max(1, max_count),
+            xgap=2,
+            ygap=2,
             colorscale=[
                 [0, "#ebedf0"],
                 [0.25, "#9be9a8"],
@@ -391,19 +398,23 @@ def render_activity_compact(data: dict):
         )
     )
     fig.update_layout(
-        height=150, margin={"l": 40, "r": 10, "t": 10, "b": 10}, xaxis={"side": "top"}
+        height=180, margin={"l": 40, "r": 10, "t": 10, "b": 10}, xaxis={"side": "top"}
     )
     st.plotly_chart(fig, use_container_width=True)
+    st.caption("Each cell = a day · darker = more solved · light = none")
+
+    if max_count == 0:
+        st.caption("No problems solved in the last 6 weeks.")
 
     # Projections inline
     remaining = data["total_slice_problems"] - data["total_slice_completed"]
-    if remaining > 0:
+    if remaining > 0 and data["velocity"]["avg_per_week"]:
         weeks_est = estimate_completion_weeks(
             remaining, data["velocity"]["avg_per_week"]
         )
-        st.caption(
-            f"Est. {weeks_est} weeks @ current pace | Best day: {data['velocity']['power_day']}"
-        )
+        best = data["velocity"]["power_day"]
+        suffix = f" | Best day: {best}" if best else ""
+        st.caption(f"Est. {weeks_est} weeks @ current pace{suffix}")
 
 
 def render_problem_table(data: dict):

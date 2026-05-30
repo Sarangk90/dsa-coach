@@ -225,6 +225,30 @@ def test_render_activity_compact_shows_info_when_no_calendar_data(monkeypatch):
     assert fake_st.info_messages == ["No data yet"]
 
 
+def test_render_activity_compact_all_zero_flags_no_recent_activity(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = {
+        "velocity": {
+            "calendar_data": [
+                {"date": "2026-05-29", "count": 0, "weekday": "Fri", "iso_week": 22},
+                {"date": "2026-05-30", "count": 0, "weekday": "Sat", "iso_week": 22},
+            ],
+            "avg_per_week": 0,
+            "power_day": None,
+        },
+        "total_slice_problems": 10,
+        "total_slice_completed": 0,
+    }
+
+    dashboard.render_activity_compact(data)
+
+    # A heatmap is still drawn, but it's clearly labelled as empty (not "all green").
+    assert fake_st.plotly_calls
+    assert "No problems solved in the last 6 weeks." in fake_st.caption_messages
+
+
 def test_render_compact_stats_sets_readiness_metric(monkeypatch):
     fake_st = FakeStreamlit()
     monkeypatch.setattr(dashboard, "st", fake_st)
