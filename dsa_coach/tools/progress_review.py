@@ -136,6 +136,15 @@ async def record_review(
 
     await db.upsert_quest_completion(completion)
 
+    # Append-only practice event (matrix history).
+    await db.add_practice_event(
+        user_id=user_id,
+        quest_id=quest_id,
+        pattern_id=completion.pattern_id,
+        event_type="review",
+        success=success,
+    )
+
     next_review_date = datetime.now() + timedelta(days=completion.next_review_in)
 
     return ToolResult(

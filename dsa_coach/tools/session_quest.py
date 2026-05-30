@@ -361,6 +361,17 @@ async def complete_quest(
     )
     await db.upsert_quest_completion(completion)
 
+    # Append-only practice event (matrix history). Snapshot logic above is untouched.
+    await db.add_practice_event(
+        user_id=user_id,
+        quest_id=quest_id,
+        pattern_id=pattern_id,
+        event_type="solve",
+        success=success,
+        time_minutes=time_minutes,
+        hints_used=hints_used,
+    )
+
     # Get or calculate quests_total for proper progress scaling
     pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
     if pattern_progress and pattern_progress.quests_total > 0:
