@@ -56,11 +56,19 @@ st.markdown(
 )
 
 
+_CARD_HEIGHT = 360
+
+
 def render_command_center(data: dict):
-    """Decision-first view: one metrics row, one review queue, then progress."""
+    """Single-view cockpit: metrics on top, then three side-by-side cards.
+
+    Everything fits above the fold — the long review list is bounded inside a
+    fixed-height, scrollable card instead of pushing the page down.
+    """
     countdown = data.get("countdown")
     queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
-    due_now = len(queue["overdue"]) + len(queue["due_today"])
+    overdue, due_today = queue["overdue"], queue["due_today"]
+    due_now = len(overdue) + len(due_today)
 
     cols = st.columns(5)
     with cols[0]:
@@ -81,29 +89,50 @@ def render_command_center(data: dict):
             "Set your interview date in the Practice Matrix tab to see a countdown."
         )
 
-    # Single review queue (traffic-light) — no duplicate "Due Reviews" panel.
-    st.markdown("**Today's review queue**")
-    overdue, due_today = queue["overdue"], queue["due_today"]
-    if not overdue and not due_today:
-        st.success("Nothing overdue or due today.")
-    for r in overdue:
-        name = r["quest_id"].replace("_", " ").title()
-        st.caption(f"🔴 {name} · {r['pattern_id']} — {r['days_overdue']}d overdue")
-    for r in due_today:
-        name = r["quest_id"].replace("_", " ").title()
-        st.caption(f"🟠 {name} · {r['pattern_id']} — due today")
+    col_rev, col_prog, col_act = st.columns(3)
 
-    # Slice coverage + what S1/S2/S3 actually mean.
-    st.markdown("**Slice coverage**")
-    st.caption(
-        "Slices group the curriculum by interview priority — S1 Foundation "
-        "(must-have breadth), S2 Expansion, S3 Mastery. X/Y = slice-tagged problems "
-        "solved; each problem's slice is shown in the Practice Matrix."
-    )
-    render_slice_progress_compact(data)
+    # --- Card 1: review queue (bounded + scrollable) ---
+    with col_rev, st.container(height=_CARD_HEIGHT, border=True):
+        st.markdown(
+            f"**Review queue** · 🔴 {len(overdue)} overdue · 🟠 {len(due_today)} today"
+        )
+        if not overdue and not due_today:
+            st.success("Nothing overdue or due today — nice.")
+        for r in overdue:
+            name = r["quest_id"].replace("_", " ").title()
+            st.caption(f"🔴 {name} · {r['pattern_id']} — {r['days_overdue']}d overdue")
+        for r in due_today:
+            name = r["quest_id"].replace("_", " ").title()
+            st.caption(f"🟠 {name} · {r['pattern_id']} — due today")
 
-    render_pattern_table_compact(data)
-    render_activity_compact(data)
+    # --- Card 2: slice coverage + what to work on next ---
+    with col_prog, st.container(height=_CARD_HEIGHT, border=True):
+        st.markdown("**Slice coverage**")
+        for s in data.get("slices", []):
+            total = s["total"] or 1
+            st.progress(
+                s["completed"] / total,
+                text=f"S{s['slice']} {s['name']}: {s['completed']}/{s['total']}",
+            )
+        st.caption("S1 Foundation · S2 Expansion · S3 Mastery (slice-tagged problems)")
+        st.markdown("**Focus next**")
+        weak = sorted(data.get("patterns", []), key=lambda p: p["progress"])
+        focus = [p for p in weak if not p.get("mastered", False)][:4]
+        if focus:
+            for p in focus:
+                st.caption(
+                    f"{p['pattern_name']} — {p['completed']}/{p['total']} "
+                    f"({p['progress']}%)"
+                )
+        else:
+            st.caption("All patterns mastered 🎉")
+
+    # --- Card 3: activity ---
+    with col_act, st.container(height=_CARD_HEIGHT, border=True):
+        render_activity_compact(data)
+
+    with st.expander("All patterns", expanded=False):
+        render_pattern_table_compact(data)
 
 
 def render_interview_date_picker():

@@ -31,6 +31,7 @@ class FakeStreamlit:
         self.tab_labels: list[str] = []
         self.date_value = None
         self.warning_messages: list[str] = []
+        self.container_heights: list[object] = []
 
     def columns(self, spec):
         count = spec if isinstance(spec, int) else len(spec)
@@ -39,6 +40,10 @@ class FakeStreamlit:
     def tabs(self, labels):
         self.tab_labels = list(labels)
         return [DummyContext() for _ in labels]
+
+    def container(self, *_args, **kwargs):
+        self.container_heights.append(kwargs.get("height"))
+        return DummyContext()
 
     def date_input(self, *_args, **_kwargs):
         return self.date_value
@@ -241,6 +246,8 @@ def test_render_command_center_shows_readiness_and_overdue(monkeypatch):
     assert readiness and readiness[0][1] == "72%"
     blob = " ".join(fake_st.caption_messages + fake_st.markdown_calls)
     assert "trapping_rain_water" in blob or "Trapping Rain Water" in blob
+    # Single-view: the long review list lives in a fixed-height (scrollable) card.
+    assert any(isinstance(h, int) for h in fake_st.container_heights)
 
 
 def test_render_practice_matrix_emits_markdown(monkeypatch):
