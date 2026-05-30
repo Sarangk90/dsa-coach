@@ -59,6 +59,14 @@ class SyncDatabase:
         """Update user profile."""
         self._run(self._db.update_profile(profile))
 
+    def get_interview_date(self, user_id: str = "default") -> str | None:
+        """Return the stored interview date (ISO string) or None."""
+        return self._run(self._db.get_interview_date(user_id))
+
+    def set_interview_date(self, user_id: str, interview_date: str | None) -> None:
+        """Set/clear the interview date."""
+        self._run(self._db.set_interview_date(user_id, interview_date))
+
     # ==================== Session Operations ====================
 
     def get_latest_session(self, user_id: str = "default") -> Session | None:

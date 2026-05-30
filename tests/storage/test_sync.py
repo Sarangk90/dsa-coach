@@ -123,3 +123,15 @@ def test_sync_database_teaching_and_mistake_tracking(tmp_path):
         recent = db.get_recent_mistakes("u3", limit=5)
         assert len(recent) >= 1
         assert recent[0]["pattern_id"] == "graphs"
+
+
+def test_sync_database_interview_date_roundtrip(tmp_path):
+    db_path = tmp_path / "sync_interview.db"
+
+    with SyncDatabase(db_path) as db:
+        assert db.get_interview_date("u1") is None
+        db.set_interview_date("u1", "2026-06-14")
+        assert db.get_interview_date("u1") == "2026-06-14"
+
+        profile = db.get_or_create_profile("u1")
+        assert profile.interview_date == "2026-06-14"
