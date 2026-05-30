@@ -393,6 +393,69 @@ def get_review_queue(
     return buckets
 
 
+def get_practice_matrix(
+    db: SyncDatabase, window_days: int = 21, user_id: str = "default"
+) -> dict:
+    """Build a problem x day matrix from practice_events.
+
+    Rows = every fast_track curriculum problem (done or not), grouped by pattern.
+    Cells (only within the window) describe the day's event; the row status dot
+    is the current review state, from the same classifier as the review queue.
+    """
+    problems = load_all_problems()
+    events = db.get_practice_events(user_id)
+    completions = {c.quest_id: c for c in db.get_completed_quests(user_id)}
+
+    today = date.today()
+    days = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
+    day_keys = [d.isoformat() for d in days]
+    day_key_set = set(day_keys)
+
+    cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
+    for e in events:
+        d = e.event_date.date().isoformat()
+        if d not in day_key_set:
+            continue
+        if e.event_type == "solve":
+            marker = "first"
+        else:
+            marker = "review_pass" if e.success else "review_fail"
+        cells_by_quest[e.quest_id][d] = marker
+
+    by_pattern: dict[str, list[dict]] = defaultdict(list)
+    for p in problems:
+        qid = p["problem_id"]
+        comp = completions.get(qid)
+        if comp:
+            due = review_due_date(
+                comp.completed_at, comp.last_reviewed, comp.next_review_in
+            )
+            urgency = classify_review_urgency(due, today)
+            status = "ok" if urgency == "upcoming" else urgency
+            first_solved = comp.completed_at.date().isoformat()
+        else:
+            status = "todo"
+            first_solved = None
+        by_pattern[p["pattern_id"]].append(
+            {
+                "name": p["problem_name"],
+                "status": status,
+                "first_solved": first_solved,
+                "cells": cells_by_quest.get(qid, {}),
+            }
+        )
+
+    patterns_out = [
+        {
+            "pattern": pid,
+            "pattern_name": pid.replace("_", " ").title(),
+            "problems": probs,
+        }
+        for pid, probs in by_pattern.items()
+    ]
+    return {"days": day_keys, "patterns": patterns_out}
+
+
 def get_dashboard_data(user_id: str = "default") -> dict:
     """Main aggregator function that returns all dashboard data."""
     with SyncDatabase() as db:
@@ -422,6 +485,7 @@ def get_dashboard_data(user_id: str = "default") -> dict:
         readiness_estimate = compute_readiness(
             slice_fractions, mastered_fraction, len(review_queue["overdue"])
         )
+        matrix = get_practice_matrix(db, user_id=user_id)
 
         return {
             "foundation": foundation,
@@ -436,6 +500,7 @@ def get_dashboard_data(user_id: str = "default") -> dict:
             "countdown": countdown,
             "review_queue": review_queue,
             "readiness_estimate": readiness_estimate,
+            "matrix": matrix,
         }
 
 
