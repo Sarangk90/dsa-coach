@@ -7,9 +7,9 @@
         "name": "Google L6 Sprint (3-Month)",
         "description": "Comprehensive preparation for Google L6 DSA round with slice-based progression",
         "target_timeline_weeks": "10-12",
-        "total_hours": 120,
-        "total_patterns": 16,
-        "total_problems": 85,
+        "total_hours": 126,
+        "total_patterns": 18,
+        "total_problems": 93,
         "focus": "Google L6 interview patterns with pedagogical ordering",
         "slices": {
           "slice_1": {
@@ -37,6 +37,18 @@
         "total_patterns": 22,
         "total_problems": 280,
         "focus": "Complete coverage with advanced patterns"
+      },
+      "neetcode_150": {
+        "name": "NeetCode 150 (Phase 2 - Depth)",
+        "description": "Additive depth layer after fast_track breadth. Contains only the NeetCode 150 problems NOT already covered by fast_track. Shares problem_id and pattern_id with fast_track so spaced-repetition reviews and completions carry across modes seamlessly (no duplicate tracking).",
+        "prerequisite_mode": "fast_track",
+        "additive": true,
+        "target_timeline_weeks": "6-8",
+        "total_hours": 90,
+        "total_patterns": 17,
+        "additional_problems": 73,
+        "neetcode_total_with_breadth": 150,
+        "focus": "Depth and full pattern coverage to complete the NeetCode 150 after breadth"
       }
     },
     "user_profile": {
@@ -1101,6 +1113,53 @@
                 ]
               }
             ]
+          },
+          {
+            "concept_id": "trees_construction_serialization",
+            "concept_name": "Tree Construction & Serialization",
+            "explanation_goal": "Rebuild trees from traversal orders and encode/decode tree structure",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "trees_construct_from_preorder_inorder",
+                "problem_name": "Construct Binary Tree from Preorder and Inorder Traversal",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Google classic: rebuild a tree from traversal orders using recursion + index map",
+                "solution_approaches": [
+                  "Recursion with preorder pointer + inorder hashmap O(n)",
+                  "Divide and conquer with array slicing O(n^2)"
+                ],
+                "tags": [
+                  "tree",
+                  "recursion",
+                  "construction",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_serialize_deserialize",
+                "problem_name": "Serialize and Deserialize Binary Tree",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/serialize-and-deserialize-binary-tree",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "Google classic: encode/decode a tree via DFS preorder or BFS with null markers",
+                "solution_approaches": [
+                  "Preorder DFS with null markers O(n)",
+                  "BFS level-order with sentinels O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "bfs",
+                  "design",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              }
+            ]
           }
         ],
         "mastery_criteria": {
@@ -1446,6 +1505,33 @@
                   "shortest-path",
                   "google-l6",
                   "slice-3"
+                ]
+              }
+            ]
+          },
+          {
+            "concept_id": "graphs_implicit_graph_bfs",
+            "concept_name": "Implicit-Graph BFS",
+            "explanation_goal": "Model state transitions as a graph and BFS for the shortest transformation",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "graphs_word_ladder",
+                "problem_name": "Word Ladder",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/word-ladder",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "Builds an implicit graph from word transformations; BFS yields the shortest path",
+                "solution_approaches": [
+                  "BFS with wildcard adjacency O(N*L^2)",
+                  "Bidirectional BFS O(N*L^2)"
+                ],
+                "tags": [
+                  "graph",
+                  "bfs",
+                  "string",
+                  "google-core",
+                  "neetcode-150"
                 ]
               }
             ]
@@ -1880,6 +1966,54 @@
                   "dfs",
                   "google-l6",
                   "slice-3"
+                ]
+              }
+            ]
+          },
+          {
+            "concept_id": "dynamic_programming_string_dp",
+            "concept_name": "String DP (Palindromes & Segmentation)",
+            "explanation_goal": "Apply DP to strings: palindromic substructure and dictionary segmentation",
+            "estimated_time_hours": 5,
+            "practice_problems": [
+              {
+                "problem_id": "dynamic_programming_longest_palindromic_substring",
+                "problem_name": "Longest Palindromic Substring",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/longest-palindromic-substring",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Core string technique: expand-around-center / interval DP for palindromes",
+                "solution_approaches": [
+                  "Expand around center O(n^2)",
+                  "Interval DP O(n^2)",
+                  "Manacher's O(n)"
+                ],
+                "tags": [
+                  "string",
+                  "dp",
+                  "palindrome",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_word_break",
+                "problem_name": "Word Break",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/word-break",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Dictionary segmentation DP; frequent Google string + DP question",
+                "solution_approaches": [
+                  "1D DP over prefixes O(n^2)",
+                  "DFS + memoization",
+                  "BFS over indices"
+                ],
+                "tags": [
+                  "string",
+                  "dp",
+                  "segmentation",
+                  "google-core",
+                  "neetcode-150"
                 ]
               }
             ]
@@ -2597,11 +2731,148 @@
                 ]
               }
             ]
+          },
+          {
+            "concept_id": "trie_backtracking_search",
+            "concept_name": "Trie + Backtracking Search",
+            "explanation_goal": "Use a trie to prune DFS/backtracking over a grid or word set",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "trie_word_search_ii",
+                "problem_name": "Word Search II",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/word-search-ii",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "Trie-guided DFS over a grid; combines two core patterns Google likes",
+                "solution_approaches": [
+                  "Build trie of words + grid DFS with pruning",
+                  "Backtracking with hash set (slower)"
+                ],
+                "tags": [
+                  "trie",
+                  "backtracking",
+                  "matrix",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              }
+            ]
           }
         ],
         "mastery_criteria": {
           "can_implement_trie": true,
           "understands_prefix_search": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "stack",
+        "sequence_order": 17,
+        "pattern_name": "Stack Fundamentals",
+        "tier": "must_master",
+        "prerequisites": [
+          "arrays_hashing"
+        ],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 3,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Expression parsing / compilers",
+          "Undo/redo stacks",
+          "Call stack & DFS"
+        ],
+        "concepts": [
+          {
+            "concept_id": "stack_fundamentals",
+            "concept_name": "LIFO & Bracket Matching",
+            "explanation_goal": "Use a stack for matching, nesting, and parsing problems",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "stack_valid_parentheses",
+                "problem_name": "Valid Parentheses",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/valid-parentheses",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Universal warmup: stack-based bracket matching",
+                "solution_approaches": [
+                  "Stack with matching map O(n)"
+                ],
+                "tags": [
+                  "stack",
+                  "string",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "understands_lifo": true,
+          "solved_valid_parentheses": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "bit_manipulation",
+        "sequence_order": 18,
+        "pattern_name": "Bit Manipulation",
+        "tier": "expansion",
+        "prerequisites": [
+          "arrays_hashing"
+        ],
+        "unlocks": [],
+        "importance": "Medium",
+        "estimated_time_hours": 3,
+        "skip_allowed": true,
+        "system_design_connections": [
+          "Bitmasks & feature flags",
+          "Bloom filters",
+          "Compact set representation"
+        ],
+        "concepts": [
+          {
+            "concept_id": "bit_manipulation_xor_tricks",
+            "concept_name": "XOR & Bit Tricks",
+            "explanation_goal": "Use XOR identities and bit operations for O(1)-space tricks",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "bit_manipulation_single_number",
+                "problem_name": "Single Number",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/single-number",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Canonical XOR trick: duplicates cancel, O(1) space",
+                "solution_approaches": [
+                  "XOR accumulate O(n) time O(1) space"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "xor",
+                  "google-core",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "understands_xor": true,
+          "solved_single_number": true
         },
         "review_schedule_days": [
           3,
@@ -2625,6 +2896,1756 @@
           "DP Advanced (Bitmask DP, Digit DP)"
         ],
         "reference": "See dsa_curriculum_complete.json for full curriculum"
+      }
+    ],
+    "neetcode_150": [
+      {
+        "pattern_id": "arrays_hashing",
+        "sequence_order": 1,
+        "pattern_name": "Arrays & Hashing",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 6,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Hashing & deduplication",
+          "Set membership"
+        ],
+        "concepts": [
+          {
+            "concept_id": "arrays_hashing_neetcode_depth",
+            "concept_name": "Arrays & Hashing (NeetCode depth)",
+            "explanation_goal": "Round out hashing breadth: dedup, anagrams, matrix validation, string codec, union-of-runs",
+            "estimated_time_hours": 6,
+            "practice_problems": [
+              {
+                "problem_id": "arrays_hashing_contains_duplicate",
+                "problem_name": "Contains Duplicate",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/contains-duplicate",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "Hash-set membership warmup",
+                "solution_approaches": [
+                  "Hash set O(n)"
+                ],
+                "tags": [
+                  "hash-set",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "arrays_hashing_valid_anagram",
+                "problem_name": "Valid Anagram",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/valid-anagram",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Character frequency counting",
+                "solution_approaches": [
+                  "Frequency array O(n)",
+                  "Sort O(n log n)"
+                ],
+                "tags": [
+                  "hash-map",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "arrays_hashing_valid_sudoku",
+                "problem_name": "Valid Sudoku",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/valid-sudoku",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Hash sets over rows/cols/boxes",
+                "solution_approaches": [
+                  "Hash sets per row/col/box O(1) board"
+                ],
+                "tags": [
+                  "hash-set",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "arrays_hashing_encode_decode_strings",
+                "problem_name": "Encode and Decode Strings",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/encode-and-decode-strings",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Length-prefixed serialization design",
+                "solution_approaches": [
+                  "Length-prefix encoding O(n)"
+                ],
+                "tags": [
+                  "string",
+                  "design",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "arrays_hashing_longest_consecutive_sequence",
+                "problem_name": "Longest Consecutive Sequence",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/longest-consecutive-sequence",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "Hash-set sequence walking in O(n)",
+                "solution_approaches": [
+                  "Hash set, start of run only O(n)"
+                ],
+                "tags": [
+                  "hash-set",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "comfortable_with_hashing": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "two_pointers",
+        "sequence_order": 2,
+        "pattern_name": "Two Pointers",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 3,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Streaming dedup",
+          "Sorted scans"
+        ],
+        "concepts": [
+          {
+            "concept_id": "two_pointers_neetcode_depth",
+            "concept_name": "Two Pointers (NeetCode depth)",
+            "explanation_goal": "Palindrome checks and sorted complement search",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "two_pointers_valid_palindrome",
+                "problem_name": "Valid Palindrome",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/valid-palindrome",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Converging pointers with character filtering",
+                "solution_approaches": [
+                  "Two pointers skip non-alphanumeric O(n)"
+                ],
+                "tags": [
+                  "two-pointers",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "two_pointers_two_sum_ii",
+                "problem_name": "Two Sum II - Input Array Is Sorted",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/two-sum-ii-input-array-is-sorted",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Sorted-array complement via converging pointers",
+                "solution_approaches": [
+                  "Two pointers from both ends O(n)"
+                ],
+                "tags": [
+                  "two-pointers",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "understands_converging_pointers": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "sliding_window",
+        "sequence_order": 3,
+        "pattern_name": "Sliding Window",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 4,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Rate limiting",
+          "Streaming windows"
+        ],
+        "concepts": [
+          {
+            "concept_id": "sliding_window_neetcode_depth",
+            "concept_name": "Sliding Window (NeetCode depth)",
+            "explanation_goal": "Single-pass profit, variable window with constraints, monotonic-deque max",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "sliding_window_best_time_to_buy_sell_stock",
+                "problem_name": "Best Time to Buy and Sell Stock",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Track running min while scanning (window of 1 buy)",
+                "solution_approaches": [
+                  "Track min price, max profit O(n)"
+                ],
+                "tags": [
+                  "sliding-window",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "sliding_window_longest_repeating_character_replacement",
+                "problem_name": "Longest Repeating Character Replacement",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/longest-repeating-character-replacement",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Variable window with replacement budget",
+                "solution_approaches": [
+                  "Window + max freq count O(n)"
+                ],
+                "tags": [
+                  "sliding-window",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "sliding_window_maximum",
+                "problem_name": "Sliding Window Maximum",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/sliding-window-maximum",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Monotonic deque for windowed maximum",
+                "solution_approaches": [
+                  "Monotonic decreasing deque O(n)"
+                ],
+                "tags": [
+                  "sliding-window",
+                  "deque",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_track_window_state": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "stack",
+        "sequence_order": 4,
+        "pattern_name": "Stack Fundamentals",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 4,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Expression evaluation",
+          "Scheduling simulations"
+        ],
+        "concepts": [
+          {
+            "concept_id": "stack_neetcode_depth",
+            "concept_name": "Stack (NeetCode depth)",
+            "explanation_goal": "Stack design with O(1) min, expression evaluation, and stack-based simulation",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "stack_min_stack",
+                "problem_name": "Min Stack",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/min-stack",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Augmented stack tracking running minimum",
+                "solution_approaches": [
+                  "Pair stack (val, min) O(1) ops"
+                ],
+                "tags": [
+                  "stack",
+                  "design",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "stack_evaluate_reverse_polish_notation",
+                "problem_name": "Evaluate Reverse Polish Notation",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/evaluate-reverse-polish-notation",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Postfix expression evaluation with a stack",
+                "solution_approaches": [
+                  "Operand stack O(n)"
+                ],
+                "tags": [
+                  "stack",
+                  "math",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "stack_car_fleet",
+                "problem_name": "Car Fleet",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/car-fleet",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Sort + monotonic stack of arrival times",
+                "solution_approaches": [
+                  "Sort by position, stack of times O(n log n)"
+                ],
+                "tags": [
+                  "stack",
+                  "sorting",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_design_augmented_stack": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "binary_search",
+        "sequence_order": 5,
+        "pattern_name": "Binary Search",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 5,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Versioned key-value stores",
+          "Capacity planning"
+        ],
+        "concepts": [
+          {
+            "concept_id": "binary_search_neetcode_depth",
+            "concept_name": "Binary Search (NeetCode depth)",
+            "explanation_goal": "2D search, rotated-array minimum, timestamped lookup, partition-based median",
+            "estimated_time_hours": 5,
+            "practice_problems": [
+              {
+                "problem_id": "binary_search_search_2d_matrix",
+                "problem_name": "Search a 2D Matrix",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/search-a-2d-matrix",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Flatten 2D index into 1D binary search",
+                "solution_approaches": [
+                  "Treat as 1D array O(log mn)"
+                ],
+                "tags": [
+                  "binary-search",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "binary_search_find_minimum_rotated_sorted_array",
+                "problem_name": "Find Minimum in Rotated Sorted Array",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/find-minimum-in-rotated-sorted-array",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Pivot detection in rotated array",
+                "solution_approaches": [
+                  "Binary search on rotation O(log n)"
+                ],
+                "tags": [
+                  "binary-search",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "binary_search_time_based_key_value_store",
+                "problem_name": "Time Based Key-Value Store",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/time-based-key-value-store",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Binary search over timestamps; design + search",
+                "solution_approaches": [
+                  "Hash map of sorted (time, val) + binary search"
+                ],
+                "tags": [
+                  "binary-search",
+                  "design",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "binary_search_median_two_sorted_arrays",
+                "problem_name": "Median of Two Sorted Arrays",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/median-of-two-sorted-arrays",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "Partition-based binary search; classic hard",
+                "solution_approaches": [
+                  "Binary search on partition O(log(min(m,n)))"
+                ],
+                "tags": [
+                  "binary-search",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "understands_answer_space": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "linked_lists",
+        "sequence_order": 6,
+        "pattern_name": "Linked Lists",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 4,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "LRU/LFU caches",
+          "Adjacency lists"
+        ],
+        "concepts": [
+          {
+            "concept_id": "linked_lists_neetcode_depth",
+            "concept_name": "Linked Lists (NeetCode depth)",
+            "explanation_goal": "Two-pointer removal, digit-by-digit addition, k-group reversal",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "linked_lists_remove_nth_node_from_end",
+                "problem_name": "Remove Nth Node From End of List",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/remove-nth-node-from-end-of-list",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Two-pointer gap technique",
+                "solution_approaches": [
+                  "Fast/slow with n-gap O(n)"
+                ],
+                "tags": [
+                  "linked-list",
+                  "two-pointers",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "linked_lists_add_two_numbers",
+                "problem_name": "Add Two Numbers",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/add-two-numbers",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Digit-by-digit addition with carry",
+                "solution_approaches": [
+                  "Simulate addition with carry O(n)"
+                ],
+                "tags": [
+                  "linked-list",
+                  "math",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "linked_lists_reverse_nodes_in_k_group",
+                "problem_name": "Reverse Nodes in k-Group",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/reverse-nodes-in-k-group",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "In-place segment reversal in groups",
+                "solution_approaches": [
+                  "Group reversal with dummy head O(n)"
+                ],
+                "tags": [
+                  "linked-list",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_reverse_segments": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "trees",
+        "sequence_order": 7,
+        "pattern_name": "Trees",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 6,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Hierarchies & DOM trees",
+          "Indexes"
+        ],
+        "concepts": [
+          {
+            "concept_id": "trees_neetcode_depth",
+            "concept_name": "Trees (NeetCode depth)",
+            "explanation_goal": "Core DFS comparisons and structural properties beyond breadth",
+            "estimated_time_hours": 6,
+            "practice_problems": [
+              {
+                "problem_id": "trees_invert_binary_tree",
+                "problem_name": "Invert Binary Tree",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/invert-binary-tree",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "Simple recursive structural transform",
+                "solution_approaches": [
+                  "Recursive swap O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_diameter_of_binary_tree",
+                "problem_name": "Diameter of Binary Tree",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/diameter-of-binary-tree",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Height recursion returning a global max",
+                "solution_approaches": [
+                  "DFS height + global diameter O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_balanced_binary_tree",
+                "problem_name": "Balanced Binary Tree",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/balanced-binary-tree",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Height check with early termination",
+                "solution_approaches": [
+                  "DFS returning height or -1 O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_same_tree",
+                "problem_name": "Same Tree",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/same-tree",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "Parallel structural comparison",
+                "solution_approaches": [
+                  "Recursive compare O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_subtree_of_another_tree",
+                "problem_name": "Subtree of Another Tree",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/subtree-of-another-tree",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Same-tree check applied at each node",
+                "solution_approaches": [
+                  "DFS + sameTree O(n*m)",
+                  "Serialize + substring O(n+m)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_count_good_nodes",
+                "problem_name": "Count Good Nodes in Binary Tree",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/count-good-nodes-in-binary-tree",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "DFS carrying path maximum",
+                "solution_approaches": [
+                  "DFS with running max O(n)"
+                ],
+                "tags": [
+                  "tree",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "comfortable_with_tree_dfs": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "trie",
+        "sequence_order": 8,
+        "pattern_name": "Trie (Prefix Tree)",
+        "tier": "high_value",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 3,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Autocomplete",
+          "Wildcard search"
+        ],
+        "concepts": [
+          {
+            "concept_id": "trie_neetcode_depth",
+            "concept_name": "Trie (NeetCode depth)",
+            "explanation_goal": "Trie design with wildcard matching",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "trie_design_add_and_search_words",
+                "problem_name": "Design Add and Search Words Data Structure",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/design-add-and-search-words-data-structure",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Trie with '.' wildcard DFS",
+                "solution_approaches": [
+                  "Trie + DFS on wildcard O(n)"
+                ],
+                "tags": [
+                  "trie",
+                  "design",
+                  "dfs",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_design_trie_with_wildcards": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "heaps",
+        "sequence_order": 9,
+        "pattern_name": "Heaps & Priority Queues",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 4,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Top-K / trending",
+          "Schedulers"
+        ],
+        "concepts": [
+          {
+            "concept_id": "heaps_neetcode_depth",
+            "concept_name": "Heaps (NeetCode depth)",
+            "explanation_goal": "Streaming kth-largest, simulation heaps, k-nearest, and heap-backed design",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "heaps_kth_largest_in_stream",
+                "problem_name": "Kth Largest Element in a Stream",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/kth-largest-element-in-a-stream",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Maintain size-k min-heap online",
+                "solution_approaches": [
+                  "Min-heap of size k O(log k) per add"
+                ],
+                "tags": [
+                  "heap",
+                  "design",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "heaps_last_stone_weight",
+                "problem_name": "Last Stone Weight",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/last-stone-weight",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Max-heap simulation",
+                "solution_approaches": [
+                  "Max-heap repeated smashing O(n log n)"
+                ],
+                "tags": [
+                  "heap",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "heaps_k_closest_points_to_origin",
+                "problem_name": "K Closest Points to Origin",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/k-closest-points-to-origin",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Top-k by distance; heap or quickselect",
+                "solution_approaches": [
+                  "Max-heap size k O(n log k)",
+                  "Quickselect O(n) avg"
+                ],
+                "tags": [
+                  "heap",
+                  "geometry",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "heaps_design_twitter",
+                "problem_name": "Design Twitter",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/design-twitter",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "Heap-merge of feeds; design",
+                "solution_approaches": [
+                  "Heap merge recent tweets + follow map"
+                ],
+                "tags": [
+                  "heap",
+                  "design",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_maintain_streaming_topk": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "backtracking",
+        "sequence_order": 10,
+        "pattern_name": "Backtracking",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 5,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Configuration search",
+          "Constraint solving"
+        ],
+        "concepts": [
+          {
+            "concept_id": "backtracking_neetcode_depth",
+            "concept_name": "Backtracking (NeetCode depth)",
+            "explanation_goal": "Duplicate handling, partition decisions, and mapping-based enumeration",
+            "estimated_time_hours": 5,
+            "practice_problems": [
+              {
+                "problem_id": "backtracking_subsets_ii",
+                "problem_name": "Subsets II",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/subsets-ii",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Subsets with duplicate pruning",
+                "solution_approaches": [
+                  "Sort + skip duplicates backtracking"
+                ],
+                "tags": [
+                  "backtracking",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "backtracking_combination_sum_ii",
+                "problem_name": "Combination Sum II",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/combination-sum-ii",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Combinations with each element used once + dedup",
+                "solution_approaches": [
+                  "Sort + skip duplicates backtracking"
+                ],
+                "tags": [
+                  "backtracking",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "backtracking_palindrome_partitioning",
+                "problem_name": "Palindrome Partitioning",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/palindrome-partitioning",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Partition decisions with palindrome checks",
+                "solution_approaches": [
+                  "Backtracking + palindrome check O(n*2^n)"
+                ],
+                "tags": [
+                  "backtracking",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "backtracking_letter_combinations_phone_number",
+                "problem_name": "Letter Combinations of a Phone Number",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/letter-combinations-of-a-phone-number",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Cartesian-product enumeration via backtracking",
+                "solution_approaches": [
+                  "Backtracking over digit->letters map"
+                ],
+                "tags": [
+                  "backtracking",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "handles_duplicates_in_backtracking": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "graphs",
+        "sequence_order": 11,
+        "pattern_name": "Graphs",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 7,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Connectivity & clustering",
+          "Dependency graphs"
+        ],
+        "concepts": [
+          {
+            "concept_id": "graphs_neetcode_depth",
+            "concept_name": "Graphs (NeetCode depth)",
+            "explanation_goal": "Grid DFS variants, multi-source BFS, and union-find connectivity",
+            "estimated_time_hours": 7,
+            "practice_problems": [
+              {
+                "problem_id": "graphs_max_area_of_island",
+                "problem_name": "Max Area of Island",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/max-area-of-island",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Grid DFS accumulating area",
+                "solution_approaches": [
+                  "DFS/BFS flood fill O(mn)"
+                ],
+                "tags": [
+                  "graph",
+                  "dfs",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "graphs_pacific_atlantic_water_flow",
+                "problem_name": "Pacific Atlantic Water Flow",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/pacific-atlantic-water-flow",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "Reverse multi-source DFS from borders",
+                "solution_approaches": [
+                  "DFS from both oceans, intersect O(mn)"
+                ],
+                "tags": [
+                  "graph",
+                  "dfs",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "graphs_surrounded_regions",
+                "problem_name": "Surrounded Regions",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/surrounded-regions",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Border-connected DFS to mark survivors",
+                "solution_approaches": [
+                  "DFS from border O's O(mn)"
+                ],
+                "tags": [
+                  "graph",
+                  "dfs",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "graphs_walls_and_gates",
+                "problem_name": "Walls and Gates",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/walls-and-gates",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Multi-source BFS from gates",
+                "solution_approaches": [
+                  "BFS from all gates O(mn)"
+                ],
+                "tags": [
+                  "graph",
+                  "bfs",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "graphs_number_of_connected_components",
+                "problem_name": "Number of Connected Components in an Undirected Graph",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/number-of-connected-components-in-an-undirected-graph",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Union-find / DFS connectivity counting",
+                "solution_approaches": [
+                  "Union-find O(E a(N))",
+                  "DFS components O(V+E)"
+                ],
+                "tags": [
+                  "graph",
+                  "union-find",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "graphs_graph_valid_tree",
+                "problem_name": "Graph Valid Tree",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/graph-valid-tree",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Connectivity + acyclicity via union-find",
+                "solution_approaches": [
+                  "Union-find detect cycle + single component"
+                ],
+                "tags": [
+                  "graph",
+                  "union-find",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "implemented_union_find": true,
+          "knows_multi_source_bfs": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "advanced_graphs",
+        "sequence_order": 12,
+        "pattern_name": "Advanced Graphs",
+        "tier": "expansion",
+        "prerequisites": [
+          "graphs"
+        ],
+        "unlocks": [],
+        "importance": "Medium",
+        "estimated_time_hours": 5,
+        "skip_allowed": true,
+        "system_design_connections": [
+          "Network routing",
+          "Minimum spanning networks"
+        ],
+        "concepts": [
+          {
+            "concept_id": "advanced_graphs_neetcode_depth",
+            "concept_name": "Advanced Graphs (NeetCode depth)",
+            "explanation_goal": "Eulerian paths, MST, and Dijkstra-style grid search",
+            "estimated_time_hours": 5,
+            "practice_problems": [
+              {
+                "problem_id": "advanced_graphs_reconstruct_itinerary",
+                "problem_name": "Reconstruct Itinerary",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/reconstruct-itinerary",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Eulerian path via Hierholzer's algorithm",
+                "solution_approaches": [
+                  "Hierholzer DFS with sorted destinations"
+                ],
+                "tags": [
+                  "graph",
+                  "eulerian",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "advanced_graphs_min_cost_connect_all_points",
+                "problem_name": "Min Cost to Connect All Points",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/min-cost-to-connect-all-points",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "Minimum spanning tree (Prim's/Kruskal's)",
+                "solution_approaches": [
+                  "Prim's with heap O(n^2 log n)",
+                  "Kruskal's + union-find"
+                ],
+                "tags": [
+                  "graph",
+                  "mst",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "advanced_graphs_swim_in_rising_water",
+                "problem_name": "Swim in Rising Water",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/swim-in-rising-water",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Dijkstra/min-max path or binary search + DFS",
+                "solution_approaches": [
+                  "Min-heap Dijkstra on max-elevation O(n^2 log n)"
+                ],
+                "tags": [
+                  "graph",
+                  "dijkstra",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "knows_mst_and_dijkstra": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "dynamic_programming",
+        "sequence_order": 13,
+        "pattern_name": "Dynamic Programming",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Critical",
+        "estimated_time_hours": 10,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Optimization & planning",
+          "Sequence alignment"
+        ],
+        "concepts": [
+          {
+            "concept_id": "dynamic_programming_1d_neetcode_depth",
+            "concept_name": "1-D DP (NeetCode depth)",
+            "explanation_goal": "Linear DP variants beyond breadth: cost stairs, palindrome counting, product subarray",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "dynamic_programming_min_cost_climbing_stairs",
+                "problem_name": "Min Cost Climbing Stairs",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/min-cost-climbing-stairs",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Foundational linear DP with cost",
+                "solution_approaches": [
+                  "Bottom-up DP O(n)"
+                ],
+                "tags": [
+                  "dp",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_palindromic_substrings",
+                "problem_name": "Palindromic Substrings",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/palindromic-substrings",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Count palindromes via expand-around-center",
+                "solution_approaches": [
+                  "Expand around center O(n^2)"
+                ],
+                "tags": [
+                  "dp",
+                  "string",
+                  "palindrome",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_maximum_product_subarray",
+                "problem_name": "Maximum Product Subarray",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/maximum-product-subarray",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Track min/max running products",
+                "solution_approaches": [
+                  "Running max/min O(n)"
+                ],
+                "tags": [
+                  "dp",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          },
+          {
+            "concept_id": "dynamic_programming_2d_neetcode_depth",
+            "concept_name": "2-D DP (NeetCode depth)",
+            "explanation_goal": "Grid/string interval DP: interleaving, longest path, distinct subseq, interval DP, regex",
+            "estimated_time_hours": 6,
+            "practice_problems": [
+              {
+                "problem_id": "dynamic_programming_interleaving_string",
+                "problem_name": "Interleaving String",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/interleaving-string",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "2D string DP over two sources",
+                "solution_approaches": [
+                  "2D DP O(mn)"
+                ],
+                "tags": [
+                  "dp",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_longest_increasing_path_matrix",
+                "problem_name": "Longest Increasing Path in a Matrix",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/longest-increasing-path-in-a-matrix",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "DFS + memoization on a grid",
+                "solution_approaches": [
+                  "DFS + memo O(mn)"
+                ],
+                "tags": [
+                  "dp",
+                  "dfs",
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_distinct_subsequences",
+                "problem_name": "Distinct Subsequences",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/distinct-subsequences",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Counting DP over two strings",
+                "solution_approaches": [
+                  "2D DP O(mn)"
+                ],
+                "tags": [
+                  "dp",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_burst_balloons",
+                "problem_name": "Burst Balloons",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/burst-balloons",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "Interval DP choosing last action",
+                "solution_approaches": [
+                  "Interval DP O(n^3)"
+                ],
+                "tags": [
+                  "dp",
+                  "interval",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "dynamic_programming_regular_expression_matching",
+                "problem_name": "Regular Expression Matching",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/regular-expression-matching",
+                "estimated_time_minutes": 50,
+                "reason_for_selection": "String DP with wildcard/star transitions",
+                "solution_approaches": [
+                  "2D DP over pattern/text O(mn)"
+                ],
+                "tags": [
+                  "dp",
+                  "string",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "comfortable_with_interval_and_string_dp": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "greedy",
+        "sequence_order": 14,
+        "pattern_name": "Greedy",
+        "tier": "high_value",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 4,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Scheduling",
+          "Resource allocation"
+        ],
+        "concepts": [
+          {
+            "concept_id": "greedy_neetcode_depth",
+            "concept_name": "Greedy (NeetCode depth)",
+            "explanation_goal": "Local-optimal choices: reachability, scheduling, partitioning, balance counting",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "greedy_jump_game_ii",
+                "problem_name": "Jump Game II",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/jump-game-ii",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Greedy BFS-style minimum jumps",
+                "solution_approaches": [
+                  "Greedy farthest-reach O(n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "greedy_gas_station",
+                "problem_name": "Gas Station",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/gas-station",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Greedy running-deficit start selection",
+                "solution_approaches": [
+                  "Greedy single pass O(n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "greedy_hand_of_straights",
+                "problem_name": "Hand of Straights",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/hand-of-straights",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Greedy grouping with counts/heap",
+                "solution_approaches": [
+                  "Count map + greedy consume O(n log n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "hash-map",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "greedy_merge_triplets_to_form_target",
+                "problem_name": "Merge Triplets to Form Target Triplet",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/merge-triplets-to-form-target-triplet",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Greedy filtering of valid triplets",
+                "solution_approaches": [
+                  "Filter + max per axis O(n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "greedy_partition_labels",
+                "problem_name": "Partition Labels",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/partition-labels",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Greedy partition by last occurrence",
+                "solution_approaches": [
+                  "Last-index map + sweep O(n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "greedy_valid_parenthesis_string",
+                "problem_name": "Valid Parenthesis String",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/valid-parenthesis-string",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Greedy open-count range tracking",
+                "solution_approaches": [
+                  "Track low/high open counts O(n)"
+                ],
+                "tags": [
+                  "greedy",
+                  "string",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_justify_greedy_choice": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "intervals",
+        "sequence_order": 15,
+        "pattern_name": "Intervals",
+        "tier": "must_master",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "High",
+        "estimated_time_hours": 3,
+        "skip_allowed": false,
+        "system_design_connections": [
+          "Calendar scheduling",
+          "Range queries"
+        ],
+        "concepts": [
+          {
+            "concept_id": "intervals_neetcode_depth",
+            "concept_name": "Intervals (NeetCode depth)",
+            "explanation_goal": "Insertion into sorted intervals, meeting feasibility, and heap-of-intervals queries",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "intervals_insert_interval",
+                "problem_name": "Insert Interval",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/insert-interval",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Merge a new interval into sorted set",
+                "solution_approaches": [
+                  "Linear merge O(n)"
+                ],
+                "tags": [
+                  "intervals",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "intervals_meeting_rooms",
+                "problem_name": "Meeting Rooms",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/meeting-rooms",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Sort + overlap feasibility check",
+                "solution_approaches": [
+                  "Sort by start, check overlap O(n log n)"
+                ],
+                "tags": [
+                  "intervals",
+                  "sorting",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "intervals_minimum_interval_to_include_each_query",
+                "problem_name": "Minimum Interval to Include Each Query",
+                "difficulty": "Hard",
+                "url": "https://leetcode.com/problems/minimum-interval-to-include-each-query",
+                "estimated_time_minutes": 45,
+                "reason_for_selection": "Offline queries + min-heap of interval sizes",
+                "solution_approaches": [
+                  "Sort queries + heap O((n+q) log n)"
+                ],
+                "tags": [
+                  "intervals",
+                  "heap",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "can_process_interval_queries": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "math_geometry",
+        "sequence_order": 16,
+        "pattern_name": "Math & Geometry",
+        "tier": "expansion",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Medium",
+        "estimated_time_hours": 4,
+        "skip_allowed": true,
+        "system_design_connections": [
+          "Coordinate systems",
+          "Big-number arithmetic"
+        ],
+        "concepts": [
+          {
+            "concept_id": "math_geometry_neetcode_depth",
+            "concept_name": "Math & Geometry (NeetCode depth)",
+            "explanation_goal": "Matrix traversal/modification and number-theory tricks",
+            "estimated_time_hours": 4,
+            "practice_problems": [
+              {
+                "problem_id": "math_geometry_spiral_matrix",
+                "problem_name": "Spiral Matrix",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/spiral-matrix",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Boundary-shrinking matrix traversal",
+                "solution_approaches": [
+                  "Layer-by-layer boundaries O(mn)"
+                ],
+                "tags": [
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_set_matrix_zeroes",
+                "problem_name": "Set Matrix Zeroes",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/set-matrix-zeroes",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "In-place marking using first row/col",
+                "solution_approaches": [
+                  "First row/col as markers O(1) space"
+                ],
+                "tags": [
+                  "matrix",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_happy_number",
+                "problem_name": "Happy Number",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/happy-number",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Cycle detection on digit-square sums",
+                "solution_approaches": [
+                  "Floyd cycle detection O(log n)"
+                ],
+                "tags": [
+                  "math",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_plus_one",
+                "problem_name": "Plus One",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/plus-one",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "Digit-array increment with carry",
+                "solution_approaches": [
+                  "Reverse scan carry O(n)"
+                ],
+                "tags": [
+                  "math",
+                  "array",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_multiply_strings",
+                "problem_name": "Multiply Strings",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/multiply-strings",
+                "estimated_time_minutes": 40,
+                "reason_for_selection": "Big-number multiplication without built-ins",
+                "solution_approaches": [
+                  "Schoolbook digit multiply O(mn)"
+                ],
+                "tags": [
+                  "math",
+                  "string",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_detect_squares",
+                "problem_name": "Detect Squares",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/detect-squares",
+                "estimated_time_minutes": 35,
+                "reason_for_selection": "Point counting + geometry for axis-aligned squares",
+                "solution_approaches": [
+                  "Hash count of points, diagonal pairs O(n) per query"
+                ],
+                "tags": [
+                  "geometry",
+                  "design",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "comfortable_with_matrix_ops": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
+      },
+      {
+        "pattern_id": "bit_manipulation",
+        "sequence_order": 17,
+        "pattern_name": "Bit Manipulation",
+        "tier": "expansion",
+        "prerequisites": [],
+        "unlocks": [],
+        "importance": "Medium",
+        "estimated_time_hours": 3,
+        "skip_allowed": true,
+        "system_design_connections": [
+          "Bitsets & flags",
+          "Hashing"
+        ],
+        "concepts": [
+          {
+            "concept_id": "bit_manipulation_neetcode_depth",
+            "concept_name": "Bit Manipulation (NeetCode depth)",
+            "explanation_goal": "Bit counting, reversal, missing-number XOR, and adder/overflow arithmetic",
+            "estimated_time_hours": 3,
+            "practice_problems": [
+              {
+                "problem_id": "bit_manipulation_number_of_1_bits",
+                "problem_name": "Number of 1 Bits",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/number-of-1-bits",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "Popcount via n & (n-1)",
+                "solution_approaches": [
+                  "Clear lowest set bit loop O(bits)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "bit_manipulation_counting_bits",
+                "problem_name": "Counting Bits",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/counting-bits",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "DP over bits using i & (i-1)",
+                "solution_approaches": [
+                  "DP dp[i] = dp[i>>1] + (i&1) O(n)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "dp",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "bit_manipulation_reverse_bits",
+                "problem_name": "Reverse Bits",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/reverse-bits",
+                "estimated_time_minutes": 20,
+                "reason_for_selection": "Bit-by-bit reversal of a 32-bit integer",
+                "solution_approaches": [
+                  "Shift and accumulate O(32)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "bit_manipulation_missing_number",
+                "problem_name": "Missing Number",
+                "difficulty": "Easy",
+                "url": "https://leetcode.com/problems/missing-number",
+                "estimated_time_minutes": 15,
+                "reason_for_selection": "XOR or Gauss sum to find the gap",
+                "solution_approaches": [
+                  "XOR indices and values O(n)",
+                  "Sum formula O(n)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "math",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "bit_manipulation_sum_of_two_integers",
+                "problem_name": "Sum of Two Integers",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/sum-of-two-integers",
+                "estimated_time_minutes": 30,
+                "reason_for_selection": "Addition using XOR (sum) and AND<<1 (carry)",
+                "solution_approaches": [
+                  "Bitwise add with carry loop O(bits)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "math",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "bit_manipulation_reverse_integer",
+                "problem_name": "Reverse Integer",
+                "difficulty": "Medium",
+                "url": "https://leetcode.com/problems/reverse-integer",
+                "estimated_time_minutes": 25,
+                "reason_for_selection": "Integer reversal with overflow checks",
+                "solution_approaches": [
+                  "Pop/push digits with overflow guard O(log n)"
+                ],
+                "tags": [
+                  "bit-manipulation",
+                  "math",
+                  "neetcode-150"
+                ]
+              }
+            ]
+          }
+        ],
+        "mastery_criteria": {
+          "understands_xor_and_bit_tricks": true
+        },
+        "review_schedule_days": [
+          3,
+          7,
+          14,
+          30
+        ]
       }
     ]
   },
