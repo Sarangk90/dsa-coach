@@ -135,3 +135,21 @@ def test_sync_database_interview_date_roundtrip(tmp_path):
 
         profile = db.get_or_create_profile("u1")
         assert profile.interview_date == "2026-06-14"
+
+
+def test_sync_database_practice_events_roundtrip(tmp_path):
+    db_path = tmp_path / "sync_events.db"
+
+    with SyncDatabase(db_path) as db:
+        db.add_practice_event(
+            user_id="u",
+            quest_id="q1",
+            pattern_id="p1",
+            event_type="solve",
+            success=True,
+            time_minutes=15,
+        )
+        events = db.get_practice_events("u")
+        assert len(events) == 1
+        assert events[0].event_type == "solve"
+        assert events[0].time_minutes == 15

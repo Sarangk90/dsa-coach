@@ -16,6 +16,7 @@ from .db import DEFAULT_DB_PATH, Database
 from .models import (
     ConceptUnderstanding,
     PatternProgress,
+    PracticeEvent,
     QuestCompletion,
     Session,
     UserProfile,
@@ -150,6 +151,37 @@ class SyncDatabase:
     def upsert_quest_completion(self, completion: QuestCompletion) -> None:
         """Create or update quest completion."""
         self._run(self._db.upsert_quest_completion(completion))
+
+    def add_practice_event(
+        self,
+        user_id: str,
+        quest_id: str,
+        pattern_id: str,
+        event_type: str,
+        success: bool = True,
+        time_minutes: int | None = None,
+        hints_used: int = 0,
+        event_date=None,
+    ) -> str:
+        """Append a solve/review event."""
+        return self._run(
+            self._db.add_practice_event(
+                user_id,
+                quest_id,
+                pattern_id,
+                event_type,
+                success,
+                time_minutes,
+                hints_used,
+                event_date,
+            )
+        )
+
+    def get_practice_events(
+        self, user_id: str = "default", since=None
+    ) -> list[PracticeEvent]:
+        """Get practice events for a user, oldest first."""
+        return self._run(self._db.get_practice_events(user_id, since))
 
     # ==================== Concept Understanding Operations ====================
 
