@@ -41,6 +41,9 @@ htmlcov/
 # Claude internal docs
 .claude/
 
+# Superpowers brainstorming artifacts
+.superpowers/
+
 # Project specific - User data (never commit)
 progress.json
 coach.db
