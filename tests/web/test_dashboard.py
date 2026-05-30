@@ -131,6 +131,23 @@ def _sample_dashboard_data() -> dict:
         },
         "readiness_estimate": 72,
         "weak_patterns": [],
+        "matrix": {
+            "days": ["2026-05-29", "2026-05-30"],
+            "patterns": [
+                {
+                    "pattern": "two_pointers",
+                    "pattern_name": "Two Pointers",
+                    "problems": [
+                        {
+                            "name": "Two Sum II",
+                            "status": "ok",
+                            "first_solved": "2026-05-29",
+                            "cells": {"2026-05-29": "first"},
+                        }
+                    ],
+                }
+            ],
+        },
         "patterns": [
             {
                 "pattern_id": "sliding_window",
@@ -224,6 +241,17 @@ def test_render_command_center_shows_readiness_and_overdue(monkeypatch):
     assert readiness and readiness[0][1] == "72%"
     blob = " ".join(fake_st.caption_messages + fake_st.markdown_calls)
     assert "trapping_rain_water" in blob or "Trapping Rain Water" in blob
+
+
+def test_render_practice_matrix_emits_markdown(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    dashboard.render_practice_matrix(_sample_dashboard_data())
+
+    blob = " ".join(fake_st.markdown_calls)
+    assert "Two Pointers" in blob
+    assert "Two Sum II" in blob
 
 
 def test_dashboard_main_renders_two_tabs(monkeypatch):

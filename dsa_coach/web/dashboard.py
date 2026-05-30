@@ -104,10 +104,51 @@ def render_interview_date_picker():
             db.set_interview_date("default", picked.isoformat())
 
 
+_CELL_GLYPH = {
+    "first": "🟩",
+    "review_pass": "🟦",
+    "review_fail": "🟧",
+}
+_STATUS_DOT = {
+    "overdue": "🔴",
+    "due_today": "🟠",
+    "ok": "🟢",
+    "todo": "⬜",
+}
+
+
+def render_practice_matrix(data: dict):
+    """Render the problem x day grid as a markdown table."""
+    matrix = data.get("matrix", {"days": [], "patterns": []})
+    days = matrix["days"]
+    if not days:
+        st.info("No data yet — solve a problem to start the matrix.")
+        return
+
+    day_labels = [d[8:10] for d in days]  # day-of-month
+    header = "| | Problem | " + " | ".join(day_labels) + " |"
+    sep = "|---|---|" + "|".join(["---"] * len(days)) + "|"
+    lines = [header, sep]
+
+    for pat in matrix["patterns"]:
+        empties = " | ".join([""] * len(days))
+        lines.append(f"| | **{pat['pattern_name']}** | {empties} |")
+        for prob in pat["problems"]:
+            dot = _STATUS_DOT.get(prob["status"], "⬜")
+            cells = [_CELL_GLYPH.get(prob["cells"].get(d, ""), "") for d in days]
+            lines.append(f"| {dot} | {prob['name']} | " + " | ".join(cells) + " |")
+
+    st.markdown("\n".join(lines))
+    st.caption(
+        "🟩 first solve · 🟦 review pass · 🟧 review fail · "
+        "🔴 overdue · 🟠 due today · 🟢 ok · ⬜ not started"
+    )
+
+
 def render_matrix_tab(data: dict):
-    """Second dashboard tab: interview-date picker + problem view."""
+    """Second dashboard tab: interview-date picker + Practice Matrix."""
     render_interview_date_picker()
-    render_problem_table(data)
+    render_practice_matrix(data)
 
 
 def main():
