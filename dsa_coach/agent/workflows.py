@@ -75,6 +75,7 @@ UNIVERSAL_TOOLS: set[str] = {
     "get_dashboard",
     "list_patterns",
     "get_pattern_details",
+    "set_curriculum_mode",
 }
 
 

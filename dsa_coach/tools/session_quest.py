@@ -12,14 +12,17 @@ from ..logging_config import ToolLogger
 from ..storage.db import Database
 from ..storage.models import PatternProgress, QuestCompletion
 from .quest_helpers import (
+    SELECTABLE_CURRICULUM_MODES,
     _count_total_quests_for_pattern,
     _find_quest,
     _find_similar_quests,
+    _get_active_mode,
     _get_all_quests_for_pattern,
     _get_solutions_dir,
     _normalize_pattern_id,
     _normalize_quest_id,
     _recommend_next_quest,
+    _set_active_mode,
     should_create_note,
 )
 from .registry import ToolResult, tool
@@ -82,6 +85,8 @@ async def get_dashboard(
     # Get total quests completed (derived from quest_completions - source of truth)
     total_quests_completed = await db.get_total_quests_completed(user_id)
 
+    active_mode = await _get_active_mode(db, user_id)
+
     return ToolResult(
         success=True,
         data={
@@ -91,6 +96,7 @@ async def get_dashboard(
                 "member_since": profile.created_at.isoformat(),
                 "last_active": profile.last_active.isoformat(),
             },
+            "active_mode": active_mode,
             "current_quest": current_quest,
             "weak_patterns": [
                 {
@@ -117,6 +123,7 @@ async def start_quest(
     db: Database,
     quest_id: str | None = None,
     pattern_id: str | None = None,
+    mode: str | None = None,
     open_browser: bool = True,
     user_id: str = "default",
 ) -> ToolResult:
@@ -129,17 +136,21 @@ async def start_quest(
 
     :param quest_id: Specific quest to assign
     :param pattern_id: Pattern to get next quest for
+    :param mode: Curriculum track ('fast_track' or 'neetcode_150'). Defaults to
+        the user's active mode. Reviews/completions are shared across modes.
     :param open_browser: Whether to open LeetCode in browser
     :return: Quest details and solution file path
     """
     log = ToolLogger("start_quest")
     log.start(quest_id=quest_id, pattern_id=pattern_id)
 
+    active_mode = mode or await _get_active_mode(db, user_id)
+
     # Determine which quest to assign
     if quest_id:
         # Normalize and find specific quest
         quest_id = _normalize_quest_id(quest_id)
-        quest = _find_quest(quest_id)
+        quest = _find_quest(quest_id, active_mode)
         if not quest:
             # Try to find similar quests to suggest
             suggestions = _find_similar_quests(quest_id)
@@ -154,7 +165,7 @@ async def start_quest(
     elif pattern_id:
         # Get next uncompleted for pattern
         pattern_id = _normalize_pattern_id(pattern_id)
-        all_quests = _get_all_quests_for_pattern(pattern_id)
+        all_quests = _get_all_quests_for_pattern(pattern_id, active_mode)
         if not all_quests:
             return ToolResult(
                 success=False,
@@ -167,7 +178,7 @@ async def start_quest(
         quest = None
         for q in all_quests:
             if q["id"] not in completed_ids:
-                quest = _find_quest(q["id"])
+                quest = _find_quest(q["id"], active_mode)
                 break
 
         if not quest:
@@ -179,7 +190,7 @@ async def start_quest(
         quest_id = quest["id"]
     else:
         # Use DB-native recommendation logic.
-        quest = await _recommend_next_quest(db, user_id)
+        quest = await _recommend_next_quest(db, user_id, active_mode)
         if not quest:
             return ToolResult(
                 success=False,
@@ -294,7 +305,8 @@ async def complete_quest(
             error=error_msg,
         )
 
-    quest = _find_quest(session.current_quest)
+    active_mode = await _get_active_mode(db, user_id)
+    quest = _find_quest(session.current_quest, active_mode)
     if not quest:
         error_msg = f"Quest '{session.current_quest}' not found in curriculum"
         log.error(error_msg)
@@ -354,7 +366,7 @@ async def complete_quest(
     if pattern_progress and pattern_progress.quests_total > 0:
         quests_total = pattern_progress.quests_total
     else:
-        quests_total = _count_total_quests_for_pattern(pattern_id)
+        quests_total = _count_total_quests_for_pattern(pattern_id, active_mode)
 
     # Get derived stats from quest_completions (single source of truth)
     # Pass quests_total for proper progress scaling
@@ -539,4 +551,42 @@ async def get_hint(
             "available_levels": list(hints.keys()),
         },
         message=f"Hint ({level}): {hint_text[:50]}...",
+    )
+
+
+@tool(
+    name="set_curriculum_mode",
+    description=(
+        "Switch the active curriculum track. 'fast_track' is the Google-breadth "
+        "core; 'neetcode_150' is the additive depth track (NeetCode 150 problems "
+        "not in breadth). Affects which problems are recommended/listed. "
+        "Completed problems and spaced-repetition reviews carry across both tracks."
+    ),
+    category="consolidated",
+)
+async def set_curriculum_mode(
+    db: Database,
+    mode: str,
+    user_id: str = "default",
+) -> ToolResult:
+    """
+    Set the user's active curriculum track.
+
+    :param mode: 'fast_track' (breadth) or 'neetcode_150' (depth).
+    :return: Confirmation of the active mode.
+    """
+    if mode not in SELECTABLE_CURRICULUM_MODES:
+        return ToolResult(
+            success=False,
+            error=(
+                f"Invalid mode '{mode}'. Choose one of: "
+                f"{', '.join(sorted(SELECTABLE_CURRICULUM_MODES))}."
+            ),
+        )
+
+    await _set_active_mode(db, mode, user_id)
+    return ToolResult(
+        success=True,
+        data={"active_mode": mode},
+        message=f"Curriculum track set to '{mode}'. Reviews carry across tracks.",
     )

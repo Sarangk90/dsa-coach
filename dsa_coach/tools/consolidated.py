@@ -19,13 +19,20 @@ from .progress_review import (
     record_review,
     review_code,
 )
-from .session_quest import complete_quest, get_dashboard, get_hint, start_quest
+from .session_quest import (
+    complete_quest,
+    get_dashboard,
+    get_hint,
+    set_curriculum_mode,
+    start_quest,
+)
 
 __all__ = [
     "get_dashboard",
     "start_quest",
     "complete_quest",
     "get_hint",
+    "set_curriculum_mode",
     "list_patterns",
     "get_pattern_details",
     "diagnose_understanding",

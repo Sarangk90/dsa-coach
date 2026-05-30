@@ -12,6 +12,61 @@ from ..id_mappings import get_new_pattern_id, get_new_problem_id, is_old_format_
 if TYPE_CHECKING:
     from ..storage.db import Database
 
+# All curriculum modes, in default search/preference order.
+# "complete" is a stub kept last for backward compatibility.
+CURRICULUM_MODES: list[str] = ["fast_track", "neetcode_150", "complete"]
+
+# Modes a user can actively select/practice in (excludes the "complete" stub).
+SELECTABLE_CURRICULUM_MODES: set[str] = {"fast_track", "neetcode_150"}
+DEFAULT_CURRICULUM_MODE: str = "fast_track"
+
+
+def _mode_search_order(mode: str = DEFAULT_CURRICULUM_MODE) -> list[str]:
+    """Return curriculum modes to search, preferred ``mode`` first, deduped.
+
+    Lookups resolve a problem/pattern by id across every mode so that a problem
+    surfaced in any mode (e.g. neetcode_150) is always findable. The preferred
+    mode is searched first so mode-specific metadata wins on ties.
+    """
+    seen: set[str] = set()
+    order: list[str] = []
+    for m in [mode, *CURRICULUM_MODES]:
+        if m and m not in seen:
+            seen.add(m)
+            order.append(m)
+    return order
+
+
+async def _get_active_mode(db: Database, user_id: str = "default") -> str:
+    """Read the user's active curriculum mode from session metadata.
+
+    Defaults to ``fast_track`` when unset or invalid. Stored in the existing
+    ``sessions.metadata`` JSON column (no schema migration required).
+    """
+    session = await db.get_latest_session(user_id)
+    if session and isinstance(session.metadata, dict):
+        mode = session.metadata.get("active_curriculum_mode")
+        if mode in SELECTABLE_CURRICULUM_MODES:
+            return mode
+    return DEFAULT_CURRICULUM_MODE
+
+
+async def _set_active_mode(db: Database, mode: str, user_id: str = "default") -> bool:
+    """Persist the active curriculum mode in session metadata.
+
+    Returns False for invalid modes. Creates a session if none exists yet.
+    """
+    if mode not in SELECTABLE_CURRICULUM_MODES:
+        return False
+    session = await db.get_latest_session(user_id)
+    if session is None:
+        session = await db.create_session(user_id=user_id, session_type="general")
+    metadata = dict(session.metadata or {})
+    metadata["active_curriculum_mode"] = mode
+    session.metadata = metadata
+    await db.update_session(session)
+    return True
+
 
 def _normalize_pattern_id(pattern_id: str) -> str:
     """Normalize pattern ID, converting old ft_* format to new slugs if needed."""
@@ -32,7 +87,7 @@ def _find_quest(quest_id: str, mode: str = "fast_track") -> dict | None:
     data = get_curriculum_data()
 
     # First pass: exact ID match
-    for curriculum_mode in [mode, "fast_track", "complete"]:
+    for curriculum_mode in _mode_search_order(mode):
         curriculum = data.get("curriculum", {}).get(curriculum_mode, [])
         for pattern in curriculum:
             for concept in pattern.get("concepts", []):
@@ -55,7 +110,7 @@ def _find_quest(quest_id: str, mode: str = "fast_track") -> dict | None:
     best_match = None
     best_match_len = 0
 
-    for curriculum_mode in [mode, "fast_track", "complete"]:
+    for curriculum_mode in _mode_search_order(mode):
         curriculum = data.get("curriculum", {}).get(curriculum_mode, [])
         for pattern in curriculum:
             for concept in pattern.get("concepts", []):
@@ -89,7 +144,7 @@ def _find_similar_quests(quest_id: str, max_results: int = 5) -> list[str]:
 
     # Find quests with overlapping words
     matches = []
-    for curriculum_mode in ["fast_track", "complete"]:
+    for curriculum_mode in _mode_search_order():
         curriculum = data.get("curriculum", {}).get(curriculum_mode, [])
         for pattern in curriculum:
             for concept in pattern.get("concepts", []):
@@ -111,7 +166,7 @@ def _get_pattern_from_curriculum(
     pattern_id: str, mode: str = "fast_track"
 ) -> dict | None:
     """Get pattern details from V2 curriculum structure (checks multiple modes)."""
-    for curriculum_mode in [mode, "fast_track", "complete"]:
+    for curriculum_mode in _mode_search_order(mode):
         result = get_pattern_by_id(pattern_id, curriculum_mode)
         if result is not None:
             return result
@@ -148,10 +203,17 @@ def _get_all_quests_for_pattern(
     return result
 
 
-def _count_total_quests_for_pattern(pattern_id: str) -> int:
-    """Count total practice problems for a given pattern."""
-    for mode in ["fast_track", "complete"]:
-        pattern = get_pattern_by_id(pattern_id, mode)
+def _count_total_quests_for_pattern(
+    pattern_id: str, mode: str = DEFAULT_CURRICULUM_MODE
+) -> int:
+    """Count total practice problems for a pattern in the preferred mode.
+
+    Searches the preferred ``mode`` first, then other modes, returning the
+    count from the first mode that defines the pattern. This keeps fast_track
+    denominators unchanged while letting neetcode-only patterns resolve.
+    """
+    for curriculum_mode in _mode_search_order(mode):
+        pattern = get_pattern_by_id(pattern_id, curriculum_mode)
         if pattern:
             return sum(
                 len(concept.get("practice_problems", []))
@@ -235,7 +297,7 @@ async def _recommend_next_quest(
 
 def _get_pattern_concepts(pattern_id: str, mode: str = "fast_track") -> list[str]:
     """Get all concept names for a pattern."""
-    for curriculum_mode in [mode, "fast_track", "complete"]:
+    for curriculum_mode in _mode_search_order(mode):
         pattern = get_pattern_by_id(pattern_id, curriculum_mode)
         if pattern:
             return [
