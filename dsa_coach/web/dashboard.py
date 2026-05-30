@@ -6,6 +6,8 @@ Run with: streamlit run dsa_coach/web/dashboard.py
 
 from __future__ import annotations
 
+from datetime import date
+
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -56,7 +58,7 @@ st.markdown(
 )
 
 
-_CARD_HEIGHT = 360
+_CARD_HEIGHT = 480
 
 
 def render_command_center(data: dict):
@@ -137,8 +139,6 @@ def render_command_center(data: dict):
 
 def render_interview_date_picker():
     """Date picker that persists the interview date via SyncDatabase."""
-    from datetime import date
-
     from dsa_coach.storage.sync import SyncDatabase
 
     with SyncDatabase() as db:
@@ -162,6 +162,16 @@ _STATUS_DOT = {
 }
 
 
+def _fmt_short_date(iso: str | None) -> str:
+    """Format an ISO date as 'Mon DD', or an em dash when absent."""
+    if not iso:
+        return "—"
+    try:
+        return date.fromisoformat(iso).strftime("%b %d")
+    except ValueError:
+        return iso
+
+
 def render_practice_matrix(data: dict):
     """Render the problem x day grid as a markdown table."""
     matrix = data.get("matrix", {"days": [], "patterns": []})
@@ -171,23 +181,32 @@ def render_practice_matrix(data: dict):
         return
 
     day_labels = [d[8:10] for d in days]  # day-of-month
-    header = "| | Problem | " + " | ".join(day_labels) + " |"
-    sep = "|---|---|" + "|".join(["---"] * len(days)) + "|"
+    day_labels[-1] = f"**{day_labels[-1]}**"  # today
+    header = "| | Problem | Solved | " + " | ".join(day_labels) + " |"
+    sep = "|---|---|---|" + "|".join(["---"] * len(days)) + "|"
     lines = [header, sep]
 
+    blanks = " | ".join([""] * (len(days) + 1))  # +1 for the Solved column
     for pat in matrix["patterns"]:
-        empties = " | ".join([""] * len(days))
-        lines.append(f"| | **{pat['pattern_name']}** | {empties} |")
+        lines.append(f"| | **{pat['pattern_name']}** | {blanks} |")
         for prob in pat["problems"]:
             dot = _STATUS_DOT.get(prob["status"], "⬜")
             slice_num = prob.get("slice", 0)
             slice_tag = f" `S{slice_num}`" if slice_num else ""
+            solved = _fmt_short_date(prob.get("first_solved"))
             cells = [_CELL_GLYPH.get(prob["cells"].get(d, ""), "") for d in days]
             lines.append(
-                f"| {dot} | {prob['name']}{slice_tag} | " + " | ".join(cells) + " |"
+                f"| {dot} | {prob['name']}{slice_tag} | {solved} | "
+                + " | ".join(cells)
+                + " |"
             )
 
     st.markdown("\n".join(lines))
+    st.caption(
+        f"Day columns = {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
+        f"(**{days[-1][8:10]}** = today). 'Solved' = first-solve date "
+        "(problems solved before this window show no day-cells but keep their dot)."
+    )
     st.caption(
         "🟩 first solve · 🟦 review pass · 🟧 review fail · "
         "🔴 overdue · 🟠 due today · 🟢 ok · ⬜ not started"

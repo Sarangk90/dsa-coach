@@ -259,6 +259,9 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     blob = " ".join(fake_st.markdown_calls)
     assert "Two Pointers" in blob
     assert "Two Sum II" in blob
+    # Solved column with the first-solve date shows past work even when day-cells are empty.
+    assert "Solved" in blob
+    assert "May 29" in blob
 
 
 def test_dashboard_main_renders_two_tabs(monkeypatch):
