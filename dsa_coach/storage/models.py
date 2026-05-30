@@ -109,6 +109,20 @@ class QuestCompletion(BaseModel):
     next_review_in: int = Field(default=1, description="Days until next review")
 
 
+class PracticeEvent(BaseModel):
+    """An append-only record of a single solve or review event."""
+
+    id: str = Field(description="Unique ID (UUID)")
+    user_id: str = Field(default="default")
+    quest_id: str = Field(description="Quest this event refers to")
+    pattern_id: str = Field(description="Pattern this quest belongs to")
+    event_type: str = Field(description="Type: 'solve' | 'review'")
+    event_date: datetime = Field(default_factory=datetime.now)
+    success: bool = Field(default=True, description="Whether the attempt succeeded")
+    time_minutes: int | None = Field(default=None)
+    hints_used: int = Field(default=0)
+
+
 class ConceptUnderstanding(BaseModel):
     """Track understanding of individual concepts within a pattern."""
 

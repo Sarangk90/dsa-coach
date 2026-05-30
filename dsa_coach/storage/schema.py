@@ -153,6 +153,22 @@ SCHEMA_SQL = """
     );
     CREATE INDEX IF NOT EXISTS idx_teaching_history_pattern ON teaching_history(user_id, pattern_id);
 
+    -- Practice events (append-only log of every solve/review)
+    CREATE TABLE IF NOT EXISTS practice_events (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        quest_id TEXT NOT NULL,
+        pattern_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        success INTEGER NOT NULL DEFAULT 1,
+        time_minutes INTEGER,
+        hints_used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_practice_events_user ON practice_events(user_id);
+    CREATE INDEX IF NOT EXISTS idx_practice_events_quest ON practice_events(user_id, quest_id);
+    CREATE INDEX IF NOT EXISTS idx_practice_events_date ON practice_events(user_id, event_date);
+
     -- Schema version table
     CREATE TABLE IF NOT EXISTS schema_version (
         version INTEGER PRIMARY KEY

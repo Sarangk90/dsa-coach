@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 import aiosqlite
 
-from .models import QuestCompletion
+from .models import PracticeEvent, QuestCompletion
 
 
 class QuestMixin:
@@ -104,6 +105,71 @@ class QuestMixin:
             ),
         )
         await self.conn.commit()
+
+    async def add_practice_event(
+        self,
+        user_id: str,
+        quest_id: str,
+        pattern_id: str,
+        event_type: str,
+        success: bool = True,
+        time_minutes: int | None = None,
+        hints_used: int = 0,
+        event_date: datetime | None = None,
+    ) -> str:
+        """Append a solve/review event. Returns the new event id."""
+        event_id = str(uuid.uuid4())
+        when = event_date or datetime.now()
+        await self.conn.execute(
+            """
+            INSERT INTO practice_events
+                (id, user_id, quest_id, pattern_id, event_type, event_date,
+                 success, time_minutes, hints_used)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                user_id,
+                quest_id,
+                pattern_id,
+                event_type,
+                when.isoformat(),
+                1 if success else 0,
+                time_minutes,
+                hints_used,
+            ),
+        )
+        await self.conn.commit()
+        return event_id
+
+    async def get_practice_events(
+        self, user_id: str = "default", since: datetime | None = None
+    ) -> list[PracticeEvent]:
+        """Get practice events for a user, oldest first."""
+        query = "SELECT * FROM practice_events WHERE user_id = ?"
+        params: list = [user_id]
+        if since is not None:
+            query += " AND event_date >= ?"
+            params.append(since.isoformat())
+        query += " ORDER BY event_date"
+
+        events: list[PracticeEvent] = []
+        async with self.conn.execute(query, params) as cursor:
+            async for row in cursor:
+                events.append(
+                    PracticeEvent(
+                        id=row["id"],
+                        user_id=row["user_id"],
+                        quest_id=row["quest_id"],
+                        pattern_id=row["pattern_id"],
+                        event_type=row["event_type"],
+                        event_date=datetime.fromisoformat(row["event_date"]),
+                        success=bool(row["success"]),
+                        time_minutes=row["time_minutes"],
+                        hints_used=row["hints_used"],
+                    )
+                )
+        return events
 
     def _row_to_quest_completion(self, row: aiosqlite.Row) -> QuestCompletion:
         """Convert database row to QuestCompletion model."""
