@@ -106,7 +106,7 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             "SELECT COUNT(*) AS n FROM practice_events"
         ) as cursor:
             row = await cursor.fetchone()
-            if row["n"] > 0:
+            if row is not None and row["n"] > 0:
                 return
 
         async with self.conn.execute(
