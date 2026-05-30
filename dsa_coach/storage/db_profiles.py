@@ -21,13 +21,17 @@ class ProfileMixin:
         ) as cursor:
             row = await cursor.fetchone()
             if row:
+                # interview_date may be absent on legacy schemas (e.g. right after
+                # the gamification migration recreates the table) until the next
+                # connect re-adds it; read it defensively via dict conversion.
+                row_data = dict(row)
                 return UserProfile(
-                    id=row["id"],
-                    name=row["name"],
-                    quests_completed=row["quests_completed"],
-                    created_at=datetime.fromisoformat(row["created_at"]),
-                    last_active=datetime.fromisoformat(row["last_active"]),
-                    interview_date=row["interview_date"],
+                    id=row_data["id"],
+                    name=row_data["name"],
+                    quests_completed=row_data["quests_completed"],
+                    created_at=datetime.fromisoformat(row_data["created_at"]),
+                    last_active=datetime.fromisoformat(row_data["last_active"]),
+                    interview_date=row_data.get("interview_date"),
                 )
 
         # Create new profile
