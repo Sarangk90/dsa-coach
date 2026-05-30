@@ -28,10 +28,23 @@ class FakeStreamlit:
         self.markdown_calls: list[str] = []
         self.progress_calls: list[tuple[float, str]] = []
         self.plotly_calls: list[object] = []
+        self.tab_labels: list[str] = []
+        self.date_value = None
+        self.warning_messages: list[str] = []
 
     def columns(self, spec):
         count = spec if isinstance(spec, int) else len(spec)
         return [DummyContext() for _ in range(count)]
+
+    def tabs(self, labels):
+        self.tab_labels = list(labels)
+        return [DummyContext() for _ in labels]
+
+    def date_input(self, *_args, **_kwargs):
+        return self.date_value
+
+    def warning(self, message: str):
+        self.warning_messages.append(message)
 
     def selectbox(self, *_args, **_kwargs):
         return self.select_values.pop(0)
@@ -102,6 +115,22 @@ def _sample_dashboard_data() -> dict:
         },
         "due_reviews": [],
         "streak": 7,
+        "countdown": {"interview_date": "2026-06-14", "days_left": 15},
+        "review_queue": {
+            "overdue": [
+                {
+                    "quest_id": "trapping_rain_water",
+                    "pattern_id": "two_pointers",
+                    "due_date": "2026-05-27",
+                    "days_overdue": 3,
+                    "review_count": 1,
+                }
+            ],
+            "due_today": [],
+            "upcoming": [],
+        },
+        "readiness_estimate": 72,
+        "weak_patterns": [],
         "patterns": [
             {
                 "pattern_id": "sliding_window",
@@ -185,39 +214,34 @@ def test_render_compact_stats_sets_readiness_metric(monkeypatch):
     assert readiness_metrics[0][1] == "85%"
 
 
-def test_dashboard_main_orchestrates_renderer_calls(monkeypatch):
+def test_render_command_center_shows_readiness_and_overdue(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    dashboard.render_command_center(_sample_dashboard_data())
+
+    readiness = [m for m in fake_st.metric_calls if m[0] == "Readiness (est.)"]
+    assert readiness and readiness[0][1] == "72%"
+    blob = " ".join(fake_st.caption_messages + fake_st.markdown_calls)
+    assert "trapping_rain_water" in blob or "Trapping Rain Water" in blob
+
+
+def test_dashboard_main_renders_two_tabs(monkeypatch):
     fake_st = FakeStreamlit()
     data = _sample_dashboard_data()
     calls: dict[str, int] = {}
 
-    def _mark(name):
-        calls[name] = calls.get(name, 0) + 1
-
     monkeypatch.setattr(dashboard, "st", fake_st)
     monkeypatch.setattr(dashboard, "get_dashboard_data", lambda: data)
-    monkeypatch.setattr(dashboard, "render_compact_stats", lambda _d: _mark("stats"))
     monkeypatch.setattr(
-        dashboard, "render_slice_progress_compact", lambda _d: _mark("slice")
+        dashboard, "render_command_center", lambda _d: calls.__setitem__("cmd", 1)
     )
     monkeypatch.setattr(
-        dashboard, "render_pattern_table_compact", lambda _d: _mark("patterns")
+        dashboard, "render_matrix_tab", lambda _d: calls.__setitem__("matrix_tab", 1)
     )
-    monkeypatch.setattr(
-        dashboard, "render_due_reviews_compact", lambda _d: _mark("due")
-    )
-    monkeypatch.setattr(
-        dashboard, "render_activity_compact", lambda _d: _mark("activity")
-    )
-    monkeypatch.setattr(dashboard, "render_problem_table", lambda _d: _mark("problems"))
 
     dashboard.main()
 
-    assert fake_st.title_calls == ["Google L6 Interview Prep"]
-    assert calls == {
-        "stats": 1,
-        "slice": 1,
-        "patterns": 1,
-        "due": 1,
-        "activity": 1,
-        "problems": 1,
-    }
+    assert fake_st.tab_labels == ["Command Center", "Practice Matrix"]
+    assert calls.get("cmd") == 1
+    assert calls.get("matrix_tab") == 1

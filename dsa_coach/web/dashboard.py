@@ -56,35 +56,70 @@ st.markdown(
 )
 
 
+def render_command_center(data: dict):
+    """Decision-first view: countdown + readiness, the review queue, then overview."""
+    countdown = data.get("countdown")
+    cols = st.columns(2)
+    with cols[0]:
+        st.metric("Interview in", f"{countdown['days_left']}d" if countdown else "—")
+    with cols[1]:
+        st.metric("Readiness (est.)", f"{data.get('readiness_estimate', 0)}%")
+
+    if not countdown:
+        st.warning(
+            "Set your interview date in the Practice Matrix tab to see a countdown."
+        )
+
+    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    st.markdown("**Today's review queue**")
+    overdue, due_today = queue["overdue"], queue["due_today"]
+    if not overdue and not due_today:
+        st.success("Nothing overdue or due today.")
+    for r in overdue:
+        name = r["quest_id"].replace("_", " ").title()
+        st.caption(f"🔴 {name} · {r['pattern_id']} — {r['days_overdue']}d overdue")
+    for r in due_today:
+        name = r["quest_id"].replace("_", " ").title()
+        st.caption(f"🟠 {name} · {r['pattern_id']} — due today")
+
+    # Existing overview panels (preserved — no regression).
+    render_compact_stats(data)
+    render_slice_progress_compact(data)
+    render_pattern_table_compact(data)
+    render_due_reviews_compact(data)
+    render_activity_compact(data)
+
+
+def render_interview_date_picker():
+    """Date picker that persists the interview date via SyncDatabase."""
+    from datetime import date
+
+    from dsa_coach.storage.sync import SyncDatabase
+
+    with SyncDatabase() as db:
+        current = db.get_interview_date()
+        default = date.fromisoformat(current) if current else None
+        picked = st.date_input("Interview date", value=default)
+        if picked and (current is None or picked.isoformat() != current):
+            db.set_interview_date("default", picked.isoformat())
+
+
+def render_matrix_tab(data: dict):
+    """Second dashboard tab: interview-date picker + problem view."""
+    render_interview_date_picker()
+    render_problem_table(data)
+
+
 def main():
     """Main dashboard entry point."""
-    # Load data
     data = get_dashboard_data()
+    st.title("Google L6 Interview Prep")
 
-    # Compact header with title and key stats inline
-    col_title, col_stats = st.columns([2, 3])
-    with col_title:
-        st.title("Google L6 Interview Prep")
-    with col_stats:
-        render_compact_stats(data)
-
-    # Row 1: Slice Progress (compact)
-    render_slice_progress_compact(data)
-
-    # Row 2: Pattern table + Due Reviews + Activity (3 columns)
-    col1, col2, col3 = st.columns([2, 1, 1.5])
-    with col1:
-        render_pattern_table_compact(data)
-    with col2:
-        render_due_reviews_compact(data)
-    with col3:
-        render_activity_compact(data)
-
-    # Row 3: Problem table (in expander)
-    with st.expander(
-        f"📋 Problem List ({len(data['problems'])} problems)", expanded=False
-    ):
-        render_problem_table(data)
+    tab_cmd, tab_matrix = st.tabs(["Command Center", "Practice Matrix"])
+    with tab_cmd:
+        render_command_center(data)
+    with tab_matrix:
+        render_matrix_tab(data)
 
 
 def render_compact_stats(data: dict):
