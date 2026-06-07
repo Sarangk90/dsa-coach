@@ -12,6 +12,7 @@ from .quest_helpers import (
     _find_quest,
     _get_solutions_dir,
     _normalize_quest_id,
+    _resolve_canonical_quest_id,
 )
 from .registry import ToolResult, tool
 
@@ -115,7 +116,7 @@ async def record_review(
     :param success: Whether the review was successful
     :return: Updated review schedule
     """
-    quest_id = _normalize_quest_id(quest_id)
+    quest_id = _resolve_canonical_quest_id(quest_id)
 
     completion = await db.get_quest_completion(user_id, quest_id)
     if not completion:
@@ -223,6 +224,8 @@ async def manage_solution(
             success=False,
             error=f"Quest '{quest_id}' not found",
         )
+    # Use the canonical curriculum id so files are never created under aliases.
+    quest_id = quest["id"]
 
     if action == "template":
         template = quest.get("template", "# No template provided\n")
@@ -340,6 +343,7 @@ async def review_code(
             success=False,
             error=f"Quest '{quest_id}' not found",
         )
+    quest_id = quest["id"]
 
     return ToolResult(
         success=True,

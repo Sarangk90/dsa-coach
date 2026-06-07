@@ -15,10 +15,12 @@ from ..logging_config import ToolLogger
 from ..storage.db import Database
 from ..storage.models import ConceptUnderstanding
 from .quest_helpers import (
+    _count_total_quests_for_pattern,
     _get_all_quests_for_pattern,
     _get_pattern_concepts,
     _get_pattern_from_curriculum,
     _normalize_pattern_id,
+    _resolve_canonical_quest_id,
 )
 from .registry import ToolResult, tool
 
@@ -159,8 +161,12 @@ async def get_pattern_details(
     # Get teaching history
     teaching_history = await db.get_teaching_history(user_id, pattern_id)
 
-    # Get derived stats (source of truth)
-    derived_stats = await db.get_derived_pattern_stats(user_id, pattern_id)
+    # Get derived stats (source of truth), scaled against the live curriculum
+    # total so the reported progress matches all_quests_count.
+    curriculum_total = _count_total_quests_for_pattern(pattern_id, mode)
+    derived_stats = await db.get_derived_pattern_stats(
+        user_id, pattern_id, quests_total=curriculum_total or None
+    )
 
     result = {
         "pattern_id": pattern_id,
@@ -293,6 +299,8 @@ async def record_learning(
             # Try to get from current session
             session = await db.get_latest_session(user_id)
             quest_id = session.current_quest if session else "unknown"
+        elif quest_id != "unknown":
+            quest_id = _resolve_canonical_quest_id(quest_id)
 
         mistake_id = await db.add_mistake(
             user_id=user_id,
@@ -425,12 +433,17 @@ async def record_learning(
         if not milestone_type or milestone_type not in VALID_MILESTONE_TYPES:
             milestone_type = "other"
 
+        canonical_quest_id = (
+            _resolve_canonical_quest_id(quest_id)
+            if quest_id and quest_id != "unknown"
+            else quest_id
+        )
         milestone_id = await db.add_milestone(
             user_id=user_id,
             milestone_type=milestone_type,
             description=description or f"Achievement: {milestone_type}",
             pattern_id=pattern_id,
-            quest_id=quest_id,
+            quest_id=canonical_quest_id,
         )
 
         return ToolResult(

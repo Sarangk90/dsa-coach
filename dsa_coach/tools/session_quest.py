@@ -22,6 +22,7 @@ from .quest_helpers import (
     _normalize_pattern_id,
     _normalize_quest_id,
     _recommend_next_quest,
+    _resolve_canonical_quest_id,
     _set_active_mode,
     should_create_note,
 )
@@ -148,7 +149,7 @@ async def start_quest(
 
     # Determine which quest to assign
     if quest_id:
-        # Normalize and find specific quest
+        # Normalize and find specific quest (aliases resolve to canonical IDs)
         quest_id = _normalize_quest_id(quest_id)
         quest = _find_quest(quest_id, active_mode)
         if not quest:
@@ -162,6 +163,7 @@ async def start_quest(
                 success=False,
                 error=error_msg,
             )
+        quest_id = quest["id"]
     elif pattern_id:
         # Get next uncompleted for pattern
         pattern_id = _normalize_pattern_id(pattern_id)
@@ -315,7 +317,7 @@ async def complete_quest(
             error=error_msg,
         )
 
-    quest_id = session.current_quest
+    quest_id = _resolve_canonical_quest_id(session.current_quest, active_mode)
     pattern_id = quest.get("pattern", "unknown")
 
     # Check if this quest was already completed (re-completion check)
@@ -372,12 +374,17 @@ async def complete_quest(
         hints_used=hints_used,
     )
 
-    # Get or calculate quests_total for proper progress scaling
+    # Always prefer the live curriculum total so a grown curriculum refreshes
+    # the denominator (prevents stale quests_total drift). Fall back to any
+    # stored value only when the pattern isn't in the curriculum.
     pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-    if pattern_progress and pattern_progress.quests_total > 0:
+    curriculum_total = _count_total_quests_for_pattern(pattern_id, active_mode)
+    if curriculum_total > 0:
+        quests_total = curriculum_total
+    elif pattern_progress and pattern_progress.quests_total > 0:
         quests_total = pattern_progress.quests_total
     else:
-        quests_total = _count_total_quests_for_pattern(pattern_id, active_mode)
+        quests_total = 0
 
     # Get derived stats from quest_completions (single source of truth)
     # Pass quests_total for proper progress scaling
@@ -396,7 +403,8 @@ async def complete_quest(
             quests_total=quests_total,
         )
 
-    if pattern_progress.quests_total == 0:
+    # Refresh the denominator from the curriculum so it can't go stale.
+    if quests_total > 0:
         pattern_progress.quests_total = quests_total
 
     # Update timestamp (not a counter, still needed)
