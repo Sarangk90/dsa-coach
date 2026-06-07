@@ -43,7 +43,7 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 PREFERRED_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")  # or "openai"
 
 # Model settings
-OPENAI_MODEL = "gpt-5.4"
+OPENAI_MODEL = "gpt-5.5"
 ANTHROPIC_MODEL = "claude-sonnet-4-6"
 
 # Extended Thinking (Anthropic only)
