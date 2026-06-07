@@ -53,6 +53,11 @@ conversations/
 # Backup files (migration artifacts)
 *.bak
 
+# Database backups (reschedule script + manual safety copies)
+coach.bak-*.db
+coach.db.bak-*
+coach.db.backup-*
+
 # Archive (research artifacts, backup files)
 archive/
 

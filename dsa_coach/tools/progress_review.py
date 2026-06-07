@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
-from ..constants import REVIEW_INTERVALS
+from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS
 from ..curriculum import get_pattern_name, get_problem_name
+from ..domain.review_scheduling import next_review_interval
 from ..storage.db import Database
 from .quest_helpers import (
     _find_quest,
@@ -15,6 +16,14 @@ from .quest_helpers import (
     _resolve_canonical_quest_id,
 )
 from .registry import ToolResult, tool
+
+
+async def _resolve_review_deadline(db: Database, user_id: str) -> date | None:
+    """Review deadline = interview_date - buffer; None when no interview date set."""
+    iso = await db.get_interview_date(user_id)
+    if not iso:
+        return None
+    return date.fromisoformat(iso) - timedelta(days=INTERVIEW_REVIEW_BUFFER_DAYS)
 
 
 @tool(
@@ -128,12 +137,15 @@ async def record_review(
     completion.review_count += 1
     completion.last_reviewed = datetime.now()
 
-    # Calculate next review interval (spaced repetition)
-    if success:
-        idx = min(completion.review_count, len(REVIEW_INTERVALS) - 1)
-        completion.next_review_in = REVIEW_INTERVALS[idx]
-    else:
-        completion.next_review_in = 1
+    # Interview-aware cadence: compressed + deadline-capped during the run-up,
+    # normal spaced repetition otherwise (incl. when no interview date is set).
+    deadline = await _resolve_review_deadline(db, user_id)
+    completion.next_review_in = next_review_interval(
+        review_count=completion.review_count,
+        success=success,
+        today=datetime.now().date(),
+        deadline=deadline,
+    )
 
     await db.upsert_quest_completion(completion)
 
