@@ -4,7 +4,9 @@ Provides async database operations with automatic migrations.
 The Database class composes domain-specific mixins for a clean public API.
 """
 
+import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import aiosqlite
@@ -19,10 +21,9 @@ from .schema import SCHEMA_SQL
 # Default database path
 DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 
-# Schema version for migrations
-SCHEMA_VERSION = (
-    5  # v5: Added UNIQUE constraints for idempotency + derived stats methods
-)
+# Schema version for migrations.
+# v6: canonicalize quest IDs (lossless merge) + resync pattern_progress cache.
+SCHEMA_VERSION = 6
 
 
 class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMixin):
@@ -67,6 +68,7 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         await self._migrate_add_thinking_column()
         await self._migrate_add_interview_date()
         await self._migrate_seed_practice_events()
+        await self._run_versioned_migrations()
 
     async def _migrate_add_thinking_column(self) -> None:
         """Add thinking and thinking_signature columns to messages table if missing."""
@@ -153,6 +155,228 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
                         r["last_reviewed"],
                     ),
                 )
+        await self.conn.commit()
+
+    # ==================== Versioned, backed-up migrations ====================
+
+    async def _get_schema_version(self) -> int:
+        """Return the highest recorded schema version (0 if none)."""
+        async with self.conn.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_version"
+        ) as cursor:
+            row = await cursor.fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
+    async def _set_schema_version(self, version: int) -> None:
+        """Record the applied schema version (single-row table)."""
+        await self.conn.execute("DELETE FROM schema_version")
+        await self.conn.execute(
+            "INSERT INTO schema_version (version) VALUES (?)", (version,)
+        )
+        await self.conn.commit()
+
+    async def _backup_database(self, tag: str) -> Path | None:
+        """Snapshot the DB before a mutating migration.
+
+        Only snapshots real on-disk databases that already contain user data,
+        so fresh/empty (and in-memory test) databases are skipped. Uses SQLite's
+        atomic ``VACUUM INTO`` when available, falling back to a file copy.
+        Returns the backup path, or None when no backup was needed.
+        """
+        if str(self.db_path) == ":memory:":
+            return None
+
+        async with self.conn.execute(
+            "SELECT (SELECT COUNT(*) FROM quest_completions) "
+            "+ (SELECT COUNT(*) FROM pattern_progress)"
+        ) as cursor:
+            row = await cursor.fetchone()
+        if not row or not row[0]:
+            return None
+
+        backups_dir = self.db_path.parent / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        target = backups_dir / f"{self.db_path.name}.{tag}.{timestamp}.bak"
+
+        await self.conn.commit()
+        try:
+            await self.conn.execute("VACUUM INTO ?", (str(target),))
+        except Exception:
+            # Fallback: file copy (DB is in a consistent state pre-migration).
+            shutil.copy2(self.db_path, target)
+        return target
+
+    async def _run_versioned_migrations(self) -> None:
+        """Run one-time data-integrity migrations, backing up first.
+
+        Gated by ``schema_version`` so it runs at most once per DB and never
+        churns user data on every connect.
+        """
+        current = await self._get_schema_version()
+        if current >= SCHEMA_VERSION:
+            return
+
+        await self._backup_database(f"v{SCHEMA_VERSION}_premigrate")
+        await self._migrate_canonicalize_quest_ids()
+        await self._migrate_resync_pattern_progress()
+        await self._set_schema_version(SCHEMA_VERSION)
+
+    @staticmethod
+    def _merge_completion_rows(keep: dict, drop: dict) -> dict:
+        """Merge two completion rows for the same problem, losslessly.
+
+        Keeps the richest signal: earliest completion, most reviews, latest
+        review, best (lowest) hint/time, and success if either succeeded.
+        """
+
+        def _earliest(a: str | None, b: str | None) -> str | None:
+            vals = [v for v in (a, b) if v]
+            return min(vals) if vals else None
+
+        def _latest(a: str | None, b: str | None) -> str | None:
+            vals = [v for v in (a, b) if v]
+            return max(vals) if vals else None
+
+        times = [t for t in (keep.get("time_minutes"), drop.get("time_minutes")) if t]
+        keep_reviewed = keep.get("last_reviewed") or ""
+        drop_reviewed = drop.get("last_reviewed") or ""
+        if drop_reviewed > keep_reviewed:
+            next_review_in = (
+                drop.get("next_review_in") or keep.get("next_review_in") or 1
+            )
+        else:
+            next_review_in = (
+                keep.get("next_review_in") or drop.get("next_review_in") or 1
+            )
+
+        return {
+            "completed_at": _earliest(keep["completed_at"], drop["completed_at"])
+            or keep["completed_at"],
+            "time_minutes": min(times) if times else None,
+            "hints_used": min(keep.get("hints_used") or 0, drop.get("hints_used") or 0),
+            "success": 1 if (keep.get("success") or drop.get("success")) else 0,
+            "review_count": max(
+                keep.get("review_count") or 0, drop.get("review_count") or 0
+            ),
+            "last_reviewed": _latest(
+                keep.get("last_reviewed"), drop.get("last_reviewed")
+            ),
+            "next_review_in": next_review_in,
+        }
+
+    async def _migrate_canonicalize_quest_ids(self) -> None:
+        """Rewrite alias quest IDs to canonical curriculum problem_id values.
+
+        Fixes records created when tools accepted fuzzy aliases like
+        ``course_schedule`` instead of ``graphs_course_schedule``. When a
+        canonical row already exists, the two are MERGED losslessly (never
+        blindly deleted) so no completion history is lost.
+        """
+        from ..tools.quest_helpers import _resolve_canonical_quest_id
+
+        async with self.conn.execute("SELECT * FROM quest_completions") as cursor:
+            rows = [dict(r) async for r in cursor]
+
+        for row in rows:
+            canonical = _resolve_canonical_quest_id(row["quest_id"])
+            if canonical == row["quest_id"]:
+                continue
+
+            async with self.conn.execute(
+                "SELECT * FROM quest_completions WHERE user_id = ? AND quest_id = ?",
+                (row["user_id"], canonical),
+            ) as cursor:
+                existing = await cursor.fetchone()
+
+            if existing:
+                merged = self._merge_completion_rows(dict(existing), row)
+                await self.conn.execute(
+                    """
+                    UPDATE quest_completions
+                    SET completed_at = ?, time_minutes = ?, hints_used = ?,
+                        success = ?, review_count = ?, last_reviewed = ?,
+                        next_review_in = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        merged["completed_at"],
+                        merged["time_minutes"],
+                        merged["hints_used"],
+                        merged["success"],
+                        merged["review_count"],
+                        merged["last_reviewed"],
+                        merged["next_review_in"],
+                        existing["id"],
+                    ),
+                )
+                await self.conn.execute(
+                    "DELETE FROM quest_completions WHERE id = ?", (row["id"],)
+                )
+            else:
+                new_id = f"{row['user_id']}_{canonical}"
+                await self.conn.execute(
+                    "UPDATE quest_completions SET id = ?, quest_id = ? WHERE id = ?",
+                    (new_id, canonical, row["id"]),
+                )
+
+            # Relabel related history (append-only tables keep all rows).
+            for table in ("practice_events", "mistakes", "milestones"):
+                await self.conn.execute(
+                    f"UPDATE {table} SET quest_id = ? "
+                    "WHERE user_id = ? AND quest_id = ?",
+                    (canonical, row["user_id"], row["quest_id"]),
+                )
+            await self.conn.execute(
+                "UPDATE sessions SET current_quest = ? "
+                "WHERE user_id = ? AND current_quest = ?",
+                (canonical, row["user_id"], row["quest_id"]),
+            )
+
+        await self.conn.commit()
+
+    async def _migrate_resync_pattern_progress(self) -> None:
+        """Resync pattern_progress cache from the source of truth.
+
+        Recomputes ONLY derived cache fields (quests_completed, quests_total,
+        progress) from quest_completions + the live curriculum. Never touches
+        quest_completions. ``mastered`` is sticky (never downgraded) so an
+        earned mastery is not lost when the curriculum grows.
+        """
+        from ..tools.quest_helpers import _count_total_quests_for_pattern
+
+        async with self.conn.execute("SELECT * FROM pattern_progress") as cursor:
+            rows = [dict(r) async for r in cursor]
+
+        for row in rows:
+            user_id = row["user_id"]
+            pattern_id = row["pattern_id"]
+
+            curriculum_total = _count_total_quests_for_pattern(pattern_id)
+            total = (
+                curriculum_total if curriculum_total > 0 else (row["quests_total"] or 0)
+            )
+
+            stats = await self.get_derived_pattern_stats(
+                user_id, pattern_id, quests_total=total
+            )
+            mastered = bool(row["mastered"]) or bool(stats["mastered"])
+
+            await self.conn.execute(
+                """
+                UPDATE pattern_progress
+                SET quests_completed = ?, quests_total = ?, progress = ?, mastered = ?
+                WHERE id = ?
+                """,
+                (
+                    stats["quests_completed"],
+                    total,
+                    stats["progress"],
+                    1 if mastered else 0,
+                    row["id"],
+                ),
+            )
+
         await self.conn.commit()
 
     async def _migrate_confidence_to_progress(self) -> None:
