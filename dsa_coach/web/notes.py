@@ -54,3 +54,45 @@ def load_notes_index(notes_dir: Path) -> list[dict]:
             }
         )
     return sorted(entries, key=lambda e: e["display_name"])
+
+
+def _callout_html(ctype: str, title: str, body_lines: list[str]) -> str:
+    icon, border, bg = _CALLOUT_STYLES.get(ctype.lower(), _DEFAULT_STYLE)
+    header = f"{icon} {title}" if title else icon
+    body_html = "<br>".join(line for line in body_lines if line)
+    inner = f"<strong>{header}</strong>"
+    if body_html:
+        inner += f"<br>{body_html}"
+    return (
+        f'<div style="border-left:4px solid {border};background:{bg};'
+        f'padding:0.5rem 0.75rem;margin:0.5rem 0;border-radius:0 4px 4px 0">'
+        f"{inner}</div>"
+    )
+
+
+def transform_obsidian_markdown(content: str) -> str:
+    """Strip YAML frontmatter and convert Obsidian callouts to styled HTML divs."""
+    content = _FRONTMATTER.sub("", content, count=1)
+
+    lines = content.split("\n")
+    result: list[str] = []
+    i = 0
+    while i < len(lines):
+        m = _CALLOUT_START.match(lines[i])
+        if m:
+            ctype, title = m.group(1), m.group(2).strip()
+            # Remove leading dash from foldable callouts (e.g., "- Title" -> "Title")
+            if title.startswith("- "):
+                title = title[2:]
+            body: list[str] = []
+            i += 1
+            while i < len(lines) and lines[i].startswith(">"):
+                cont = _CONT_LINE.match(lines[i])
+                if cont:
+                    body.append(cont.group(1))
+                i += 1
+            result.append(_callout_html(ctype, title, body))
+        else:
+            result.append(lines[i])
+            i += 1
+    return "\n".join(result)
