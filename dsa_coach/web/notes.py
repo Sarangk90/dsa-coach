@@ -96,3 +96,20 @@ def transform_obsidian_markdown(content: str) -> str:
             result.append(lines[i])
             i += 1
     return "\n".join(result)
+
+
+def render_pattern_note(path: Path) -> None:
+    """Render a pattern note file in the current Streamlit context."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        st.error(f"Could not read note: {path.name}")
+        return
+
+    meta = _parse_frontmatter(raw)
+    date = meta.get("date", "—")
+    sessions = meta.get("source_sessions", "—")
+    st.caption(f"Generated: {date} · Source sessions: {sessions}")
+
+    body = transform_obsidian_markdown(raw)
+    st.markdown(body, unsafe_allow_html=True)

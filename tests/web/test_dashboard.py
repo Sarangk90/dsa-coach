@@ -63,17 +63,17 @@ class FakeStreamlit:
     def success(self, message: str):
         self.success_messages.append(message)
 
-    def caption(self, message: str):
-        self.caption_messages.append(message)
-
     def metric(self, label, value, delta=None):
         self.metric_calls.append((label, value, delta))
 
     def title(self, message: str):
         self.title_calls.append(message)
 
-    def markdown(self, message: str):
+    def markdown(self, message: str, **_kwargs):
         self.markdown_calls.append(message)
+
+    def caption(self, message: str, **_kwargs):
+        self.caption_messages.append(message)
 
     def progress(self, value: float, text: str):
         self.progress_calls.append((value, text))
@@ -288,7 +288,7 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     assert "May 29" in blob
 
 
-def test_dashboard_main_renders_two_tabs(monkeypatch):
+def test_dashboard_main_renders_three_tabs(monkeypatch):
     fake_st = FakeStreamlit()
     data = _sample_dashboard_data()
     calls: dict[str, int] = {}
@@ -301,9 +301,13 @@ def test_dashboard_main_renders_two_tabs(monkeypatch):
     monkeypatch.setattr(
         dashboard, "render_matrix_tab", lambda _d: calls.__setitem__("matrix_tab", 1)
     )
+    monkeypatch.setattr(
+        dashboard, "render_notes_tab", lambda: calls.__setitem__("notes_tab", 1)
+    )
 
     dashboard.main()
 
-    assert fake_st.tab_labels == ["Command Center", "Practice Matrix"]
+    assert fake_st.tab_labels == ["Command Center", "Practice Matrix", "Pattern Notes"]
     assert calls.get("cmd") == 1
     assert calls.get("matrix_tab") == 1
+    assert calls.get("notes_tab") == 1

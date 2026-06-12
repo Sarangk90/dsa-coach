@@ -7,11 +7,15 @@ Run with: streamlit run dsa_coach/web/dashboard.py
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import plotly.graph_objects as go
 import streamlit as st
 
 from dsa_coach.web.data import estimate_completion_weeks, get_dashboard_data
+from dsa_coach.web.notes import load_notes_index, render_pattern_note
+
+_NOTES_DIR = Path(__file__).resolve().parents[2] / "notes" / "Patterns"
 
 # Page configuration
 st.set_page_config(
@@ -172,44 +176,194 @@ def _fmt_short_date(iso: str | None) -> str:
         return iso
 
 
+_C_SOLVE = "#2a7a43"  # green  — first solves
+_C_REVIEW = "#2563a8"  # blue   — review events
+_C_PLANNED = "#b07820"  # amber  — scheduled (◌)
+_C_MUTED = "#ccc"  # light  — zero / empty
+
+
+def _totals_cell_html(d: str, stats: dict, today_key: str) -> str:
+    """HTML for one day column in the totals row.
+
+    Past/today: green solve count / blue italic review count.
+    Future:     amber italic ◌N for planned reviews (or muted dot).
+    """
+    s = stats[d]
+    if d <= today_key:
+        parts = []
+        if s["solves"]:
+            parts.append(
+                f'<span style="color:{_C_SOLVE};font-weight:bold">{s["solves"]}</span>'
+            )
+        if s["reviews"]:
+            parts.append(
+                f'<span style="color:{_C_REVIEW};font-style:italic">{s["reviews"]}</span>'
+            )
+        inner = (
+            ' <span style="color:#aaa">/</span> '.join(parts)
+            if parts
+            else f'<span style="color:{_C_MUTED}">·</span>'
+        )
+    else:
+        if s["planned"]:
+            inner = f'<span style="color:{_C_PLANNED};font-style:italic">◌{s["planned"]}</span>'
+        else:
+            inner = f'<span style="color:{_C_MUTED}">·</span>'
+    return f'<td style="text-align:center;font-size:0.8rem;padding:3px 4px;background:#f6f6f6">{inner}</td>'
+
+
 def render_practice_matrix(data: dict):
-    """Render the problem x day grid as a markdown table."""
+    """Render the problem × day grid as a colour-coded HTML table.
+
+    - **Next Review** column: spaced-rep due date per problem (blue text).
+    - **◌** in the exact future day column where the next review lands (amber).
+    - **Totals row** (below headers): per-day velocity split by colour —
+        🟢 green = new solves, 🔵 blue italic = reviews, amber ◌N = planned.
+    """
     matrix = data.get("matrix", {"days": [], "patterns": []})
     days = matrix["days"]
+    patterns = matrix["patterns"]
     if not days:
         st.info("No data yet — solve a problem to start the matrix.")
         return
 
-    day_labels = [d[8:10] for d in days]  # day-of-month
-    day_labels[-1] = f"**{day_labels[-1]}**"  # today
-    header = "| | Problem | Solved | " + " | ".join(day_labels) + " |"
-    sep = "|---|---|---|" + "|".join(["---"] * len(days)) + "|"
-    lines = [header, sep]
+    today_key = date.today().isoformat()
 
-    blanks = " | ".join([""] * (len(days) + 1))  # +1 for the Solved column
-    for pat in matrix["patterns"]:
-        lines.append(f"| | **{pat['pattern_name']}** | {blanks} |")
+    # --- Per-day breakdown: solves, reviews, planned ---
+    daily_stats: dict[str, dict[str, int]] = {
+        d: {"solves": 0, "reviews": 0, "planned": 0} for d in days
+    }
+    for pat in patterns:
+        for prob in pat["problems"]:
+            for d, event in prob["cells"].items():
+                if d in daily_stats:
+                    if event == "first":
+                        daily_stats[d]["solves"] += 1
+                    else:
+                        daily_stats[d]["reviews"] += 1
+            nrd = prob.get("next_review_date")
+            if nrd and nrd in daily_stats:
+                daily_stats[nrd]["planned"] += 1
+
+    # Shared CSS snippets
+    _TD = "padding:2px 4px;border-bottom:1px solid #eee;vertical-align:middle;"  # noqa: N806
+    _TH = "padding:3px 4px;border-bottom:2px solid #ddd;text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
+    _DAY_W = "min-width:26px;width:28px;"  # noqa: N806
+    # Date columns: just wide enough for "Mon DD" at 0.76 rem (~46 px)
+    _DATE_W = "width:46px;min-width:46px;"  # noqa: N806
+
+    # ── Header row ──────────────────────────────────────────────────────────
+    header_ths = [
+        f'<th style="{_TH}width:20px"></th>',
+        f'<th style="{_TH}min-width:80px;text-align:left">Problem</th>',
+        f'<th style="{_TH}{_DATE_W}">Solved</th>',
+        f'<th style="{_TH}{_DATE_W}">Due</th>',
+    ]
+    for d in days:
+        dd = d[8:10]
+        if d == today_key:
+            label = f"<b>{dd}</b>"
+            bg = "background:#fffbee;"
+        elif d > today_key:
+            label = f"<i>{dd}</i>"
+            bg = "background:#f4f4ff;"
+        else:
+            label = dd
+            bg = ""
+        header_ths.append(f'<th style="{_TH}{_DAY_W}{bg}">{label}</th>')
+    thead = "<tr>" + "".join(header_ths) + "</tr>"
+
+    # ── Totals row ───────────────────────────────────────────────────────────
+    totals_tds = [
+        f'<td style="{_TD}"></td>',
+        f'<td style="{_TD}font-size:0.76rem;color:#888;font-style:italic">Daily totals</td>',
+        f'<td style="{_TD}"></td>',
+        f'<td style="{_TD}font-size:0.72rem;text-align:center;color:#888">'
+        f'<b style="color:{_C_SOLVE}">S</b> / <i style="color:{_C_REVIEW}">R</i></td>',
+    ]
+    for d in days:
+        totals_tds.append(_totals_cell_html(d, daily_stats, today_key))
+    totals_row = (
+        '<tr style="border-bottom:2px solid #ddd">' + "".join(totals_tds) + "</tr>"
+    )
+
+    thead_html = f"<thead>{thead}{totals_row}</thead>"
+
+    # ── Body rows (pattern headers + problems) ───────────────────────────────
+    body_parts: list[str] = []
+    n_day_cols = len(days)
+
+    for pat in patterns:
+        # Pattern section header
+        body_parts.append(
+            f'<tr style="background:#eef2f8">'
+            f'<td style="{_TD}"></td>'
+            f'<td colspan="{3 + n_day_cols}" style="{_TD}font-weight:bold;font-size:0.84rem">'
+            f"{pat['pattern_name']}</td>"
+            f"</tr>"
+        )
+
         for prob in pat["problems"]:
             dot = _STATUS_DOT.get(prob["status"], "⬜")
             slice_num = prob.get("slice", 0)
-            slice_tag = f" `S{slice_num}`" if slice_num else ""
+            slice_tag = (
+                f' <span style="display:inline;font-size:0.68rem;font-weight:600;'
+                f"background:#e8e8e8;padding:1px 3px;border-radius:2px;"
+                f'font-family:monospace;color:#555">S{slice_num}</span>'
+                if slice_num
+                else ""
+            )
             solved = _fmt_short_date(prob.get("first_solved"))
-            cells = [_CELL_GLYPH.get(prob["cells"].get(d, ""), "") for d in days]
-            lines.append(
-                f"| {dot} | {prob['name']}{slice_tag} | {solved} | "
-                + " | ".join(cells)
-                + " |"
+            next_rev = _fmt_short_date(prob.get("next_review_date"))
+            next_rev_key = prob.get("next_review_date")
+
+            day_tds: list[str] = []
+            for d in days:
+                if d in prob["cells"]:
+                    glyph = _CELL_GLYPH.get(prob["cells"][d], "")
+                    day_tds.append(
+                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.88rem">{glyph}</td>'
+                    )
+                elif next_rev_key and d == next_rev_key:
+                    day_tds.append(
+                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.9rem;color:{_C_PLANNED}">◌</td>'
+                    )
+                else:
+                    day_tds.append(f'<td style="{_TD}{_DAY_W}"></td>')
+
+            body_parts.append(
+                f"<tr>"
+                f'<td style="{_TD}text-align:center">{dot}</td>'
+                f'<td style="{_TD}font-size:0.8rem;min-width:80px;max-width:140px;word-break:break-word">{prob["name"]}{slice_tag}</td>'
+                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:#666">{solved}</td>'
+                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{_C_REVIEW}">{next_rev}</td>'
+                + "".join(day_tds)
+                + "</tr>"
             )
 
-    st.markdown("\n".join(lines))
+    tbody_html = "<tbody>" + "".join(body_parts) + "</tbody>"
+
+    html = (
+        '<div style="overflow-x:auto;margin-top:0.5rem">'
+        '<table style="border-collapse:collapse;width:100%;font-family:inherit">'
+        + thead_html
+        + tbody_html
+        + "</table></div>"
+    )
+    st.markdown(html, unsafe_allow_html=True)
     st.caption(
-        f"Day columns = {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
-        f"(**{days[-1][8:10]}** = today). 'Solved' = first-solve date "
-        "(problems solved before this window show no day-cells but keep their dot)."
+        f"Columns: {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
+        f"(bold = today · italic = future 7 days). "
+        f"Totals row: "
+        f"\u2022 {chr(0x2588)} green = new solves  "
+        f"\u2022 italic blue = reviews  "
+        f"\u2022 amber ◌N = planned reviews"
     )
     st.caption(
         "🟩 first solve · 🟦 review pass · 🟧 review fail · "
-        "🔴 overdue · 🟠 due today · 🟢 ok · ⬜ not started"
+        f"<span style='color:{_C_PLANNED}'>◌</span> scheduled · "
+        "🔴 overdue · 🟠 due today · 🟢 ok · ⬜ not started",
+        unsafe_allow_html=True,
     )
 
 
@@ -219,16 +373,33 @@ def render_matrix_tab(data: dict):
     render_practice_matrix(data)
 
 
+def render_notes_tab() -> None:
+    """Third dashboard tab: browse and render generated pattern notes."""
+    entries = load_notes_index(_NOTES_DIR)
+    if not entries:
+        st.info("No notes yet — run: python scripts/generate_pattern_notes.py --apply")
+        return
+
+    names = [e["display_name"] for e in entries]
+    selected = st.selectbox("Pattern", names, label_visibility="collapsed")
+    entry = next(e for e in entries if e["display_name"] == selected)
+    render_pattern_note(entry["path"])
+
+
 def main():
     """Main dashboard entry point."""
     data = get_dashboard_data()
     st.title("Google L6 Interview Prep")
 
-    tab_cmd, tab_matrix = st.tabs(["Command Center", "Practice Matrix"])
+    tab_cmd, tab_matrix, tab_notes = st.tabs(
+        ["Command Center", "Practice Matrix", "Pattern Notes"]
+    )
     with tab_cmd:
         render_command_center(data)
     with tab_matrix:
         render_matrix_tab(data)
+    with tab_notes:
+        render_notes_tab()
 
 
 def render_compact_stats(data: dict):
