@@ -44,12 +44,13 @@ def load_notes_index(notes_dir: Path) -> list[dict]:
     entries = []
     for path in notes_dir.glob("*.md"):
         meta = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        raw_sessions = meta.get("source_sessions", 0)
         entries.append(
             {
                 "display_name": str(meta.get("title", path.stem)),
                 "path": path,
                 "date": str(meta.get("date", "—")),
-                "source_sessions": int(meta.get("source_sessions", 0)),
+                "source_sessions": raw_sessions if isinstance(raw_sessions, int) else 0,
             }
         )
     return sorted(entries, key=lambda e: e["display_name"])
