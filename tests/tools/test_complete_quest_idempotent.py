@@ -12,7 +12,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import complete_quest, start_quest
+from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
 
 
 @pytest_asyncio.fixture
@@ -243,7 +243,7 @@ async def test_total_quests_completed_matches_records(test_db: Database):
 
 @pytest.mark.asyncio
 async def test_progress_with_hints_calculates_correctly(test_db: Database):
-    """Confidence calculation should account for hints used."""
+    """Progress calculation should account for hints used."""
     user_id = "test_user"
     pattern_id = "arrays_hashing"
 
@@ -277,19 +277,29 @@ async def test_progress_with_hints_calculates_correctly(test_db: Database):
         user_id=user_id,
     )
 
-    # Get derived stats (pass quests_total for scaled progress calculation)
-    # arrays_hashing has 6 quests, max_points = 6 * 15 = 90
     quests_total = 6
     derived = await test_db.get_derived_pattern_stats(
         user_id, pattern_id, quests_total=quests_total
     )
 
-    # Earned points: 15 (no hints) + 10 (with hints) = 25
-    # Confidence formula: round((25 / 90) * 100) = 28
     expected_progress = 28
     assert derived["progress"] == expected_progress, (
         f"Expected progress {expected_progress}, got {derived['progress']}"
     )
+
+    # A clean review should redeem the hinted completion to full credit (+5 points).
+    await record_review(
+        db=test_db,
+        quest_id="arrays_hashing_group_anagrams",
+        success=True,
+        hints_used=0,
+        user_id=user_id,
+    )
+
+    redeemed = await test_db.get_derived_pattern_stats(
+        user_id, pattern_id, quests_total=quests_total
+    )
+    assert redeemed["progress"] > expected_progress
 
 
 @pytest.mark.asyncio

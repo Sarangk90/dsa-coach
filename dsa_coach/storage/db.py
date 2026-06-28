@@ -23,7 +23,8 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 
 # Schema version for migrations.
 # v6: canonicalize quest IDs (lossless merge) + resync pattern_progress cache.
-SCHEMA_VERSION = 6
+# v7: redeemable progress (clean review restores full points).
+SCHEMA_VERSION = 7
 
 
 class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMixin):

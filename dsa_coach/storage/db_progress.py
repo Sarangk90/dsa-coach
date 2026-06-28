@@ -135,12 +135,19 @@ class ProgressMixin:
             SELECT
                 COUNT(*) as quests_completed,
                 COALESCE(SUM(
-                    CASE WHEN success = 1 THEN
-                        CASE WHEN hints_used = 0 THEN ? ELSE ? END
+                    CASE WHEN qc.success = 1 THEN
+                        CASE WHEN qc.hints_used = 0 OR EXISTS (
+                            SELECT 1 FROM practice_events pe
+                            WHERE pe.user_id = qc.user_id
+                              AND pe.quest_id = qc.quest_id
+                              AND pe.event_type = 'review'
+                              AND pe.success = 1
+                              AND pe.hints_used = 0
+                        ) THEN ? ELSE ? END
                     ELSE 0 END
                 ), 0) as earned_points
-            FROM quest_completions
-            WHERE user_id = ? AND pattern_id = ?
+            FROM quest_completions qc
+            WHERE qc.user_id = ? AND qc.pattern_id = ?
             """,
             (POINTS_NO_HINTS, POINTS_WITH_HINTS, user_id, pattern_id),
         ) as cursor:

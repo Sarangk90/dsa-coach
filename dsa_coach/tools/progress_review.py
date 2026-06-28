@@ -9,7 +9,9 @@ from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS
 from ..curriculum import get_pattern_name, get_problem_name
 from ..domain.review_scheduling import next_review_interval
 from ..storage.db import Database
+from ..storage.models import PatternProgress
 from .quest_helpers import (
+    _count_total_quests_for_pattern,
     _find_quest,
     _get_solutions_dir,
     _normalize_quest_id,
@@ -116,6 +118,7 @@ async def record_review(
     db: Database,
     quest_id: str,
     success: bool = True,
+    hints_used: int = 0,
     user_id: str = "default",
 ) -> ToolResult:
     """
@@ -123,6 +126,7 @@ async def record_review(
 
     :param quest_id: The quest that was reviewed
     :param success: Whether the review was successful
+    :param hints_used: Number of hints used during the review (0 = clean review)
     :return: Updated review schedule
     """
     quest_id = _resolve_canonical_quest_id(quest_id)
@@ -156,7 +160,39 @@ async def record_review(
         pattern_id=completion.pattern_id,
         event_type="review",
         success=success,
+        hints_used=hints_used,
     )
+
+    pattern_progress = await db.get_pattern_progress(user_id, completion.pattern_id)
+    curriculum_total = _count_total_quests_for_pattern(completion.pattern_id)
+    quests_total = (
+        curriculum_total
+        if curriculum_total > 0
+        else (pattern_progress.quests_total if pattern_progress else 0)
+    )
+
+    derived_stats = await db.get_derived_pattern_stats(
+        user_id, completion.pattern_id, quests_total=quests_total
+    )
+
+    if not pattern_progress:
+        pattern_progress = PatternProgress(
+            id=f"{user_id}_{completion.pattern_id}",
+            user_id=user_id,
+            pattern_id=completion.pattern_id,
+            quests_total=quests_total,
+        )
+
+    if quests_total > 0:
+        pattern_progress.quests_total = quests_total
+
+    pattern_progress.last_practiced = datetime.now()
+    pattern_progress.quests_completed = int(derived_stats["quests_completed"])
+    pattern_progress.progress = int(derived_stats["progress"])
+    if derived_stats["mastered"] and not pattern_progress.mastered:
+        pattern_progress.mastered = True
+
+    await db.upsert_pattern_progress(pattern_progress)
 
     next_review_date = datetime.now() + timedelta(days=completion.next_review_in)
 
