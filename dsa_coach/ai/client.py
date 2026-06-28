@@ -196,7 +196,9 @@ def call_openai(messages: list[dict], max_tokens: int = 1000) -> str:
     client = openai.OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
     response = client.chat.completions.create(
-        model=OPENAI_MODEL, messages=messages, max_tokens=max_tokens, temperature=0.7
+        model=OPENAI_MODEL,
+        messages=messages,
+        max_completion_tokens=max_tokens,
     )
 
     return response.choices[0].message.content
@@ -275,6 +277,49 @@ def get_ai_response(
         openai_messages = [{"role": "system", "content": system_prompt}] + messages
         return call_openai(messages=openai_messages, max_tokens=max_tokens)
 
+    raise RuntimeError(
+        "No LLM provider available. Please:\n"
+        "1. pip install openai anthropic python-dotenv\n"
+        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
+    )
+
+
+def get_ai_response_with_usage(
+    user_message: str,
+    system_prompt: str,
+    max_tokens: int = 2000,
+) -> tuple[str, int, int]:
+    """Like get_ai_response but also returns (text, input_tokens, output_tokens)."""
+    messages = [{"role": "user", "content": user_message}]
+
+    def _anthropic() -> tuple[str, int, int]:
+        c = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        r = c.messages.create(
+            model=ANTHROPIC_MODEL,
+            max_tokens=max_tokens,
+            system=system_prompt,
+            messages=messages,
+        )
+        return r.content[0].text, r.usage.input_tokens, r.usage.output_tokens
+
+    def _openai() -> tuple[str, int, int]:
+        c = openai.OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+        r = c.chat.completions.create(
+            model=OPENAI_MODEL,
+            messages=[{"role": "system", "content": system_prompt}] + messages,
+            max_completion_tokens=max_tokens,
+        )
+        u = r.usage
+        return r.choices[0].message.content, u.prompt_tokens, u.completion_tokens
+
+    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
+        return _anthropic()
+    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
+        return _openai()
+    if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
+        return _anthropic()
+    if OPENAI_AVAILABLE and OPENAI_API_KEY:
+        return _openai()
     raise RuntimeError(
         "No LLM provider available. Please:\n"
         "1. pip install openai anthropic python-dotenv\n"
@@ -418,8 +463,7 @@ async def call_openai_with_tools(
     kwargs = {
         "model": OPENAI_MODEL,
         "messages": messages,
-        "max_tokens": max_tokens,
-        "temperature": 0.7,
+        "max_completion_tokens": max_tokens,
     }
 
     if tools:

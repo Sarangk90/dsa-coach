@@ -166,6 +166,31 @@ class LearningMixin:
                 )
         return mistakes
 
+    async def get_pattern_mistakes(self, user_id: str, pattern_id: str) -> list[dict]:
+        """Get all mistakes for a specific pattern, ordered by recurrence desc."""
+        mistakes = []
+        async with self.conn.execute(
+            """
+            SELECT * FROM mistakes WHERE user_id = ? AND pattern_id = ?
+            ORDER BY recurrence_count DESC, logged_at DESC
+            """,
+            (user_id, pattern_id),
+        ) as cursor:
+            async for row in cursor:
+                mistakes.append(
+                    {
+                        "id": row["id"],
+                        "quest_id": row["quest_id"],
+                        "pattern_id": row["pattern_id"],
+                        "mistake_type": row["mistake_type"],
+                        "description": row["description"],
+                        "lesson_learned": row["lesson_learned"],
+                        "logged_at": row["logged_at"],
+                        "recurrence_count": row["recurrence_count"],
+                    }
+                )
+        return mistakes
+
     async def get_recurring_mistake_types(self, user_id: str) -> list[dict]:
         """Get mistake types that occur 2+ times."""
         mistakes = []

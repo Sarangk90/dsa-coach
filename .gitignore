@@ -49,6 +49,7 @@ progress.json
 coach.db
 solutions/
 conversations/
+notes/
 
 # Backup files (migration artifacts)
 *.bak

@@ -15,6 +15,7 @@ from pathlib import Path
 from .db import DEFAULT_DB_PATH, Database
 from .models import (
     ConceptUnderstanding,
+    Message,
     PatternProgress,
     PracticeEvent,
     QuestCompletion,
@@ -69,6 +70,17 @@ class SyncDatabase:
         self._run(self._db.set_interview_date(user_id, interview_date))
 
     # ==================== Session Operations ====================
+
+    def list_sessions(
+        self, user_id: str = "default", limit: int | None = None
+    ) -> list[dict]:
+        """List sessions with preview info. limit=None returns all sessions."""
+        actual_limit = limit if limit is not None else 10_000
+        return self._run(self._db.list_sessions(user_id=user_id, limit=actual_limit))
+
+    def get_messages(self, session_id: str) -> list[Message]:
+        """Get all messages for a session, ordered by creation time."""
+        return self._run(self._db.get_messages(session_id))
 
     def get_latest_session(self, user_id: str = "default") -> Session | None:
         """Get the most recent session for a user."""
@@ -224,6 +236,10 @@ class SyncDatabase:
     def get_recent_mistakes(self, user_id: str, limit: int = 5) -> list[dict]:
         """Get most recent mistakes."""
         return self._run(self._db.get_recent_mistakes(user_id, limit))
+
+    def get_pattern_mistakes(self, user_id: str, pattern_id: str) -> list[dict]:
+        """Get all mistakes for a specific pattern."""
+        return self._run(self._db.get_pattern_mistakes(user_id, pattern_id))
 
     def get_recurring_mistake_types(self, user_id: str) -> list[dict]:
         """Get mistake types that occur 2+ times."""
