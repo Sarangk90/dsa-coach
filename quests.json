@@ -183,8 +183,10 @@
                 "tags": [
                   "hash-map",
                   "complement",
-                  "blind-75"
-                ]
+                  "blind-75",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/two-sum/"
               },
               {
                 "problem_id": "arrays_hashing_group_anagrams",
@@ -202,8 +204,10 @@
                 "tags": [
                   "hash-map",
                   "string",
-                  "grouping"
-                ]
+                  "grouping",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/group-anagrams/"
               },
               {
                 "problem_id": "arrays_hashing_top_k_frequent_elements",
@@ -222,8 +226,10 @@
                   "hash-map",
                   "frequency",
                   "heap",
-                  "top-k"
-                ]
+                  "top-k",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/top-k-frequent-elements/"
               }
             ]
           },
@@ -249,8 +255,10 @@
                 "tags": [
                   "prefix-sum",
                   "hash-map",
-                  "subarray"
-                ]
+                  "subarray",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/subarray-sum-equals-k/"
               },
               {
                 "problem_id": "arrays_hashing_product_of_array_except_self",
@@ -268,8 +276,10 @@
                 "tags": [
                   "prefix-suffix",
                   "array",
-                  "in-place"
-                ]
+                  "in-place",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/product-of-array-except-self/"
               }
             ]
           },
@@ -294,8 +304,10 @@
                 "tags": [
                   "matrix",
                   "in-place",
-                  "2d-array"
-                ]
+                  "2d-array",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/rotate-image/"
               }
             ]
           }
@@ -357,7 +369,8 @@
                   "blind-75",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/3sum/"
               },
               {
                 "problem_id": "two_pointers_container_with_most_water",
@@ -377,7 +390,8 @@
                   "optimization",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/container-with-most-water/"
               },
               {
                 "problem_id": "two_pointers_trapping_rain_water",
@@ -399,7 +413,8 @@
                   "hard",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/trapping-rain-water/"
               }
             ]
           },
@@ -425,8 +440,10 @@
                 "tags": [
                   "linked-list",
                   "fast-slow",
-                  "cycle-detection"
-                ]
+                  "cycle-detection",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/linked-list-cycle/"
               },
               {
                 "problem_id": "two_pointers_find_duplicate_number",
@@ -443,8 +460,10 @@
                 "tags": [
                   "array",
                   "cycle-detection",
-                  "floyd"
-                ]
+                  "floyd",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/find-the-duplicate-number/"
               }
             ]
           }
@@ -504,8 +523,10 @@
                 "tags": [
                   "sliding-window",
                   "hash-set",
-                  "blind-75"
-                ]
+                  "blind-75",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/longest-substring-without-repeating-characters/"
               },
               {
                 "problem_id": "sliding_window_minimum_window_substring",
@@ -522,8 +543,10 @@
                 "tags": [
                   "sliding-window",
                   "hash-map",
-                  "hard"
-                ]
+                  "hard",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/minimum-window-substring/"
               }
             ]
           },
@@ -548,8 +571,10 @@
                 "tags": [
                   "sliding-window",
                   "frequency",
-                  "permutation"
-                ]
+                  "permutation",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/permutation-in-string/"
               }
             ]
           }
@@ -608,8 +633,10 @@
                 ],
                 "tags": [
                   "binary-search",
-                  "template"
-                ]
+                  "template",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/binary-search/"
               },
               {
                 "problem_id": "binary_search_rotated_sorted_array",
@@ -626,8 +653,10 @@
                 "tags": [
                   "binary-search",
                   "rotated",
-                  "blind-75"
-                ]
+                  "blind-75",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/search-in-rotated-sorted-array/"
               }
             ]
           },
@@ -651,8 +680,10 @@
                 ],
                 "tags": [
                   "binary-search",
-                  "answer-space"
-                ]
+                  "answer-space",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/koko-eating-bananas/"
               },
               {
                 "problem_id": "binary_search_capacity_ship_packages",
@@ -669,8 +700,10 @@
                 "tags": [
                   "binary-search",
                   "answer-space",
-                  "feasibility"
-                ]
+                  "feasibility",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/capacity-to-ship-packages-within-d-days/"
               }
             ]
           }
@@ -733,8 +766,10 @@
                 "tags": [
                   "recursion",
                   "memoization",
-                  "dp-intro"
-                ]
+                  "dp-intro",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/fibonacci-number/"
               },
               {
                 "problem_id": "recursion_climbing_stairs",
@@ -751,8 +786,10 @@
                 "tags": [
                   "recursion",
                   "fibonacci",
-                  "dp"
-                ]
+                  "dp",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/climbing-stairs/"
               },
               {
                 "problem_id": "recursion_power_x_n",
@@ -769,8 +806,10 @@
                 "tags": [
                   "recursion",
                   "divide-conquer",
-                  "math"
-                ]
+                  "math",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/powx-n/"
               }
             ]
           },
@@ -799,7 +838,8 @@
                   "string",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/decode-ways/"
               },
               {
                 "problem_id": "recursion_unique_paths",
@@ -821,7 +861,8 @@
                   "grid",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/unique-paths/"
               }
             ]
           },
@@ -849,7 +890,8 @@
                   "dp",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/jump-game/"
               }
             ]
           }
@@ -911,8 +953,10 @@
                 "tags": [
                   "tree",
                   "dfs",
-                  "inorder"
-                ]
+                  "inorder",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/binary-tree-inorder-traversal/"
               },
               {
                 "problem_id": "trees_maximum_depth",
@@ -930,8 +974,10 @@
                 "tags": [
                   "tree",
                   "dfs",
-                  "recursion"
-                ]
+                  "recursion",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/maximum-depth-of-binary-tree/"
               }
             ]
           },
@@ -957,8 +1003,10 @@
                 "tags": [
                   "tree",
                   "bst",
-                  "validation"
-                ]
+                  "validation",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/validate-binary-search-tree/"
               },
               {
                 "problem_id": "trees_kth_smallest_bst",
@@ -979,7 +1027,8 @@
                   "inorder",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/kth-smallest-element-in-a-bst/"
               },
               {
                 "problem_id": "trees_lowest_common_ancestor_bst",
@@ -996,8 +1045,10 @@
                 "tags": [
                   "tree",
                   "bst",
-                  "lca"
-                ]
+                  "lca",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-search-tree/"
               }
             ]
           },
@@ -1022,8 +1073,10 @@
                 "tags": [
                   "tree",
                   "dfs",
-                  "path"
-                ]
+                  "path",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/path-sum/"
               },
               {
                 "problem_id": "trees_path_sum_ii",
@@ -1044,7 +1097,8 @@
                   "path",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/path-sum-ii/"
               },
               {
                 "problem_id": "trees_max_path_sum",
@@ -1065,7 +1119,8 @@
                   "google",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/binary-tree-maximum-path-sum/"
               }
             ]
           },
@@ -1090,8 +1145,10 @@
                 "tags": [
                   "tree",
                   "bfs",
-                  "level-order"
-                ]
+                  "level-order",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/binary-tree-level-order-traversal/"
               },
               {
                 "problem_id": "trees_right_side_view",
@@ -1109,8 +1166,10 @@
                 "tags": [
                   "tree",
                   "bfs",
-                  "level-order"
-                ]
+                  "level-order",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/binary-tree-right-side-view/"
               }
             ]
           },
@@ -1136,8 +1195,10 @@
                   "recursion",
                   "construction",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-2"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal/"
               },
               {
                 "problem_id": "trees_serialize_deserialize",
@@ -1156,8 +1217,10 @@
                   "bfs",
                   "design",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-2"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/serialize-and-deserialize-binary-tree/"
               }
             ]
           }
@@ -1223,8 +1286,10 @@
                   "graph",
                   "dfs",
                   "grid",
-                  "blind-75"
-                ]
+                  "blind-75",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/number-of-islands/"
               },
               {
                 "problem_id": "graphs_clone_graph",
@@ -1243,8 +1308,10 @@
                   "graph",
                   "dfs",
                   "hash-map",
-                  "clone"
-                ]
+                  "clone",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/clone-graph/"
               }
             ]
           },
@@ -1270,8 +1337,10 @@
                   "graph",
                   "bfs",
                   "multi-source",
-                  "grid"
-                ]
+                  "grid",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/rotting-oranges/"
               },
               {
                 "problem_id": "graphs_01_matrix",
@@ -1289,8 +1358,10 @@
                   "graph",
                   "bfs",
                   "distance",
-                  "grid"
-                ]
+                  "grid",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/01-matrix/"
               },
               {
                 "problem_id": "graphs_shortest_path_binary_matrix",
@@ -1311,7 +1382,8 @@
                   "shortest-path",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/shortest-path-in-binary-matrix/"
               }
             ]
           },
@@ -1341,7 +1413,8 @@
                   "blind-75",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/course-schedule/"
               },
               {
                 "problem_id": "graphs_course_schedule_ii",
@@ -1362,7 +1435,8 @@
                   "dfs",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/course-schedule-ii/"
               },
               {
                 "problem_id": "graphs_alien_dictionary",
@@ -1384,7 +1458,8 @@
                   "hard",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/alien-dictionary/"
               }
             ]
           },
@@ -1413,7 +1488,8 @@
                   "connected-components",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/number-of-provinces/"
               },
               {
                 "problem_id": "graphs_redundant_connection",
@@ -1430,8 +1506,10 @@
                 "tags": [
                   "graph",
                   "union-find",
-                  "cycle"
-                ]
+                  "cycle",
+                  "slice-2"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/redundant-connection/"
               },
               {
                 "problem_id": "graphs_accounts_merge",
@@ -1452,7 +1530,8 @@
                   "string",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/accounts-merge/"
               }
             ]
           },
@@ -1482,7 +1561,8 @@
                   "shortest-path",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/network-delay-time/"
               },
               {
                 "problem_id": "graphs_cheapest_flights_k_stops",
@@ -1505,7 +1585,8 @@
                   "shortest-path",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/cheapest-flights-within-k-stops/"
               }
             ]
           },
@@ -1531,8 +1612,10 @@
                   "bfs",
                   "string",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-2"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/word-ladder/"
               }
             ]
           }
@@ -1599,7 +1682,8 @@
                   "1d",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/maximum-subarray/"
               },
               {
                 "problem_id": "dynamic_programming_house_robber",
@@ -1620,7 +1704,8 @@
                   "linear",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/house-robber/"
               },
               {
                 "problem_id": "dynamic_programming_house_robber_ii",
@@ -1640,7 +1725,8 @@
                   "circular",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/house-robber-ii/"
               },
               {
                 "problem_id": "dynamic_programming_best_time_stock_ii",
@@ -1661,7 +1747,8 @@
                   "state-machine",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock-ii/"
               },
               {
                 "problem_id": "dynamic_programming_stock_cooldown",
@@ -1680,7 +1767,8 @@
                   "state-machine",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock-with-cooldown/"
               },
               {
                 "problem_id": "dynamic_programming_longest_increasing_subsequence",
@@ -1702,7 +1790,8 @@
                   "binary-search",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/longest-increasing-subsequence/"
               }
             ]
           },
@@ -1728,8 +1817,10 @@
                 "tags": [
                   "dp",
                   "2d",
-                  "grid"
-                ]
+                  "grid",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/unique-paths/"
               },
               {
                 "problem_id": "dynamic_programming_minimum_path_sum",
@@ -1751,7 +1842,8 @@
                   "path",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/minimum-path-sum/"
               },
               {
                 "problem_id": "dynamic_programming_maximal_square",
@@ -1771,7 +1863,8 @@
                   "grid",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/maximal-square/"
               },
               {
                 "problem_id": "dynamic_programming_dungeon_game",
@@ -1792,7 +1885,8 @@
                   "hard",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/dungeon-game/"
               }
             ]
           },
@@ -1822,7 +1916,8 @@
                   "lcs",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/longest-common-subsequence/"
               },
               {
                 "problem_id": "dynamic_programming_edit_distance",
@@ -1844,7 +1939,8 @@
                   "edit-distance",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/edit-distance/"
               }
             ]
           },
@@ -1874,7 +1970,8 @@
                   "blind-75",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/coin-change/"
               },
               {
                 "problem_id": "dynamic_programming_partition_equal_subset_sum",
@@ -1896,7 +1993,8 @@
                   "subset-sum",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/partition-equal-subset-sum/"
               },
               {
                 "problem_id": "dynamic_programming_target_sum",
@@ -1918,7 +2016,8 @@
                   "transform",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/target-sum/"
               },
               {
                 "problem_id": "dynamic_programming_coin_change_2",
@@ -1938,7 +2037,8 @@
                   "counting",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/coin-change-2/"
               }
             ]
           },
@@ -1966,7 +2066,8 @@
                   "dfs",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/house-robber-iii/"
               }
             ]
           },
@@ -1993,8 +2094,10 @@
                   "dp",
                   "palindrome",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-2"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/longest-palindromic-substring/"
               },
               {
                 "problem_id": "dynamic_programming_word_break",
@@ -2013,8 +2116,10 @@
                   "dp",
                   "segmentation",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/word-break/"
               }
             ]
           }
@@ -2081,7 +2186,8 @@
                   "cache",
                   "google-l6",
                   "slice-1"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/lru-cache/"
               }
             ]
           }
@@ -2140,7 +2246,8 @@
                   "string",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/generate-parentheses/"
               },
               {
                 "problem_id": "backtracking_subsets",
@@ -2160,7 +2267,8 @@
                   "bit-manipulation",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/subsets/"
               },
               {
                 "problem_id": "backtracking_permutations",
@@ -2179,7 +2287,8 @@
                   "recursion",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/permutations/"
               },
               {
                 "problem_id": "backtracking_combination_sum",
@@ -2198,7 +2307,8 @@
                   "recursion",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/combination-sum/"
               },
               {
                 "problem_id": "backtracking_word_search",
@@ -2218,7 +2328,8 @@
                   "dfs",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/word-search/"
               },
               {
                 "problem_id": "backtracking_n_queens",
@@ -2238,7 +2349,8 @@
                   "hard",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/n-queens/"
               }
             ]
           }
@@ -2299,7 +2411,8 @@
                   "top-k",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/kth-largest-element-in-an-array/"
               },
               {
                 "problem_id": "heaps_task_scheduler",
@@ -2320,7 +2433,8 @@
                   "scheduling",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/task-scheduler/"
               },
               {
                 "problem_id": "heaps_merge_k_sorted_lists",
@@ -2342,7 +2456,8 @@
                   "hard",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/merge-k-sorted-lists/"
               },
               {
                 "problem_id": "heaps_find_median_data_stream",
@@ -2363,7 +2478,8 @@
                   "hard",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/find-median-from-data-stream/"
               }
             ]
           }
@@ -2423,7 +2539,8 @@
                   "reversal",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/reverse-linked-list/"
               },
               {
                 "problem_id": "linked_lists_merge_two_sorted",
@@ -2443,7 +2560,8 @@
                   "merge",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/merge-two-sorted-lists/"
               }
             ]
           },
@@ -2471,7 +2589,8 @@
                   "reversal",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/reorder-list/"
               },
               {
                 "problem_id": "linked_lists_copy_random_pointer",
@@ -2492,7 +2611,8 @@
                   "deep-copy",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/copy-list-with-random-pointer/"
               }
             ]
           }
@@ -2550,7 +2670,8 @@
                   "next-greater",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/daily-temperatures/"
               },
               {
                 "problem_id": "monotonic_stack_largest_rectangle",
@@ -2570,7 +2691,8 @@
                   "hard",
                   "google-l6",
                   "slice-2"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/largest-rectangle-in-histogram/"
               }
             ]
           }
@@ -2628,7 +2750,8 @@
                   "sorting",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/merge-intervals/"
               },
               {
                 "problem_id": "intervals_non_overlapping",
@@ -2647,7 +2770,8 @@
                   "greedy",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/non-overlapping-intervals/"
               },
               {
                 "problem_id": "intervals_meeting_rooms_ii",
@@ -2668,7 +2792,8 @@
                   "sweep-line",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/meeting-rooms-ii/"
               }
             ]
           }
@@ -2728,7 +2853,8 @@
                   "string",
                   "google-l6",
                   "slice-3"
-                ]
+                ],
+                "leetcode_url": "https://leetcode.com/problems/implement-trie-prefix-tree/"
               }
             ]
           },
@@ -2754,8 +2880,10 @@
                   "backtracking",
                   "matrix",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-3"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/word-search-ii/"
               }
             ]
           }
@@ -2809,8 +2937,10 @@
                   "stack",
                   "string",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-1"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/valid-parentheses/"
               }
             ]
           }
@@ -2864,8 +2994,10 @@
                   "bit-manipulation",
                   "xor",
                   "google-core",
-                  "neetcode-150"
-                ]
+                  "neetcode-150",
+                  "slice-3"
+                ],
+                "leetcode_url": "https://leetcode.com/problems/single-number/"
               }
             ]
           }
@@ -4840,7 +4972,11 @@
         },
         {
           "widget": "slice_progress",
-          "data": ["slice_1_progress", "slice_2_progress", "slice_3_progress"],
+          "data": [
+            "slice_1_progress",
+            "slice_2_progress",
+            "slice_3_progress"
+          ],
           "label": "Google L6 Slice Progress"
         },
         {
