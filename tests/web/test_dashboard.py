@@ -16,8 +16,25 @@ class DummyContext:
         return False
 
 
+class FakeSessionState(dict):
+    """Minimal stand-in for ``st.session_state`` (attribute + dict access)."""
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def __setattr__(self, name, value):
+        self[name] = value
+
+
 class FakeStreamlit:
-    def __init__(self, select_values: list[str] | None = None):
+    def __init__(
+        self,
+        select_values: list[str] | None = None,
+        query_params: dict[str, str] | None = None,
+    ):
         self.select_values = list(select_values or [])
         self.dataframes: list[list[dict]] = []
         self.info_messages: list[str] = []
@@ -29,6 +46,11 @@ class FakeStreamlit:
         self.progress_calls: list[tuple[float, str]] = []
         self.plotly_calls: list[object] = []
         self.tab_labels: list[str] = []
+        self.segmented_options: list[str] = []
+        self.segmented_calls: list[tuple[str, list[str]]] = []
+        self.gdd_source: object = "__unset__"
+        self.session_state = FakeSessionState()
+        self.query_params: dict[str, str] = dict(query_params or {})
         self.date_value = None
         self.warning_messages: list[str] = []
         self.container_heights: list[object] = []
@@ -40,6 +62,13 @@ class FakeStreamlit:
     def tabs(self, labels):
         self.tab_labels = list(labels)
         return [DummyContext() for _ in labels]
+
+    def segmented_control(self, _label, options, key=None, **_kwargs):
+        self.segmented_options = list(options)
+        self.segmented_calls.append((_label, list(options)))
+        if key is not None:
+            return self.session_state.get(key)
+        return None
 
     def container(self, *_args, **kwargs):
         self.container_heights.append(kwargs.get("height"))
@@ -142,6 +171,8 @@ def _sample_dashboard_data() -> dict:
                 {
                     "pattern": "two_pointers",
                     "pattern_name": "Two Pointers",
+                    "done": 1,
+                    "total": 3,
                     "problems": [
                         {
                             "name": "Two Sum II",
@@ -274,6 +305,30 @@ def test_render_command_center_shows_readiness_and_overdue(monkeypatch):
     assert any(isinstance(h, int) for h in fake_st.container_heights)
 
 
+def test_command_center_hides_slice_card_under_neetcode(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["source"] = "neetcode_150"
+    dashboard.render_command_center(data)
+
+    assert "**Slice coverage**" not in fake_st.markdown_calls
+    # Focus-next still renders so the card isn't empty.
+    assert "**Focus next**" in fake_st.markdown_calls
+
+
+def test_command_center_shows_slice_card_for_fast_track(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["source"] = "fast_track"
+    dashboard.render_command_center(data)
+
+    assert "**Slice coverage**" in fake_st.markdown_calls
+
+
 def test_render_practice_matrix_emits_markdown(monkeypatch):
     fake_st = FakeStreamlit()
     monkeypatch.setattr(dashboard, "st", fake_st)
@@ -283,18 +338,21 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     blob = " ".join(fake_st.markdown_calls)
     assert "Two Pointers" in blob
     assert "Two Sum II" in blob
+    # Per-pattern done/total count badge is rendered in the section header.
+    assert "1/3" in blob
     # Solved column with the first-solve date shows past work even when day-cells are empty.
     assert "Solved" in blob
     assert "May 29" in blob
 
 
-def test_dashboard_main_renders_three_tabs(monkeypatch):
-    fake_st = FakeStreamlit()
-    data = _sample_dashboard_data()
-    calls: dict[str, int] = {}
-
+def _patch_main(monkeypatch, fake_st, calls: dict[str, int]):
     monkeypatch.setattr(dashboard, "st", fake_st)
-    monkeypatch.setattr(dashboard, "get_dashboard_data", lambda: data)
+
+    def _fake_gdd(source=None):
+        fake_st.gdd_source = source
+        return _sample_dashboard_data()
+
+    monkeypatch.setattr(dashboard, "get_dashboard_data", _fake_gdd)
     monkeypatch.setattr(
         dashboard, "render_command_center", lambda _d: calls.__setitem__("cmd", 1)
     )
@@ -305,9 +363,90 @@ def test_dashboard_main_renders_three_tabs(monkeypatch):
         dashboard, "render_notes_tab", lambda: calls.__setitem__("notes_tab", 1)
     )
 
+
+def test_dashboard_main_offers_all_tabs_and_defaults_to_command_center(monkeypatch):
+    fake_st = FakeStreamlit()
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
     dashboard.main()
 
-    assert fake_st.tab_labels == ["Command Center", "Practice Matrix", "Pattern Notes"]
-    assert calls.get("cmd") == 1
-    assert calls.get("matrix_tab") == 1
-    assert calls.get("notes_tab") == 1
+    # All three views are selectable...
+    assert fake_st.segmented_options == [
+        "Command Center",
+        "Practice Matrix",
+        "Pattern Notes",
+    ]
+    # ...but with no ?tab in the URL only the default view renders.
+    assert calls == {"cmd": 1}
+
+
+def test_dashboard_main_restores_tab_from_query_param(monkeypatch):
+    fake_st = FakeStreamlit(query_params={"tab": "Practice Matrix"})
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    # The Practice Matrix view is restored (not Command Center) after refresh.
+    assert calls == {"matrix_tab": 1}
+    assert fake_st.session_state["active_tab"] == "Practice Matrix"
+
+
+def test_dashboard_main_ignores_unknown_query_param(monkeypatch):
+    fake_st = FakeStreamlit(query_params={"tab": "bogus"})
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    assert calls == {"cmd": 1}
+    assert fake_st.session_state["active_tab"] == "Command Center"
+
+
+def test_dashboard_main_defaults_source_to_fast_track(monkeypatch):
+    fake_st = FakeStreamlit()
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    # The source lens defaults to Fast Track and is passed to the aggregator.
+    assert fake_st.gdd_source == "fast_track"
+    assert fake_st.session_state["active_source"] == "Fast Track"
+    # A source selector offering all three lenses is rendered.
+    source_options = [opts for _label, opts in fake_st.segmented_calls]
+    assert ["Fast Track", "NeetCode 150", "All"] in source_options
+
+
+def test_dashboard_main_restores_source_from_query_param(monkeypatch):
+    fake_st = FakeStreamlit(query_params={"source": "NeetCode 150"})
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    assert fake_st.gdd_source == "neetcode_150"
+    assert fake_st.session_state["active_source"] == "NeetCode 150"
+
+
+def test_dashboard_main_all_source_passes_none(monkeypatch):
+    fake_st = FakeStreamlit(query_params={"source": "All"})
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    assert fake_st.gdd_source is None
+    assert fake_st.session_state["active_source"] == "All"
+
+
+def test_dashboard_main_unknown_source_falls_back_to_fast_track(monkeypatch):
+    fake_st = FakeStreamlit(query_params={"source": "bogus"})
+    calls: dict[str, int] = {}
+    _patch_main(monkeypatch, fake_st, calls)
+
+    dashboard.main()
+
+    assert fake_st.gdd_source == "fast_track"
+    assert fake_st.session_state["active_source"] == "Fast Track"

@@ -12,7 +12,12 @@ from pathlib import Path
 import plotly.graph_objects as go
 import streamlit as st
 
-from dsa_coach.web.data import estimate_completion_weeks, get_dashboard_data
+from dsa_coach.web.data import (
+    CURRICULUM_SOURCE_MODES,
+    estimate_completion_weeks,
+    get_dashboard_data,
+    normalize_tab,
+)
 from dsa_coach.web.notes import load_notes_index, render_pattern_note
 
 _NOTES_DIR = Path(__file__).resolve().parents[2] / "notes" / "Patterns"
@@ -113,14 +118,19 @@ def render_command_center(data: dict):
 
     # --- Card 2: slice coverage + what to work on next ---
     with col_prog, st.container(height=_CARD_HEIGHT, border=True):
-        st.markdown("**Slice coverage**")
-        for s in data.get("slices", []):
-            total = s["total"] or 1
-            st.progress(
-                s["completed"] / total,
-                text=f"S{s['slice']} {s['name']}: {s['completed']}/{s['total']}",
+        # Slices are a fast_track-only construct, so the coverage bars only make
+        # sense under the Fast Track (or All) lens — hide them for NeetCode.
+        if data.get("source") != "neetcode_150":
+            st.markdown("**Slice coverage**")
+            for s in data.get("slices", []):
+                total = s["total"] or 1
+                st.progress(
+                    s["completed"] / total,
+                    text=f"S{s['slice']} {s['name']}: {s['completed']}/{s['total']}",
+                )
+            st.caption(
+                "S1 Foundation · S2 Expansion · S3 Mastery (slice-tagged problems)"
             )
-        st.caption("S1 Foundation · S2 Expansion · S3 Mastery (slice-tagged problems)")
         st.markdown("**Focus next**")
         weak = sorted(data.get("patterns", []), key=lambda p: p["progress"])
         focus = [p for p in weak if not p.get("mastered", False)][:4]
@@ -176,13 +186,60 @@ def _fmt_short_date(iso: str | None) -> str:
         return iso
 
 
-_C_SOLVE = "#2a7a43"  # green  — first solves
-_C_REVIEW = "#2563a8"  # blue   — review events
-_C_PLANNED = "#b07820"  # amber  — scheduled (◌)
-_C_MUTED = "#ccc"  # light  — zero / empty
+# Light-theme palette (kept as the historical default). The dark variant below
+# mirrors every key so the HTML matrix stays readable on both Streamlit themes.
+_PALETTE_LIGHT = {
+    "solve": "#2a7a43",  # green  — first solves
+    "review": "#2563a8",  # blue   — review events
+    "planned": "#b07820",  # amber  — scheduled (◌)
+    "muted": "#ccc",  # zero / empty marker
+    "sep": "#aaa",  # the "/" between solve and review counts
+    "dim": "#888",  # secondary labels
+    "dim_date": "#666",  # solved-date text
+    "tag_fg": "#555",  # slice tag text
+    "totals_bg": "#f6f6f6",
+    "today_bg": "#fffbee",
+    "future_bg": "#f4f4ff",
+    "pat_bg": "#eef2f8",
+    "tag_bg": "#e8e8e8",
+    "border": "#eee",
+    "border_strong": "#ddd",
+}
+
+# Dark-theme palette. Backgrounds use translucent white so they tint the active
+# Streamlit dark background instead of painting opaque light blocks; accent text
+# is brightened so green/blue/amber stay legible on a dark surface.
+_PALETTE_DARK = {
+    "solve": "#5fcf80",
+    "review": "#6db3f2",
+    "planned": "#e0a44a",
+    "muted": "#5a5f6a",
+    "sep": "#6b7280",
+    "dim": "#9aa0aa",
+    "dim_date": "#9aa0aa",
+    "tag_fg": "#cfd3da",
+    "totals_bg": "rgba(255,255,255,0.04)",
+    "today_bg": "rgba(255,210,60,0.14)",
+    "future_bg": "rgba(110,140,255,0.12)",
+    "pat_bg": "rgba(255,255,255,0.07)",
+    "tag_bg": "rgba(255,255,255,0.10)",
+    "border": "rgba(255,255,255,0.10)",
+    "border_strong": "rgba(255,255,255,0.20)",
+}
 
 
-def _totals_cell_html(d: str, stats: dict, today_key: str) -> str:
+def _matrix_palette() -> dict[str, str]:
+    """Return the colour palette matching the active Streamlit theme.
+
+    Falls back to the light palette when the theme is unknown (e.g. outside a
+    running script context), preserving the original appearance.
+    """
+    theme = getattr(getattr(st, "context", None), "theme", None)
+    theme_type = getattr(theme, "type", None)
+    return _PALETTE_DARK if theme_type == "dark" else _PALETTE_LIGHT
+
+
+def _totals_cell_html(d: str, stats: dict, today_key: str, pal: dict[str, str]) -> str:
     """HTML for one day column in the totals row.
 
     Past/today: green solve count / blue italic review count.
@@ -193,23 +250,26 @@ def _totals_cell_html(d: str, stats: dict, today_key: str) -> str:
         parts = []
         if s["solves"]:
             parts.append(
-                f'<span style="color:{_C_SOLVE};font-weight:bold">{s["solves"]}</span>'
+                f'<span style="color:{pal["solve"]};font-weight:bold">{s["solves"]}</span>'
             )
         if s["reviews"]:
             parts.append(
-                f'<span style="color:{_C_REVIEW};font-style:italic">{s["reviews"]}</span>'
+                f'<span style="color:{pal["review"]};font-style:italic">{s["reviews"]}</span>'
             )
         inner = (
-            ' <span style="color:#aaa">/</span> '.join(parts)
+            f' <span style="color:{pal["sep"]}">/</span> '.join(parts)
             if parts
-            else f'<span style="color:{_C_MUTED}">·</span>'
+            else f'<span style="color:{pal["muted"]}">·</span>'
         )
     else:
         if s["planned"]:
-            inner = f'<span style="color:{_C_PLANNED};font-style:italic">◌{s["planned"]}</span>'
+            inner = f'<span style="color:{pal["planned"]};font-style:italic">◌{s["planned"]}</span>'
         else:
-            inner = f'<span style="color:{_C_MUTED}">·</span>'
-    return f'<td style="text-align:center;font-size:0.8rem;padding:3px 4px;background:#f6f6f6">{inner}</td>'
+            inner = f'<span style="color:{pal["muted"]}">·</span>'
+    return (
+        f'<td style="text-align:center;font-size:0.8rem;padding:3px 4px;'
+        f'background:{pal["totals_bg"]}">{inner}</td>'
+    )
 
 
 def render_practice_matrix(data: dict):
@@ -228,6 +288,7 @@ def render_practice_matrix(data: dict):
         return
 
     today_key = date.today().isoformat()
+    pal = _matrix_palette()
 
     # --- Per-day breakdown: solves, reviews, planned ---
     daily_stats: dict[str, dict[str, int]] = {
@@ -246,8 +307,8 @@ def render_practice_matrix(data: dict):
                 daily_stats[nrd]["planned"] += 1
 
     # Shared CSS snippets
-    _TD = "padding:2px 4px;border-bottom:1px solid #eee;vertical-align:middle;"  # noqa: N806
-    _TH = "padding:3px 4px;border-bottom:2px solid #ddd;text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
+    _TD = f"padding:2px 4px;border-bottom:1px solid {pal['border']};vertical-align:middle;"  # noqa: N806
+    _TH = f"padding:3px 4px;border-bottom:2px solid {pal['border_strong']};text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
     _DAY_W = "min-width:26px;width:28px;"  # noqa: N806
     # Date columns: just wide enough for "Mon DD" at 0.76 rem (~46 px)
     _DATE_W = "width:46px;min-width:46px;"  # noqa: N806
@@ -263,10 +324,10 @@ def render_practice_matrix(data: dict):
         dd = d[8:10]
         if d == today_key:
             label = f"<b>{dd}</b>"
-            bg = "background:#fffbee;"
+            bg = f"background:{pal['today_bg']};"
         elif d > today_key:
             label = f"<i>{dd}</i>"
-            bg = "background:#f4f4ff;"
+            bg = f"background:{pal['future_bg']};"
         else:
             label = dd
             bg = ""
@@ -276,15 +337,17 @@ def render_practice_matrix(data: dict):
     # ── Totals row ───────────────────────────────────────────────────────────
     totals_tds = [
         f'<td style="{_TD}"></td>',
-        f'<td style="{_TD}font-size:0.76rem;color:#888;font-style:italic">Daily totals</td>',
+        f'<td style="{_TD}font-size:0.76rem;color:{pal["dim"]};font-style:italic">Daily totals</td>',
         f'<td style="{_TD}"></td>',
-        f'<td style="{_TD}font-size:0.72rem;text-align:center;color:#888">'
-        f'<b style="color:{_C_SOLVE}">S</b> / <i style="color:{_C_REVIEW}">R</i></td>',
+        f'<td style="{_TD}font-size:0.72rem;text-align:center;color:{pal["dim"]}">'
+        f'<b style="color:{pal["solve"]}">S</b> / <i style="color:{pal["review"]}">R</i></td>',
     ]
     for d in days:
-        totals_tds.append(_totals_cell_html(d, daily_stats, today_key))
+        totals_tds.append(_totals_cell_html(d, daily_stats, today_key, pal))
     totals_row = (
-        '<tr style="border-bottom:2px solid #ddd">' + "".join(totals_tds) + "</tr>"
+        f'<tr style="border-bottom:2px solid {pal["border_strong"]}">'
+        + "".join(totals_tds)
+        + "</tr>"
     )
 
     thead_html = f"<thead>{thead}{totals_row}</thead>"
@@ -294,12 +357,28 @@ def render_practice_matrix(data: dict):
     n_day_cols = len(days)
 
     for pat in patterns:
-        # Pattern section header
+        # Pattern section header: name + a done/total count badge with a small
+        # 5-segment bar, colour-coded so coverage gaps stand out at a glance.
+        done = pat.get("done", 0)
+        total = pat.get("total", 0)
+        ratio = done / total if total else 0.0
+        if total and done == total:
+            count_color = pal["solve"]
+        elif done == 0:
+            count_color = pal["dim"]
+        else:
+            count_color = pal["planned"]
+        filled = round(ratio * 5)
+        bar = "█" * filled + "░" * (5 - filled)
+        count_html = (
+            f'<span style="font-weight:600;color:{count_color};font-size:0.74rem;'
+            f'font-family:monospace;margin-left:8px">{bar} {done}/{total}</span>'
+        )
         body_parts.append(
-            f'<tr style="background:#eef2f8">'
+            f'<tr style="background:{pal["pat_bg"]}">'
             f'<td style="{_TD}"></td>'
             f'<td colspan="{3 + n_day_cols}" style="{_TD}font-weight:bold;font-size:0.84rem">'
-            f"{pat['pattern_name']}</td>"
+            f"{pat['pattern_name']}{count_html}</td>"
             f"</tr>"
         )
 
@@ -308,14 +387,25 @@ def render_practice_matrix(data: dict):
             slice_num = prob.get("slice", 0)
             slice_tag = (
                 f' <span style="display:inline;font-size:0.68rem;font-weight:600;'
-                f"background:#e8e8e8;padding:1px 3px;border-radius:2px;"
-                f'font-family:monospace;color:#555">S{slice_num}</span>'
+                f"background:{pal['tag_bg']};padding:1px 3px;border-radius:2px;"
+                f'font-family:monospace;color:{pal["tag_fg"]}">S{slice_num}</span>'
                 if slice_num
                 else ""
             )
             solved = _fmt_short_date(prob.get("first_solved"))
             next_rev = _fmt_short_date(prob.get("next_review_date"))
             next_rev_key = prob.get("next_review_date")
+            lc_url = prob.get("leetcode_url", "")
+            if lc_url:
+                name_html = (
+                    f'<a href="{lc_url}" target="_blank" rel="noopener noreferrer" '
+                    f'style="color:inherit;text-decoration:none;" '
+                    f"onmouseover=\"this.style.textDecoration='underline'\" "
+                    f"onmouseout=\"this.style.textDecoration='none'\">"
+                    f"{prob['name']}</a>"
+                )
+            else:
+                name_html = prob["name"]
 
             day_tds: list[str] = []
             for d in days:
@@ -326,7 +416,7 @@ def render_practice_matrix(data: dict):
                     )
                 elif next_rev_key and d == next_rev_key:
                     day_tds.append(
-                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.9rem;color:{_C_PLANNED}">◌</td>'
+                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
                     )
                 else:
                     day_tds.append(f'<td style="{_TD}{_DAY_W}"></td>')
@@ -334,9 +424,9 @@ def render_practice_matrix(data: dict):
             body_parts.append(
                 f"<tr>"
                 f'<td style="{_TD}text-align:center">{dot}</td>'
-                f'<td style="{_TD}font-size:0.8rem;min-width:80px;max-width:140px;word-break:break-word">{prob["name"]}{slice_tag}</td>'
-                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:#666">{solved}</td>'
-                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{_C_REVIEW}">{next_rev}</td>'
+                f'<td style="{_TD}font-size:0.8rem;min-width:80px;max-width:140px;word-break:break-word">{name_html}{slice_tag}</td>'
+                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{pal["dim_date"]}">{solved}</td>'
+                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{pal["review"]}">{next_rev}</td>'
                 + "".join(day_tds)
                 + "</tr>"
             )
@@ -361,7 +451,7 @@ def render_practice_matrix(data: dict):
     )
     st.caption(
         "🟩 first solve · 🟦 review pass · 🟧 review fail · "
-        f"<span style='color:{_C_PLANNED}'>◌</span> scheduled · "
+        f"<span style='color:{pal['planned']}'>◌</span> scheduled · "
         "🔴 overdue · 🟠 due today · 🟢 ok · ⬜ not started",
         unsafe_allow_html=True,
     )
@@ -386,20 +476,65 @@ def render_notes_tab() -> None:
     render_pattern_note(entry["path"])
 
 
+_TAB_LABELS = ["Command Center", "Practice Matrix", "Pattern Notes"]
+_SOURCE_LABELS = list(CURRICULUM_SOURCE_MODES)
+_DEFAULT_SOURCE_LABEL = "Fast Track"
+
+
 def main():
-    """Main dashboard entry point."""
-    data = get_dashboard_data()
+    """Main dashboard entry point.
+
+    The active view and curriculum lens are held in ``st.session_state`` and
+    mirrored to the URL query string (``?tab=...&source=...``) so a browser
+    refresh restores the same state. ``st.tabs`` can't do this (it has no
+    server-controllable selection), so we use ``st.segmented_control`` and
+    render the matching view ourselves.
+    """
+    if "active_tab" not in st.session_state:
+        st.session_state.active_tab = normalize_tab(
+            st.query_params.get("tab"), _TAB_LABELS
+        )
+    if "active_source" not in st.session_state:
+        st.session_state.active_source = normalize_tab(
+            st.query_params.get("source"), _SOURCE_LABELS, default=_DEFAULT_SOURCE_LABEL
+        )
+
+    def _persist_tab() -> None:
+        st.query_params["tab"] = st.session_state.active_tab
+
+    def _persist_source() -> None:
+        st.query_params["source"] = st.session_state.active_source
+
     st.title("Google L6 Interview Prep")
 
-    tab_cmd, tab_matrix, tab_notes = st.tabs(
-        ["Command Center", "Practice Matrix", "Pattern Notes"]
+    source_label = (
+        st.segmented_control(
+            "Curriculum",
+            _SOURCE_LABELS,
+            key="active_source",
+            on_change=_persist_source,
+            label_visibility="collapsed",
+        )
+        or _DEFAULT_SOURCE_LABEL
     )
-    with tab_cmd:
-        render_command_center(data)
-    with tab_matrix:
+    source_mode = CURRICULUM_SOURCE_MODES.get(source_label, "fast_track")
+
+    data = get_dashboard_data(source=source_mode)
+
+    selected = st.segmented_control(
+        "View",
+        _TAB_LABELS,
+        key="active_tab",
+        on_change=_persist_tab,
+        label_visibility="collapsed",
+    )
+
+    if selected == "Practice Matrix":
         render_matrix_tab(data)
-    with tab_notes:
+    elif selected == "Pattern Notes":
         render_notes_tab()
+    else:
+        render_command_center(data)
 
 
 def render_compact_stats(data: dict):

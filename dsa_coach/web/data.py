@@ -19,6 +19,16 @@ from dsa_coach.domain.readiness import (
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.storage.sync import SyncDatabase
 
+# Dashboard viewing lens: maps a human label to the curriculum mode it filters
+# to. ``None`` means the full union (fast_track + neetcode_150). The dashboard
+# defaults to "Fast Track" so the extra NeetCode problems don't overwhelm the
+# fast_track-first workflow until the user opts in.
+CURRICULUM_SOURCE_MODES: dict[str, str | None] = {
+    "Fast Track": "fast_track",
+    "NeetCode 150": "neetcode_150",
+    "All": None,
+}
+
 
 def load_quests_json() -> dict:
     """Load quests.json data."""
@@ -46,47 +56,83 @@ def load_slice_problem_ids() -> dict[str, set[str]]:
                 tags = problem.get("tags", [])
                 problem_id = problem.get("problem_id", "")
                 for slice_tag in ["slice-1", "slice-2", "slice-3"]:
-                    if slice_tag in tags:
+                    if slice_tag in tags and "google-l6" in tags:
                         slices[slice_tag].add(problem_id)
 
     return slices
 
 
-def load_all_problems() -> list[dict]:
-    """Load all problems from quests.json with metadata."""
+def load_all_problems(source: str | None = None) -> list[dict]:
+    """Load problems from quests.json with metadata.
+
+    The dashboard mirrors what the agent can see and what exists in the DB —
+    the union of fast_track + neetcode_150 (deduped by ``problem_id``, with
+    fast_track winning on metadata ties). Each row is tagged with its
+    ``source`` mode so the dashboard can offer a per-curriculum viewing lens.
+
+    Args:
+        source: When set to a curriculum mode ("fast_track" or "neetcode_150"),
+            restrict the result to that mode (the dashboard's viewing lens).
+            ``None`` returns the full deduped union.
+    """
     quests = load_quests_json()
-    problems = []
+    problems: list[dict] = []
 
-    for pattern in quests.get("curriculum", {}).get("fast_track", []):
-        pattern_id = pattern.get("pattern_id", "")
-        pattern_name = pattern.get("pattern_name", "")
+    seen: set[str] = set()
+    for mode in ["fast_track", "neetcode_150"]:
+        for pattern in quests.get("curriculum", {}).get(mode, []):
+            pattern_id = pattern.get("pattern_id", "")
+            pattern_name = pattern.get("pattern_name", "")
 
-        for concept in pattern.get("concepts", []):
-            for problem in concept.get("practice_problems", []):
-                tags = problem.get("tags", [])
+            for concept in pattern.get("concepts", []):
+                for problem in concept.get("practice_problems", []):
+                    problem_id = problem.get("problem_id", "")
+                    if not problem_id or problem_id in seen:
+                        continue
+                    seen.add(problem_id)
 
-                # Determine slice
-                slice_num = 0
-                for i in [1, 2, 3]:
-                    if f"slice-{i}" in tags:
-                        slice_num = i
-                        break
+                    tags = problem.get("tags", [])
 
-                problems.append(
-                    {
-                        "problem_id": problem.get("problem_id", ""),
-                        "problem_name": problem.get("problem_name", ""),
-                        "pattern_id": pattern_id,
-                        "pattern_name": pattern_name,
-                        "difficulty": problem.get("difficulty", "medium"),
-                        "leetcode_url": problem.get("leetcode_url", ""),
-                        "tags": tags,
-                        "slice": slice_num,
-                        "is_google_l6": "google-l6" in tags,
-                    }
-                )
+                    slice_num = 0
+                    for i in [1, 2, 3]:
+                        if f"slice-{i}" in tags:
+                            slice_num = i
+                            break
+
+                    problems.append(
+                        {
+                            "problem_id": problem_id,
+                            "problem_name": problem.get("problem_name", ""),
+                            "pattern_id": pattern_id,
+                            "pattern_name": pattern_name,
+                            "difficulty": problem.get("difficulty", "medium"),
+                            # NeetCode entries store their link under "url" only;
+                            # fall back to it so every row stays clickable.
+                            "leetcode_url": (
+                                problem.get("leetcode_url") or problem.get("url") or ""
+                            ),
+                            "tags": tags,
+                            "slice": slice_num,
+                            "is_google_l6": "google-l6" in tags,
+                            "source": mode,
+                        }
+                    )
+
+    if source:
+        problems = [p for p in problems if p["source"] == source]
 
     return problems
+
+
+def _source_quest_ids(source: str | None) -> set[str] | None:
+    """Problem IDs visible under a curriculum lens, or ``None`` for the union.
+
+    Used to scope completion-derived views (velocity, streak, review queue) to
+    the dashboard's active source so every Command Center widget agrees.
+    """
+    if source is None:
+        return None
+    return {p["problem_id"] for p in load_all_problems(source)}
 
 
 def get_foundation_progress(db: SyncDatabase, user_id: str = "default") -> dict:
@@ -150,10 +196,16 @@ def get_slice_progress(db: SyncDatabase, user_id: str = "default") -> list[dict]
     return slices
 
 
-def get_pattern_progress_data(db: SyncDatabase, user_id: str = "default") -> list[dict]:
-    """Get pattern progress with progress score and problem counts."""
+def get_pattern_progress_data(
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
+) -> list[dict]:
+    """Get pattern progress with progress score and problem counts.
+
+    ``source`` restricts both the visible patterns and their problem counts to
+    a single curriculum lens (see :func:`load_all_problems`).
+    """
     patterns = db.get_all_pattern_progress(user_id)
-    all_problems = load_all_problems()
+    all_problems = load_all_problems(source)
     completed_ids = {c.quest_id for c in db.get_completed_quests(user_id)}
 
     # Count problems per pattern
@@ -215,9 +267,18 @@ def get_pattern_progress_data(db: SyncDatabase, user_id: str = "default") -> lis
     return result
 
 
-def get_velocity_metrics(db: SyncDatabase, user_id: str = "default") -> dict:
-    """Calculate velocity metrics from completion timestamps."""
+def get_velocity_metrics(
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
+) -> dict:
+    """Calculate velocity metrics from completion timestamps.
+
+    ``source`` scopes the counts to a single curriculum lens so the activity
+    heatmap and pace reflect the same set as the rest of the dashboard.
+    """
     completions = db.get_completed_quests(user_id)
+    visible = _source_quest_ids(source)
+    if visible is not None:
+        completions = [c for c in completions if c.quest_id in visible]
 
     if not completions:
         return {
@@ -287,9 +348,14 @@ def get_velocity_metrics(db: SyncDatabase, user_id: str = "default") -> dict:
     }
 
 
-def calculate_streak(db: SyncDatabase, user_id: str = "default") -> int:
-    """Calculate current streak in consecutive days."""
+def calculate_streak(
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
+) -> int:
+    """Calculate current streak in consecutive days (optionally one ``source``)."""
     completions = db.get_completed_quests(user_id)
+    visible = _source_quest_ids(source)
+    if visible is not None:
+        completions = [c for c in completions if c.quest_id in visible]
     if not completions:
         return 0
 
@@ -311,10 +377,10 @@ def calculate_streak(db: SyncDatabase, user_id: str = "default") -> int:
 
 
 def get_all_problems_with_status(
-    db: SyncDatabase, user_id: str = "default"
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
 ) -> list[dict]:
-    """Get all problems with their completion status."""
-    all_problems = load_all_problems()
+    """Get all problems with their completion status (optionally one ``source``)."""
+    all_problems = load_all_problems(source)
     completions = db.get_completed_quests(user_id)
 
     # Build lookup for completion data
@@ -336,9 +402,14 @@ def get_all_problems_with_status(
     return all_problems
 
 
-def get_due_reviews_data(db: SyncDatabase, user_id: str = "default") -> list[dict]:
-    """Get quests due for review with details."""
+def get_due_reviews_data(
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
+) -> list[dict]:
+    """Get quests due for review with details (optionally scoped to ``source``)."""
     due = db.get_due_reviews(user_id)
+    visible = _source_quest_ids(source)
+    if visible is not None:
+        due = [c for c in due if c.quest_id in visible]
     result = []
 
     for c in due:
@@ -367,15 +438,19 @@ def get_countdown(db: SyncDatabase, user_id: str = "default") -> dict | None:
 
 
 def get_review_queue(
-    db: SyncDatabase, user_id: str = "default"
+    db: SyncDatabase, user_id: str = "default", source: str | None = None
 ) -> dict[str, list[dict]]:
     """All completed problems bucketed by review urgency.
 
     Uses the same classifier as the matrix row dots, so the two never disagree.
+    ``source`` scopes the queue to a single curriculum lens.
     """
     today = date.today()
+    visible = _source_quest_ids(source)
     buckets: dict[str, list[dict]] = {"overdue": [], "due_today": [], "upcoming": []}
     for c in db.get_completed_quests(user_id):
+        if visible is not None and c.quest_id not in visible:
+            continue
         due = review_due_date(c.completed_at, c.last_reviewed, c.next_review_in)
         urgency = classify_review_urgency(due, today)
         buckets[urgency].append(
@@ -394,20 +469,33 @@ def get_review_queue(
 
 
 def get_practice_matrix(
-    db: SyncDatabase, window_days: int = 21, user_id: str = "default"
+    db: SyncDatabase,
+    window_days: int = 21,
+    future_days: int = 7,
+    interview_date: str | None = None,
+    user_id: str = "default",
+    source: str | None = None,
 ) -> dict:
     """Build a problem x day matrix from practice_events.
 
-    Rows = every fast_track curriculum problem (done or not), grouped by pattern.
-    Cells (only within the window) describe the day's event; the row status dot
-    is the current review state, from the same classifier as the review queue.
+    Rows = every curriculum problem (done or not) for the selected ``source``
+    lens, grouped by pattern. Cells (only within the window) describe the day's
+    event; the row status dot is the current review state, from the same
+    classifier as the review queue. The past window starts from the first day
+    with any activity (trimmed). The future window extends to ``interview_date``
+    when set, otherwise ``future_days`` days ahead.
     """
-    problems = load_all_problems()
+    problems = load_all_problems(source)
     events = db.get_practice_events(user_id)
     completions = {c.quest_id: c for c in db.get_completed_quests(user_id)}
 
     today = date.today()
-    days = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
+    if interview_date:
+        interview = date.fromisoformat(interview_date)
+        future_days = max(0, (interview - today).days)
+    past = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
+    future = [today + timedelta(days=i + 1) for i in range(future_days)]
+    days = past + future
     day_keys = [d.isoformat() for d in days]
     day_key_set = set(day_keys)
 
@@ -422,6 +510,15 @@ def get_practice_matrix(
             marker = "review_pass" if e.success else "review_fail"
         cells_by_quest[e.quest_id][d] = marker
 
+    # Trim leading empty past-day columns: find the earliest day that has any
+    # event and drop everything before it, keeping at least today + future days.
+    today_key = today.isoformat()
+    event_days = {d for quest_cells in cells_by_quest.values() for d in quest_cells}
+    past_event_days = [d for d in day_keys if d <= today_key and d in event_days]
+    if past_event_days:
+        first_active = min(past_event_days)
+        day_keys = [d for d in day_keys if d >= first_active]
+
     by_pattern: dict[str, list[dict]] = defaultdict(list)
     for p in problems:
         qid = p["problem_id"]
@@ -433,15 +530,19 @@ def get_practice_matrix(
             urgency = classify_review_urgency(due, today)
             status = "ok" if urgency == "upcoming" else urgency
             first_solved = comp.completed_at.date().isoformat()
+            next_review_date = due.isoformat()
         else:
             status = "todo"
             first_solved = None
+            next_review_date = None
         by_pattern[p["pattern_id"]].append(
             {
                 "name": p["problem_name"],
                 "slice": p["slice"],
                 "status": status,
                 "first_solved": first_solved,
+                "next_review_date": next_review_date,
+                "leetcode_url": p.get("leetcode_url") or "",
                 "cells": cells_by_quest.get(qid, {}),
             }
         )
@@ -451,22 +552,31 @@ def get_practice_matrix(
             "pattern": pid,
             "pattern_name": pid.replace("_", " ").title(),
             "problems": probs,
+            "done": sum(1 for p in probs if p["status"] != "todo"),
+            "total": len(probs),
         }
         for pid, probs in by_pattern.items()
     ]
     return {"days": day_keys, "patterns": patterns_out}
 
 
-def get_dashboard_data(user_id: str = "default") -> dict:
-    """Main aggregator function that returns all dashboard data."""
+def get_dashboard_data(user_id: str = "default", source: str | None = None) -> dict:
+    """Main aggregator function that returns all dashboard data.
+
+    ``source`` selects the curriculum viewing lens ("fast_track" /
+    "neetcode_150" / ``None`` for the full union). It filters every
+    problem-derived view consistently so counts, percentages, the matrix and
+    the review queue all reflect the same set. Slice coverage is intentionally
+    unaffected — slices are a fast_track-only construct.
+    """
     with SyncDatabase() as db:
         foundation = get_foundation_progress(db, user_id)
         slices = get_slice_progress(db, user_id)
-        patterns = get_pattern_progress_data(db, user_id)
-        velocity = get_velocity_metrics(db, user_id)
-        problems = get_all_problems_with_status(db, user_id)
-        due_reviews = get_due_reviews_data(db, user_id)
-        streak = calculate_streak(db, user_id)
+        patterns = get_pattern_progress_data(db, user_id, source)
+        velocity = get_velocity_metrics(db, user_id, source)
+        problems = get_all_problems_with_status(db, user_id, source)
+        due_reviews = get_due_reviews_data(db, user_id, source)
+        streak = calculate_streak(db, user_id, source)
 
         # Calculate totals for Google L6 slices
         total_slice_problems = sum(s["total"] for s in slices)
@@ -474,15 +584,19 @@ def get_dashboard_data(user_id: str = "default") -> dict:
 
         # Command Center derived data
         countdown = get_countdown(db, user_id)
-        review_queue = get_review_queue(db, user_id)
+        review_queue = get_review_queue(db, user_id, source)
         solved_total = sum(1 for p in problems if p["status"] == "Done")
         total_problems = len(problems)
         readiness_estimate = compute_readiness(
             solved_total, total_problems, len(review_queue["overdue"])
         )
-        matrix = get_practice_matrix(db, user_id=user_id)
+        interview_iso = countdown["interview_date"] if countdown else None
+        matrix = get_practice_matrix(
+            db, interview_date=interview_iso, user_id=user_id, source=source
+        )
 
         return {
+            "source": source,
             "foundation": foundation,
             "slices": slices,
             "patterns": patterns,
@@ -506,3 +620,19 @@ def estimate_completion_weeks(remaining: int, pace: float) -> float | None:
     if pace <= 0:
         return None
     return round(remaining / pace, 1)
+
+
+def normalize_tab(
+    value: str | None, labels: list[str], default: str | None = None
+) -> str:
+    """Resolve a (possibly stale) tab value to a valid tab label.
+
+    Used to restore the active dashboard tab from the URL query string on
+    refresh. Falls back to ``default`` (when it is itself valid) and otherwise
+    to the first label, so a tampered/outdated URL never breaks rendering.
+    """
+    if value in labels:
+        return value
+    if default in labels:
+        return default
+    return labels[0]
