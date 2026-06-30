@@ -290,9 +290,119 @@ def _totals_cell_html(d: str, stats: dict, today_key: str, pal: dict[str, str]) 
     )
 
 
-def render_practice_matrix(data: dict):
-    """Render the problem × day grid as a colour-coded HTML table.
+def _matrix_colgroup(days: list[str]) -> str:
+    """Shared ``<colgroup>`` so the header and every pattern table align.
 
+    Under ``table-layout:fixed`` these widths are authoritative, so giving each
+    separate table the same colgroup keeps the day-columns lined up vertically.
+    The Problem column has no explicit width, so it flexes to fill the rest.
+    """
+    day_cols = '<col style="width:28px">' * len(days)
+    return (
+        "<colgroup>"
+        '<col style="width:22px">'  # status dot
+        "<col>"  # problem name (flexes to fill remaining width)
+        '<col style="width:46px">'  # solved date
+        '<col style="width:46px">'  # due date
+        f"{day_cols}</colgroup>"
+    )
+
+
+def _pattern_summary_html(pat: dict, pal: dict[str, str]) -> str:
+    """Clickable ``<summary>`` bar: pattern name + done/total coverage badge.
+
+    Mirrors the old colspan section-header row, but as the disclosure control of
+    a ``<details>`` block so the whole pattern can be collapsed with one click.
+    """
+    done = pat.get("done", 0)
+    total = pat.get("total", 0)
+    ratio = done / total if total else 0.0
+    if total and done == total:
+        count_color = pal["solve"]
+    elif done == 0:
+        count_color = pal["dim"]
+    else:
+        count_color = pal["planned"]
+    filled = round(ratio * 5)
+    bar = "█" * filled + "░" * (5 - filled)
+    count_html = (
+        f'<span style="font-weight:600;color:{count_color};font-size:0.74rem;'
+        f'font-family:monospace;margin-left:8px">{bar} {done}/{total}</span>'
+    )
+    return (
+        f'<summary style="background:{pal["pat_bg"]};padding:4px 8px;cursor:pointer;'
+        f"font-weight:bold;font-size:0.84rem;border-bottom:1px solid {pal['border']};"
+        'list-style-position:inside;user-select:none">'
+        f"{pat['pattern_name']}{count_html}</summary>"
+    )
+
+
+def _problem_row_html(
+    prob: dict,
+    days: list[str],
+    today_key: str,
+    pal: dict[str, str],
+    td: str,
+    day_w: str,
+    date_w: str,
+) -> str:
+    """Render one problem as a ``<tr>`` (status, name, dates, per-day cells)."""
+    dot = _STATUS_DOT.get(prob["status"], "⬜")
+    slice_num = prob.get("slice", 0)
+    slice_tag = (
+        f' <span style="display:inline;font-size:0.68rem;font-weight:600;'
+        f"background:{pal['tag_bg']};padding:1px 3px;border-radius:2px;"
+        f'font-family:monospace;color:{pal["tag_fg"]}">S{slice_num}</span>'
+        if slice_num
+        else ""
+    )
+    solved = _fmt_short_date(prob.get("first_solved"))
+    next_rev = _fmt_short_date(prob.get("next_review_date"))
+    next_rev_key = prob.get("next_review_date")
+    lc_url = prob.get("leetcode_url", "")
+    if lc_url:
+        name_html = (
+            f'<a href="{lc_url}" target="_blank" rel="noopener noreferrer" '
+            f'style="color:inherit;text-decoration:none;" '
+            f"onmouseover=\"this.style.textDecoration='underline'\" "
+            f"onmouseout=\"this.style.textDecoration='none'\">"
+            f"{prob['name']}</a>"
+        )
+    else:
+        name_html = prob["name"]
+
+    day_tds: list[str] = []
+    for d in days:
+        col_bg = _column_bg(d, today_key, pal)
+        if d in prob["cells"]:
+            glyph = _CELL_GLYPH.get(prob["cells"][d], "")
+            day_tds.append(
+                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.88rem">{glyph}</td>'
+            )
+        elif next_rev_key and d == next_rev_key:
+            day_tds.append(
+                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
+            )
+        else:
+            day_tds.append(f'<td style="{td}{day_w}{col_bg}"></td>')
+
+    return (
+        "<tr>"
+        f'<td style="{td}text-align:center">{dot}</td>'
+        f'<td style="{td}font-size:0.8rem;word-break:break-word">{name_html}{slice_tag}</td>'
+        f'<td style="{td}{date_w}text-align:center;font-size:0.74rem;color:{pal["dim_date"]}">{solved}</td>'
+        f'<td style="{td}{date_w}text-align:center;font-size:0.74rem;color:{pal["review"]}">{next_rev}</td>'
+        + "".join(day_tds)
+        + "</tr>"
+    )
+
+
+def render_practice_matrix(data: dict):
+    """Render the problem × day grid, one collapsible block per pattern.
+
+    - Each pattern is a ``<details open>`` block whose ``<summary>`` header can
+      be clicked to collapse/expand it (handy for hiding patterns you're not
+      focusing on). All blocks share a ``<colgroup>`` so columns stay aligned.
     - **Next Review** column: spaced-rep due date per problem (blue text).
     - **◌** in the exact future day column where the next review lands (amber).
     - **Totals row** (below headers): per-day velocity split by colour —
@@ -327,16 +437,22 @@ def render_practice_matrix(data: dict):
     # Shared CSS snippets
     _TD = f"padding:2px 4px;border-bottom:1px solid {pal['border']};vertical-align:middle;"  # noqa: N806
     _TH = f"padding:3px 4px;border-bottom:2px solid {pal['border_strong']};text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
-    _DAY_W = "min-width:26px;width:28px;"  # noqa: N806
-    # Date columns: just wide enough for "Mon DD" at 0.76 rem (~46 px)
-    _DATE_W = "width:46px;min-width:46px;"  # noqa: N806
+    _DAY_W = "width:28px;"  # noqa: N806
+    _DATE_W = "width:46px;"  # noqa: N806
 
-    # ── Header row ──────────────────────────────────────────────────────────
+    colgroup = _matrix_colgroup(days)
+    table_open = (
+        '<table style="border-collapse:collapse;width:100%;'
+        'table-layout:fixed;font-family:inherit">'
+    )
+
+    # ── Header table (day labels + daily totals) — stays visible above the
+    #    collapsible pattern blocks and shares their colgroup for alignment. ──
     header_ths = [
-        f'<th style="{_TH}width:20px"></th>',
-        f'<th style="{_TH}min-width:80px;text-align:left">Problem</th>',
-        f'<th style="{_TH}{_DATE_W}">Solved</th>',
-        f'<th style="{_TH}{_DATE_W}">Due</th>',
+        f'<th style="{_TH}width:22px"></th>',
+        f'<th style="{_TH}text-align:left">Problem</th>',
+        f'<th style="{_TH}">Solved</th>',
+        f'<th style="{_TH}">Due</th>',
     ]
     for d in days:
         dd = d[8:10]
@@ -348,9 +464,8 @@ def render_practice_matrix(data: dict):
         else:
             label = dd
         header_ths.append(f'<th style="{_TH}{_DAY_W}{bg}">{label}</th>')
-    thead = "<tr>" + "".join(header_ths) + "</tr>"
+    header_row = "<tr>" + "".join(header_ths) + "</tr>"
 
-    # ── Totals row ───────────────────────────────────────────────────────────
     totals_tds = [
         f'<td style="{_TD}"></td>',
         f'<td style="{_TD}font-size:0.76rem;color:{pal["dim"]};font-style:italic">Daily totals</td>',
@@ -365,102 +480,43 @@ def render_practice_matrix(data: dict):
         + "".join(totals_tds)
         + "</tr>"
     )
+    header_table = (
+        table_open + colgroup + "<thead>" + header_row + totals_row + "</thead></table>"
+    )
 
-    thead_html = f"<thead>{thead}{totals_row}</thead>"
-
-    # ── Body rows (pattern headers + problems) ───────────────────────────────
-    body_parts: list[str] = []
-    n_day_cols = len(days)
-
+    # ── One collapsible <details> per pattern (expanded by default) ──────────
+    pattern_blocks: list[str] = []
     for pat in patterns:
-        # Pattern section header: name + a done/total count badge with a small
-        # 5-segment bar, colour-coded so coverage gaps stand out at a glance.
-        done = pat.get("done", 0)
-        total = pat.get("total", 0)
-        ratio = done / total if total else 0.0
-        if total and done == total:
-            count_color = pal["solve"]
-        elif done == 0:
-            count_color = pal["dim"]
-        else:
-            count_color = pal["planned"]
-        filled = round(ratio * 5)
-        bar = "█" * filled + "░" * (5 - filled)
-        count_html = (
-            f'<span style="font-weight:600;color:{count_color};font-size:0.74rem;'
-            f'font-family:monospace;margin-left:8px">{bar} {done}/{total}</span>'
+        rows = "".join(
+            _problem_row_html(prob, days, today_key, pal, _TD, _DAY_W, _DATE_W)
+            for prob in pat["problems"]
         )
-        body_parts.append(
-            f'<tr style="background:{pal["pat_bg"]}">'
-            f'<td style="{_TD}"></td>'
-            f'<td colspan="{3 + n_day_cols}" style="{_TD}font-weight:bold;font-size:0.84rem">'
-            f"{pat['pattern_name']}{count_html}</td>"
-            f"</tr>"
+        pattern_blocks.append(
+            '<details open style="margin:0">'
+            + _pattern_summary_html(pat, pal)
+            + table_open
+            + colgroup
+            + "<tbody>"
+            + rows
+            + "</tbody></table>"
+            + "</details>"
         )
 
-        for prob in pat["problems"]:
-            dot = _STATUS_DOT.get(prob["status"], "⬜")
-            slice_num = prob.get("slice", 0)
-            slice_tag = (
-                f' <span style="display:inline;font-size:0.68rem;font-weight:600;'
-                f"background:{pal['tag_bg']};padding:1px 3px;border-radius:2px;"
-                f'font-family:monospace;color:{pal["tag_fg"]}">S{slice_num}</span>'
-                if slice_num
-                else ""
-            )
-            solved = _fmt_short_date(prob.get("first_solved"))
-            next_rev = _fmt_short_date(prob.get("next_review_date"))
-            next_rev_key = prob.get("next_review_date")
-            lc_url = prob.get("leetcode_url", "")
-            if lc_url:
-                name_html = (
-                    f'<a href="{lc_url}" target="_blank" rel="noopener noreferrer" '
-                    f'style="color:inherit;text-decoration:none;" '
-                    f"onmouseover=\"this.style.textDecoration='underline'\" "
-                    f"onmouseout=\"this.style.textDecoration='none'\">"
-                    f"{prob['name']}</a>"
-                )
-            else:
-                name_html = prob["name"]
-
-            day_tds: list[str] = []
-            for d in days:
-                col_bg = _column_bg(d, today_key, pal)
-                if d in prob["cells"]:
-                    glyph = _CELL_GLYPH.get(prob["cells"][d], "")
-                    day_tds.append(
-                        f'<td style="{_TD}{_DAY_W}{col_bg}text-align:center;font-size:0.88rem">{glyph}</td>'
-                    )
-                elif next_rev_key and d == next_rev_key:
-                    day_tds.append(
-                        f'<td style="{_TD}{_DAY_W}{col_bg}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
-                    )
-                else:
-                    day_tds.append(f'<td style="{_TD}{_DAY_W}{col_bg}"></td>')
-
-            body_parts.append(
-                f"<tr>"
-                f'<td style="{_TD}text-align:center">{dot}</td>'
-                f'<td style="{_TD}font-size:0.8rem;min-width:80px;max-width:140px;word-break:break-word">{name_html}{slice_tag}</td>'
-                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{pal["dim_date"]}">{solved}</td>'
-                f'<td style="{_TD}{_DATE_W}text-align:center;font-size:0.74rem;color:{pal["review"]}">{next_rev}</td>'
-                + "".join(day_tds)
-                + "</tr>"
-            )
-
-    tbody_html = "<tbody>" + "".join(body_parts) + "</tbody>"
-
+    # Min width keeps columns from crushing; the wrapper scrolls horizontally
+    # as one unit so the header and every pattern table stay aligned.
+    min_w = 240 + 28 * len(days)
     html = (
         '<div style="overflow-x:auto;margin-top:0.5rem">'
-        '<table style="border-collapse:collapse;width:100%;font-family:inherit">'
-        + thead_html
-        + tbody_html
-        + "</table></div>"
+        f'<div style="min-width:{min_w}px">'
+        + header_table
+        + "".join(pattern_blocks)
+        + "</div></div>"
     )
     st.markdown(html, unsafe_allow_html=True)
     st.caption(
         f"Columns: {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
         f"(shaded bold = today · shaded italic = future 7 days). "
+        f"Click a pattern header to collapse/expand it. "
         f"Totals row: "
         f"\u2022 {chr(0x2588)} green = new solves  "
         f"\u2022 italic blue = reviews  "

@@ -349,6 +349,58 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     assert "May 29" in blob
 
 
+def test_render_practice_matrix_wraps_each_pattern_in_open_details(monkeypatch):
+    """Each pattern becomes a collapsible <details> block, open by default."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["matrix"] = {
+        "days": ["2026-05-29"],
+        "patterns": [
+            {
+                "pattern": "two_pointers",
+                "pattern_name": "Two Pointers",
+                "done": 1,
+                "total": 3,
+                "problems": [
+                    {
+                        "name": "Two Sum II",
+                        "status": "ok",
+                        "first_solved": "2026-05-29",
+                        "cells": {"2026-05-29": "first"},
+                    }
+                ],
+            },
+            {
+                "pattern": "sliding_window",
+                "pattern_name": "Sliding Window",
+                "done": 0,
+                "total": 2,
+                "problems": [
+                    {
+                        "name": "Longest Substring",
+                        "status": "not_started",
+                        "cells": {},
+                    }
+                ],
+            },
+        ],
+    }
+
+    dashboard.render_practice_matrix(data)
+
+    blob = " ".join(fake_st.markdown_calls)
+    # One collapsible, expanded-by-default block per pattern.
+    assert blob.count("<details open") == 2
+    # The clickable header (summary) carries the pattern name + done/total badge.
+    assert blob.count("<summary") == 2
+    assert "Two Pointers" in blob
+    assert "Sliding Window" in blob
+    assert "1/3" in blob
+    assert "0/2" in blob
+
+
 def test_render_practice_matrix_highlights_today_and_future_columns(monkeypatch):
     """Today/future column tints should run down the whole column, not just the header."""
     from datetime import date, timedelta
