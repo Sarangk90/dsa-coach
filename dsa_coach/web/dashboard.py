@@ -239,11 +239,28 @@ def _matrix_palette() -> dict[str, str]:
     return _PALETTE_DARK if theme_type == "dark" else _PALETTE_LIGHT
 
 
+def _column_bg(d: str, today_key: str, pal: dict[str, str]) -> str:
+    """Return the column background tint for a given day.
+
+    Today and future columns get distinct tints so the whole column reads as a
+    vertical stripe; past days stay untinted. Returns a ``background:...;`` CSS
+    fragment (or an empty string for past days).
+    """
+    if d == today_key:
+        return f"background:{pal['today_bg']};"
+    if d > today_key:
+        return f"background:{pal['future_bg']};"
+    return ""
+
+
 def _totals_cell_html(d: str, stats: dict, today_key: str, pal: dict[str, str]) -> str:
     """HTML for one day column in the totals row.
 
     Past/today: green solve count / blue italic review count.
     Future:     amber italic ◌N for planned reviews (or muted dot).
+
+    The today/future column tint takes precedence over the neutral totals
+    background so the highlighted column stays continuous through this row.
     """
     s = stats[d]
     if d <= today_key:
@@ -266,9 +283,10 @@ def _totals_cell_html(d: str, stats: dict, today_key: str, pal: dict[str, str]) 
             inner = f'<span style="color:{pal["planned"]};font-style:italic">◌{s["planned"]}</span>'
         else:
             inner = f'<span style="color:{pal["muted"]}">·</span>'
+    col_bg = _column_bg(d, today_key, pal) or f"background:{pal['totals_bg']};"
     return (
         f'<td style="text-align:center;font-size:0.8rem;padding:3px 4px;'
-        f'background:{pal["totals_bg"]}">{inner}</td>'
+        f'{col_bg}">{inner}</td>'
     )
 
 
@@ -322,15 +340,13 @@ def render_practice_matrix(data: dict):
     ]
     for d in days:
         dd = d[8:10]
+        bg = _column_bg(d, today_key, pal)
         if d == today_key:
             label = f"<b>{dd}</b>"
-            bg = f"background:{pal['today_bg']};"
         elif d > today_key:
             label = f"<i>{dd}</i>"
-            bg = f"background:{pal['future_bg']};"
         else:
             label = dd
-            bg = ""
         header_ths.append(f'<th style="{_TH}{_DAY_W}{bg}">{label}</th>')
     thead = "<tr>" + "".join(header_ths) + "</tr>"
 
@@ -409,17 +425,18 @@ def render_practice_matrix(data: dict):
 
             day_tds: list[str] = []
             for d in days:
+                col_bg = _column_bg(d, today_key, pal)
                 if d in prob["cells"]:
                     glyph = _CELL_GLYPH.get(prob["cells"][d], "")
                     day_tds.append(
-                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.88rem">{glyph}</td>'
+                        f'<td style="{_TD}{_DAY_W}{col_bg}text-align:center;font-size:0.88rem">{glyph}</td>'
                     )
                 elif next_rev_key and d == next_rev_key:
                     day_tds.append(
-                        f'<td style="{_TD}{_DAY_W}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
+                        f'<td style="{_TD}{_DAY_W}{col_bg}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
                     )
                 else:
-                    day_tds.append(f'<td style="{_TD}{_DAY_W}"></td>')
+                    day_tds.append(f'<td style="{_TD}{_DAY_W}{col_bg}"></td>')
 
             body_parts.append(
                 f"<tr>"
@@ -443,7 +460,7 @@ def render_practice_matrix(data: dict):
     st.markdown(html, unsafe_allow_html=True)
     st.caption(
         f"Columns: {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
-        f"(bold = today · italic = future 7 days). "
+        f"(shaded bold = today · shaded italic = future 7 days). "
         f"Totals row: "
         f"\u2022 {chr(0x2588)} green = new solves  "
         f"\u2022 italic blue = reviews  "

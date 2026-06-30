@@ -43,6 +43,7 @@ class FakeStreamlit:
         self.metric_calls: list[tuple[str, object, object]] = []
         self.title_calls: list[str] = []
         self.markdown_calls: list[str] = []
+        self.html_calls: list[str] = []
         self.progress_calls: list[tuple[float, str]] = []
         self.plotly_calls: list[object] = []
         self.tab_labels: list[str] = []
@@ -100,6 +101,9 @@ class FakeStreamlit:
 
     def markdown(self, message: str, **_kwargs):
         self.markdown_calls.append(message)
+
+    def html(self, message: str, **_kwargs):
+        self.html_calls.append(message)
 
     def caption(self, message: str, **_kwargs):
         self.caption_messages.append(message)
@@ -343,6 +347,49 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     # Solved column with the first-solve date shows past work even when day-cells are empty.
     assert "Solved" in blob
     assert "May 29" in blob
+
+
+def test_render_practice_matrix_highlights_today_and_future_columns(monkeypatch):
+    """Today/future column tints should run down the whole column, not just the header."""
+    from datetime import date, timedelta
+
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    today = date.today().isoformat()
+    future = (date.today() + timedelta(days=1)).isoformat()
+
+    data = _sample_dashboard_data()
+    data["matrix"] = {
+        "days": [today, future],
+        "patterns": [
+            {
+                "pattern": "two_pointers",
+                "pattern_name": "Two Pointers",
+                "done": 1,
+                "total": 2,
+                "problems": [
+                    {
+                        "name": "Two Sum II",
+                        "status": "due_today",
+                        "first_solved": today,
+                        "next_review_date": future,
+                        "cells": {today: "first"},
+                    }
+                ],
+            }
+        ],
+    }
+
+    dashboard.render_practice_matrix(data)
+
+    blob = " ".join(fake_st.markdown_calls)
+    today_bg = dashboard._PALETTE_LIGHT["today_bg"]
+    future_bg = dashboard._PALETTE_LIGHT["future_bg"]
+    # Each column tint must appear on more than just its header cell: header +
+    # totals row + at least one problem-row body cell.
+    assert blob.count(today_bg) >= 3
+    assert blob.count(future_bg) >= 3
 
 
 def _patch_main(monkeypatch, fake_st, calls: dict[str, int]):
