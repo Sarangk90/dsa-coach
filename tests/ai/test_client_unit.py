@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from dsa_coach.ai import client
@@ -173,6 +175,99 @@ def test_convert_tools_to_openai_and_messages_to_openai():
     assert converted_messages[0]["tool_calls"][0]["id"] == "t1"
     assert converted_messages[1]["role"] == "tool"
     assert converted_messages[1]["tool_call_id"] == "t1"
+
+
+def test_build_thinking_kwargs_enabled_uses_adaptive_mode(monkeypatch):
+    monkeypatch.setattr(client, "THINKING_EFFORT", None)
+
+    kwargs = client._build_thinking_kwargs(use_thinking=True)
+
+    assert kwargs == {"thinking": {"type": "adaptive"}}
+
+
+def test_build_thinking_kwargs_includes_effort_when_configured(monkeypatch):
+    monkeypatch.setattr(client, "THINKING_EFFORT", "medium")
+
+    kwargs = client._build_thinking_kwargs(use_thinking=True)
+
+    assert kwargs == {
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "medium"},
+    }
+
+
+def test_build_thinking_kwargs_disabled_is_explicit():
+    kwargs = client._build_thinking_kwargs(use_thinking=False)
+
+    assert kwargs == {"thinking": {"type": "disabled"}}
+
+
+@pytest.mark.asyncio
+async def test_call_anthropic_with_tools_sends_adaptive_thinking(monkeypatch):
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
+    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
+    monkeypatch.setattr(client, "THINKING_BUDGET", 10000)
+
+    calls: list[dict] = []
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="hello")],
+                stop_reason="end_turn",
+                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
+            )
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.messages = FakeMessages()
+
+    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+
+    response = await client.call_anthropic_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        system="sys",
+        tools=[],
+    )
+
+    assert response.content == "hello"
+    assert len(calls) == 1
+    assert calls[0]["thinking"] == {"type": "adaptive"}
+
+
+@pytest.mark.asyncio
+async def test_call_anthropic_with_tools_disables_thinking_when_requested(monkeypatch):
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
+    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
+
+    calls: list[dict] = []
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="hello")],
+                stop_reason="end_turn",
+                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
+            )
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.messages = FakeMessages()
+
+    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+
+    await client.call_anthropic_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        system="sys",
+        tools=[],
+        enable_thinking=False,
+    )
+
+    assert calls[0]["thinking"] == {"type": "disabled"}
 
 
 def test_format_tool_result_helpers():

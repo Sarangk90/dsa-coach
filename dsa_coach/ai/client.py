@@ -44,12 +44,13 @@ PREFERRED_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")  # or "openai"
 
 # Model settings
 OPENAI_MODEL = "gpt-5.5"
-ANTHROPIC_MODEL = "claude-sonnet-4-6"
+ANTHROPIC_MODEL = "claude-sonnet-5"
 
-# Extended Thinking (Anthropic only)
-# Default: 10000 tokens - good for DSA problem-solving
-# Set to 0 to disable, or higher (up to 32000) for complex tasks
+# Extended Thinking (Anthropic only). All current models use adaptive thinking, where
+# Claude decides when/how much to think; THINKING_BUDGET just toggles it on/off (0 disables)
+# and sizes the max_tokens buffer, and THINKING_EFFORT guides thinking depth.
 THINKING_BUDGET = int(os.getenv("THINKING_BUDGET", "10000"))
+THINKING_EFFORT = os.getenv("THINKING_EFFORT")  # "low"/"medium"/"high"/"xhigh"/"max"
 
 DEFAULT_MAX_TOKENS = 4096  # Raised from 4096. (20k is possible for high-context models like Claude 2/3 and GPT-4o)
 
@@ -330,6 +331,20 @@ def get_ai_response_with_usage(
 # ==================== Async API with Tool Calling ====================
 
 
+def _build_thinking_kwargs(use_thinking: bool) -> dict[str, Any]:
+    """Build the `thinking`/`output_config` kwargs for an Anthropic request.
+
+    Always uses adaptive thinking (Claude decides when/how much to think), which all
+    current models support. `output_config.effort` optionally guides thinking depth.
+    """
+    if not use_thinking:
+        return {"thinking": {"type": "disabled"}}
+    kwargs: dict[str, Any] = {"thinking": {"type": "adaptive"}}
+    if THINKING_EFFORT:
+        kwargs["output_config"] = {"effort": THINKING_EFFORT}
+    return kwargs
+
+
 async def call_anthropic_with_tools(
     messages: list[dict],
     system: str,
@@ -364,11 +379,10 @@ async def call_anthropic_with_tools(
     # enable_thinking=True: explicitly enable
     use_thinking = THINKING_BUDGET > 0 if enable_thinking is None else enable_thinking
 
-    # When extended thinking is enabled, max_tokens must be > thinking.budget_tokens
-    # Adjust max_tokens to accommodate thinking budget + response tokens
+    # max_tokens is a hard cap on thinking + response combined; give thinking room to
+    # work using THINKING_BUDGET as a sizing heuristic, plus a buffer for the response.
     effective_max_tokens = max_tokens
     if use_thinking and THINKING_BUDGET > 0:
-        # Ensure max_tokens > THINKING_BUDGET (add buffer for actual response)
         effective_max_tokens = max(max_tokens, THINKING_BUDGET + DEFAULT_MAX_TOKENS)
 
     # Build request kwargs
@@ -382,12 +396,8 @@ async def call_anthropic_with_tools(
     if tools:
         kwargs["tools"] = tools
 
-    # Add extended thinking if enabled (Anthropic-specific)
-    if use_thinking and THINKING_BUDGET > 0:
-        kwargs["thinking"] = {
-            "type": "enabled",
-            "budget_tokens": THINKING_BUDGET,
-        }
+    # Add extended (adaptive) thinking config (Anthropic-specific)
+    kwargs.update(_build_thinking_kwargs(use_thinking))
 
     response = client.messages.create(**kwargs)
 

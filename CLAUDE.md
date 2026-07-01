@@ -173,7 +173,8 @@ async def my_tool(db: Database, user_id: str = "default", my_param: str = "") ->
 - `LLM_PROVIDER`: "anthropic" (default) or "openai"
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
 - `COACH_WIDTH`: Terminal width (default: 88)
-- `THINKING_BUDGET`: Extended thinking token budget (default: 10000)
+- `THINKING_BUDGET`: Toggles extended (adaptive) thinking on/off and sizes the `max_tokens` buffer (default: 10000, set to 0 to disable)
+- `THINKING_EFFORT`: Adaptive thinking depth (`low`/`medium`/`high`/`xhigh`/`max`, default: unset = API default "high")
 - `OBSIDIAN_API_KEY`: Obsidian Local REST API key (enables MCP note tools)
 - `OBSIDIAN_MCP_COMMAND`: Command to run mcp-obsidian (default: "uvx")
 
