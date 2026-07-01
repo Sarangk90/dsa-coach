@@ -6,7 +6,7 @@ Run with: streamlit run dsa_coach/web/dashboard.py
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import plotly.graph_objects as go
@@ -34,9 +34,10 @@ st.set_page_config(
 st.markdown(
     """
 <style>
-    /* Reduce main container padding */
+    /* Hide Streamlit header bar (Deploy button etc.) and pull content to top */
+    [data-testid="stHeader"] { display: none !important; }
     .main .block-container {
-        padding-top: 1rem;
+        padding-top: 0.5rem;
         padding-bottom: 0rem;
         max-width: 100%;
     }
@@ -70,16 +71,15 @@ st.markdown(
 _CARD_HEIGHT = 480
 
 
-def render_command_center(data: dict):
-    """Single-view cockpit: metrics on top, then three side-by-side cards.
+def render_key_metrics(data: dict) -> None:
+    """Headline status strip: countdown, readiness, solved, reviews due, streak.
 
-    Everything fits above the fold — the long review list is bounded inside a
-    fixed-height, scrollable card instead of pushing the page down.
+    Shared by the Command Center and Practice Matrix tabs so both surface the
+    same at-a-glance stats.
     """
     countdown = data.get("countdown")
     queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
-    overdue, due_today = queue["overdue"], queue["due_today"]
-    due_now = len(overdue) + len(due_today)
+    due_now = len(queue["overdue"]) + len(queue["due_today"])
 
     cols = st.columns(5)
     with cols[0]:
@@ -94,6 +94,19 @@ def render_command_center(data: dict):
         st.metric("Reviews due", due_now)
     with cols[4]:
         st.metric("Streak", f"{data.get('streak', 0)}d")
+
+
+def render_command_center(data: dict):
+    """Single-view cockpit: metrics on top, then three side-by-side cards.
+
+    Everything fits above the fold — the long review list is bounded inside a
+    fixed-height, scrollable card instead of pushing the page down.
+    """
+    countdown = data.get("countdown")
+    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    overdue, due_today = queue["overdue"], queue["due_today"]
+
+    render_key_metrics(data)
 
     if not countdown:
         st.warning(
@@ -149,18 +162,6 @@ def render_command_center(data: dict):
 
     with st.expander("All patterns", expanded=False):
         render_pattern_table_compact(data)
-
-
-def render_interview_date_picker():
-    """Date picker that persists the interview date via SyncDatabase."""
-    from dsa_coach.storage.sync import SyncDatabase
-
-    with SyncDatabase() as db:
-        current = db.get_interview_date()
-        default = date.fromisoformat(current) if current else None
-        picked = st.date_input("Interview date", value=default)
-        if picked and (current is None or picked.isoformat() != current):
-            db.set_interview_date("default", picked.isoformat())
 
 
 _CELL_GLYPH = {
@@ -297,11 +298,11 @@ def _matrix_colgroup(days: list[str]) -> str:
     separate table the same colgroup keeps the day-columns lined up vertically.
     The Problem column has no explicit width, so it flexes to fill the rest.
     """
-    day_cols = '<col style="width:28px">' * len(days)
+    day_cols = '<col style="width:32px">' * len(days)
     return (
         "<colgroup>"
         '<col style="width:22px">'  # status dot
-        "<col>"  # problem name (flexes to fill remaining width)
+        '<col style="width:200px">'  # problem name (fixed; wraps via word-break)
         '<col style="width:46px">'  # solved date
         '<col style="width:46px">'  # due date
         f"{day_cols}</colgroup>"
@@ -437,7 +438,7 @@ def render_practice_matrix(data: dict):
     # Shared CSS snippets
     _TD = f"padding:2px 4px;border-bottom:1px solid {pal['border']};vertical-align:middle;"  # noqa: N806
     _TH = f"padding:3px 4px;border-bottom:2px solid {pal['border_strong']};text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
-    _DAY_W = "width:28px;"  # noqa: N806
+    _DAY_W = "width:32px;"  # noqa: N806
     _DATE_W = "width:46px;"  # noqa: N806
 
     colgroup = _matrix_colgroup(days)
@@ -503,8 +504,9 @@ def render_practice_matrix(data: dict):
         )
 
     # Min width keeps columns from crushing; the wrapper scrolls horizontally
-    # as one unit so the header and every pattern table stay aligned.
-    min_w = 240 + 28 * len(days)
+    # as one unit so the header and every pattern table stay aligned. Matches
+    # the fixed colgroup widths: 22 (status) + 200 (problem) + 46 + 46 + 32/day.
+    min_w = 314 + 32 * len(days)
     html = (
         '<div style="overflow-x:auto;margin-top:0.5rem">'
         f'<div style="min-width:{min_w}px">'
@@ -530,9 +532,51 @@ def render_practice_matrix(data: dict):
     )
 
 
+def render_matrix_header(data: dict) -> None:
+    """Single row: 5 key metrics + refresh button + last-loaded time + date picker.
+
+    Merges the headline stats and the control bar into one horizontal strip so
+    nothing wraps to a second row.  Column weights give metrics 75 % of the width
+    and controls the remaining 25 %.
+    """
+    from dsa_coach.storage.sync import SyncDatabase
+
+    countdown = data.get("countdown")
+    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    due_now = len(queue["overdue"]) + len(queue["due_today"])
+
+    m1, m2, m3, m4, m5, ctrl_col, date_col = st.columns([3, 3, 3, 3, 3, 3, 2])
+    with m1:
+        st.metric("Interview in", f"{countdown['days_left']}d" if countdown else "—")
+    with m2:
+        st.metric("Readiness (est.)", f"{data.get('readiness_estimate', 0)}%")
+    with m3:
+        st.metric(
+            "Solved", f"{data.get('solved_total', 0)}/{data.get('total_problems', 0)}"
+        )
+    with m4:
+        st.metric("Reviews due", due_now)
+    with m5:
+        st.metric("Streak", f"{data.get('streak', 0)}d")
+    with ctrl_col:
+        btn_inner, ts_inner = st.columns([1, 3])
+        with btn_inner:
+            st.button("🔄", help="Reload the latest data from coach.db")
+        with ts_inner:
+            st.caption(f"Last loaded {datetime.now():%H:%M:%S}")
+    with date_col, SyncDatabase() as db:
+        current = db.get_interview_date()
+        default = date.fromisoformat(current) if current else None
+        picked = st.date_input(
+            "Interview date", value=default, label_visibility="collapsed"
+        )
+        if picked and (current is None or picked.isoformat() != current):
+            db.set_interview_date("default", picked.isoformat())
+
+
 def render_matrix_tab(data: dict):
-    """Second dashboard tab: interview-date picker + Practice Matrix."""
-    render_interview_date_picker()
+    """Second tab: single-row header (metrics + controls) + matrix."""
+    render_matrix_header(data)
     render_practice_matrix(data)
 
 

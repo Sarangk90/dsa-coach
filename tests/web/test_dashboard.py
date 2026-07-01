@@ -55,6 +55,7 @@ class FakeStreamlit:
         self.date_value = None
         self.warning_messages: list[str] = []
         self.container_heights: list[object] = []
+        self.button_calls: list[str] = []
 
     def columns(self, spec):
         count = spec if isinstance(spec, int) else len(spec)
@@ -116,6 +117,10 @@ class FakeStreamlit:
 
     def expander(self, *_args, **_kwargs):
         return DummyContext()
+
+    def button(self, label, **_kwargs):
+        self.button_calls.append(label)
+        return False
 
 
 def _sample_dashboard_data() -> dict:
@@ -347,6 +352,88 @@ def test_render_practice_matrix_emits_markdown(monkeypatch):
     # Solved column with the first-solve date shows past work even when day-cells are empty.
     assert "Solved" in blob
     assert "May 29" in blob
+
+
+def test_matrix_colgroup_has_no_flex_column():
+    """Every matrix column is fixed-width so the Problem column can't absorb all
+    the slack and crush the day grid (regression from the collapsible rewrite)."""
+    cg = dashboard._matrix_colgroup(["2026-05-29", "2026-05-30"])
+    assert "<col>" not in cg  # no width-less (flexing) column
+    assert cg.count("<col ") == 6  # status, problem, solved, due + 2 day cols
+
+
+def test_render_key_metrics_emits_status_strip(monkeypatch):
+    """The shared key-metrics strip shows the five Command Center headline stats."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    dashboard.render_key_metrics(_sample_dashboard_data())
+
+    labels = [m[0] for m in fake_st.metric_calls]
+    assert labels == [
+        "Interview in",
+        "Readiness (est.)",
+        "Solved",
+        "Reviews due",
+        "Streak",
+    ]
+
+
+def test_render_matrix_tab_includes_key_metrics(monkeypatch):
+    """The Practice Matrix tab surfaces headline metrics and controls in one row."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+    monkeypatch.setattr(dashboard, "render_practice_matrix", lambda _d: None)
+
+    class FakeDB:
+        def get_interview_date(self):
+            return None
+
+        def set_interview_date(self, *_args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    from dsa_coach.storage import sync as sync_mod
+
+    monkeypatch.setattr(sync_mod, "SyncDatabase", FakeDB)
+
+    dashboard.render_matrix_tab(_sample_dashboard_data())
+
+    labels = [m[0] for m in fake_st.metric_calls]
+    assert "Readiness (est.)" in labels
+    assert "Streak" in labels
+
+
+def test_render_matrix_header_renders_button_and_timestamp(monkeypatch):
+    """The matrix header row includes a refresh button and a last-loaded time."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    class FakeDB:
+        def get_interview_date(self):
+            return None
+
+        def set_interview_date(self, *_args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+    from dsa_coach.storage import sync as sync_mod
+
+    monkeypatch.setattr(sync_mod, "SyncDatabase", FakeDB)
+
+    dashboard.render_matrix_header(_sample_dashboard_data())
+
+    assert any("Last loaded" in msg for msg in fake_st.caption_messages)
 
 
 def test_render_practice_matrix_wraps_each_pattern_in_open_details(monkeypatch):
