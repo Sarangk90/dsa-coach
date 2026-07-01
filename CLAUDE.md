@@ -116,6 +116,7 @@ User Input → prompt_toolkit → Agent Loop → SDKCoachAgent.run()
   - `system_prompt.py`: Static `COACH_AGENT_SYSTEM_PROMPT` (~740 lines, 13 teaching pillars).
   - `student_context.py`: `build_student_context()` + format helpers for dynamic context injection.
   - `prompts.py`: Re-export facade + `get_agent_system_prompt()` composition function.
+  - `tracing.py`: Optional Langfuse tracing (`traced_generation`, `traced_turn`) — no-ops unless `LANGFUSE_*` env vars are set.
 - **`dsa_coach/web/`** — Streamlit dashboard (uses `SyncDatabase`)
 
 ### Consolidated Tools (13 local + MCP)
@@ -177,6 +178,7 @@ async def my_tool(db: Database, user_id: str = "default", my_param: str = "") ->
 - `THINKING_EFFORT`: Adaptive thinking depth (`low`/`medium`/`high`/`xhigh`/`max`, default: unset = API default "high")
 - `OBSIDIAN_API_KEY`: Obsidian Local REST API key (enables MCP note tools)
 - `OBSIDIAN_MCP_COMMAND`: Command to run mcp-obsidian (default: "uvx")
+- `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`: Enable optional LLM call tracing (see `dsa_coach/ai/tracing.py`); unset = tracing fully disabled
 
 ## Known Limitations
 

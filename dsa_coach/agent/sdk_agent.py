@@ -25,6 +25,7 @@ from claude_agent_sdk import (
 
 from ..ai.client import PREFERRED_PROVIDER, TokenUsage
 from ..ai.prompts import build_student_context, get_agent_system_prompt
+from ..ai.tracing import traced_turn
 from ..mcp.client import MCPObsidianClient
 from ..storage.db import Database
 from ..tools.registry import ToolRegistry, ToolResult
@@ -189,7 +190,10 @@ class SDKCoachAgent:
         """
         Process a user message and return a response.
 
-        Uses the existing infrastructure but with workflow state tracking.
+        Wraps the whole turn in a Langfuse trace (a no-op if tracing isn't
+        configured) so every LLM generation made while handling this message
+        is grouped under one trace, tagged with `user_id`/`session_id` for
+        the Langfuse Sessions view.
 
         Args:
             user_message: The user's input
@@ -198,6 +202,22 @@ class SDKCoachAgent:
         Returns:
             SDKAgentResponse with content and metadata
         """
+        current_session = getattr(self.session, "session", None)
+        session_id = current_session.id if current_session else None
+        with traced_turn(
+            name="coach-turn",
+            user_id=self.user_id,
+            session_id=session_id,
+            tags=[self.workflow.state.mode.value],
+        ):
+            return await self._run_turn(user_message, on_reasoning)
+
+    async def _run_turn(
+        self,
+        user_message: str,
+        on_reasoning: Callable[[str], None] | None = None,
+    ) -> SDKAgentResponse:
+        """Process a user message using the existing tool-orchestration loop."""
         # Increment message count
         self.workflow.increment_message_count()
 

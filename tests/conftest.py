@@ -5,6 +5,17 @@ import pytest
 from dsa_coach import paths
 
 
+@pytest.fixture(autouse=True)
+def _disable_langfuse_tracing(monkeypatch):
+    """Ensure tests never send real traces, even if `.env` has real Langfuse creds.
+
+    Mirrors how LLM calls themselves are mocked: Langfuse tracing is an
+    external side effect and must not fire during tests.
+    """
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+
+
 @pytest.fixture
 def mock_workspace(tmp_path):
     """

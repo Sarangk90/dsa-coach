@@ -10,6 +10,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from .tracing import traced_generation
+
 # Load environment variables
 try:
     from dotenv import load_dotenv
@@ -399,39 +401,69 @@ async def call_anthropic_with_tools(
     # Add extended (adaptive) thinking config (Anthropic-specific)
     kwargs.update(_build_thinking_kwargs(use_thinking))
 
-    response = client.messages.create(**kwargs)
+    with traced_generation(
+        name="anthropic-chat",
+        provider="anthropic",
+        model=ANTHROPIC_MODEL,
+        input_data={"system": system, "messages": messages},
+        metadata={
+            "thinking_enabled": use_thinking,
+            "thinking_effort": THINKING_EFFORT,
+            "tool_count": len(tools) if tools else 0,
+        },
+    ) as generation:
+        response = client.messages.create(**kwargs)
 
-    # Extract token usage from response
-    usage = response.usage
-    input_tokens = usage.input_tokens if usage else 0
-    output_tokens = usage.output_tokens if usage else 0
-    # Cache tokens are optional attributes (may not exist on older API versions)
-    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0 if usage else 0
-    cache_creation = (
-        getattr(usage, "cache_creation_input_tokens", 0) or 0 if usage else 0
-    )
+        # Extract token usage from response
+        usage = response.usage
+        input_tokens = usage.input_tokens if usage else 0
+        output_tokens = usage.output_tokens if usage else 0
+        # Cache tokens are optional attributes (may not exist on older API versions)
+        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0 if usage else 0
+        cache_creation = (
+            getattr(usage, "cache_creation_input_tokens", 0) or 0 if usage else 0
+        )
 
-    # Parse response (including thinking blocks)
-    content = ""
-    thinking_content = ""
-    thinking_signature = ""
-    tool_calls = []
+        # Parse response (including thinking blocks)
+        content = ""
+        thinking_content = ""
+        thinking_signature = ""
+        tool_calls = []
 
-    for block in response.content:
-        if block.type == "thinking":
-            # Extended thinking block (Anthropic-specific)
-            thinking_content += getattr(block, "thinking", "")
-            thinking_signature = getattr(block, "signature", "")  # Required for replay
-        elif block.type == "text":
-            content += block.text
-        elif block.type == "tool_use":
-            tool_calls.append(
-                ToolCall(
-                    id=block.id,
-                    name=block.name,
-                    arguments=block.input,
+        for block in response.content:
+            if block.type == "thinking":
+                # Extended thinking block (Anthropic-specific)
+                thinking_content += getattr(block, "thinking", "")
+                thinking_signature = getattr(
+                    block, "signature", ""
+                )  # Required for replay
+            elif block.type == "text":
+                content += block.text
+            elif block.type == "tool_use":
+                tool_calls.append(
+                    ToolCall(
+                        id=block.id,
+                        name=block.name,
+                        arguments=block.input,
+                    )
                 )
-            )
+
+        generation.update(
+            output={
+                "content": content,
+                "thinking": thinking_content,
+                "tool_calls": [
+                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
+                ],
+            },
+            usage_details={
+                "input": input_tokens,
+                "output": output_tokens,
+                "cache_read_input_tokens": cache_read,
+                "cache_creation_input_tokens": cache_creation,
+            },
+            metadata={"stop_reason": response.stop_reason},
+        )
 
     return LLMResponse(
         content=content,
@@ -479,30 +511,48 @@ async def call_openai_with_tools(
     if tools:
         kwargs["tools"] = tools
 
-    response = client.chat.completions.create(**kwargs)
+    with traced_generation(
+        name="openai-chat",
+        provider="openai",
+        model=OPENAI_MODEL,
+        input_data=messages,
+        metadata={"tool_count": len(tools) if tools else 0},
+    ) as generation:
+        response = client.chat.completions.create(**kwargs)
 
-    # Extract token usage from response
-    usage = response.usage
-    input_tokens = usage.prompt_tokens if usage else 0
-    output_tokens = usage.completion_tokens if usage else 0
-    # OpenAI doesn't have prompt caching like Anthropic
-    cache_read = 0
-    cache_creation = 0
+        # Extract token usage from response
+        usage = response.usage
+        input_tokens = usage.prompt_tokens if usage else 0
+        output_tokens = usage.completion_tokens if usage else 0
+        # OpenAI doesn't have prompt caching like Anthropic
+        cache_read = 0
+        cache_creation = 0
 
-    # Parse response
-    message = response.choices[0].message
-    content = message.content or ""
-    tool_calls = []
+        # Parse response
+        message = response.choices[0].message
+        content = message.content or ""
+        tool_calls = []
 
-    if message.tool_calls:
-        for tc in message.tool_calls:
-            tool_calls.append(
-                ToolCall(
-                    id=tc.id,
-                    name=tc.function.name,
-                    arguments=json.loads(tc.function.arguments),
+        if message.tool_calls:
+            for tc in message.tool_calls:
+                tool_calls.append(
+                    ToolCall(
+                        id=tc.id,
+                        name=tc.function.name,
+                        arguments=json.loads(tc.function.arguments),
+                    )
                 )
-            )
+
+        generation.update(
+            output={
+                "content": content,
+                "tool_calls": [
+                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
+                ],
+            },
+            usage_details={"input": input_tokens, "output": output_tokens},
+            metadata={"finish_reason": response.choices[0].finish_reason},
+        )
 
     return LLMResponse(
         content=content,

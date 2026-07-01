@@ -10,6 +10,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from ..ai.tracing import flush as flush_tracing
 from ..storage.db import Database
 from ..storage.migrations import check_migration_needed, migrate_from_json
 from .sdk_agent import SDKCoachAgent
@@ -209,6 +210,7 @@ async def run_agent_loop(db_path: Path | None = None) -> None:
         if agent:
             await agent._mcp.close()
         await db.close()
+        flush_tracing()  # No-op unless Langfuse tracing is configured
 
 
 def main() -> None:
