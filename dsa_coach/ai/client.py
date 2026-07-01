@@ -127,12 +127,19 @@ class TokenUsage:
 
     @property
     def percentage_used(self) -> float:
-        """Percentage of context window consumed by this call."""
+        """Percentage of context window consumed by this call.
+
+        Includes cache_read_tokens and cache_creation_tokens: once prompt
+        caching is enabled, `input_tokens` alone is only the *uncached*
+        remainder (per Anthropic's usage semantics), so using it alone would
+        silently under-report real context-window usage.
+        """
         if self.context_limit == 0:
             return 0.0
-        # Context window is primarily about input tokens (the prompt)
-        # but we show total for visibility
-        return (self.input_tokens / self.context_limit) * 100
+        total_prompt_tokens = (
+            self.input_tokens + self.cache_read_tokens + self.cache_creation_tokens
+        )
+        return (total_prompt_tokens / self.context_limit) * 100
 
     @property
     def is_warning_threshold(self) -> bool:
@@ -153,10 +160,17 @@ class TokenUsage:
     def format_display(self) -> str:
         """Format token usage for terminal display.
 
+        The numerator matches percentage_used's total (input + cache_read +
+        cache_creation), so the displayed count and percentage stay consistent
+        once caching is enabled.
+
         Returns:
             Formatted string like "15,234/200,000 (7.6%)"
         """
-        return f"{self.input_tokens:,}/{self.context_limit:,} ({self.percentage_used:.1f}%)"
+        total_prompt_tokens = (
+            self.input_tokens + self.cache_read_tokens + self.cache_creation_tokens
+        )
+        return f"{total_prompt_tokens:,}/{self.context_limit:,} ({self.percentage_used:.1f}%)"
 
 
 def check_ai_available() -> tuple[bool, str]:
@@ -347,9 +361,62 @@ def _build_thinking_kwargs(use_thinking: bool) -> dict[str, Any]:
     return kwargs
 
 
+def _with_single_cache_breakpoint(messages: list[dict]) -> list[dict]:
+    """Return a copy of `messages` with exactly one cache_control breakpoint.
+
+    Anthropic caches the conversation prefix up to a `cache_control` marker.
+    The tool-orchestration loop in SDKCoachAgent resends the same growing
+    `messages` list on every iteration (only appending, never rewriting), so
+    naively adding a fresh marker each call without removing the previous
+    one would accumulate breakpoints across iterations and exceed
+    Anthropic's 4-breakpoint-per-request limit (a 400 error) - in exactly the
+    deep tool-loop turns this is meant to speed up. This strips any stale
+    markers first, then marks only the last content block of the last
+    message, so a request always carries at most one message-side
+    breakpoint regardless of how many iterations already ran.
+
+    Returns a new list (messages/blocks are shallow-copied where modified);
+    the input is never mutated, so the caller's own history (e.g. the
+    session's in-memory message log) is unaffected.
+    """
+    if not messages:
+        return messages
+
+    cleaned: list[dict] = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            new_content = [
+                {k: v for k, v in block.items() if k != "cache_control"}
+                if isinstance(block, dict)
+                else block
+                for block in content
+            ]
+            cleaned.append({**msg, "content": new_content})
+        else:
+            cleaned.append(dict(msg))
+
+    last_content = cleaned[-1].get("content")
+    if isinstance(last_content, list) and last_content:
+        last_block = last_content[-1]
+        if isinstance(last_block, dict):
+            last_content[-1] = {**last_block, "cache_control": {"type": "ephemeral"}}
+    elif isinstance(last_content, str):
+        cleaned[-1]["content"] = [
+            {
+                "type": "text",
+                "text": last_content,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+    # else: content missing/None/empty list - nothing sensible to mark.
+
+    return cleaned
+
+
 async def call_anthropic_with_tools(
     messages: list[dict],
-    system: str,
+    system: str | list[dict[str, Any]],
     tools: list[dict],
     max_tokens: int = 4096,
     enable_thinking: bool | None = None,
@@ -359,7 +426,10 @@ async def call_anthropic_with_tools(
 
     Args:
         messages: List of message dicts (user/assistant only)
-        system: System prompt
+        system: System prompt, either a plain string or a list of content
+                blocks (e.g. from get_agent_system_blocks()). Blocks are
+                passed straight through so any cache_control breakpoints
+                reach the API unchanged.
         tools: List of tool definitions in Anthropic format
         max_tokens: Maximum tokens in response
         enable_thinking: Override for extended thinking. None uses THINKING_BUDGET,
@@ -387,12 +457,17 @@ async def call_anthropic_with_tools(
     if use_thinking and THINKING_BUDGET > 0:
         effective_max_tokens = max(max_tokens, THINKING_BUDGET + DEFAULT_MAX_TOKENS)
 
+    # Cache the growing conversation history too: the tool-orchestration loop
+    # resends the same messages prefix on every iteration, so this is at
+    # least as valuable as caching the system prompt (see _with_single_cache_breakpoint).
+    cached_messages = _with_single_cache_breakpoint(messages)
+
     # Build request kwargs
     kwargs: dict[str, Any] = {
         "model": ANTHROPIC_MODEL,
         "max_tokens": effective_max_tokens,
         "system": system,
-        "messages": messages,
+        "messages": cached_messages,
     }
 
     if tools:
@@ -405,7 +480,7 @@ async def call_anthropic_with_tools(
         name="anthropic-chat",
         provider="anthropic",
         model=ANTHROPIC_MODEL,
-        input_data={"system": system, "messages": messages},
+        input_data={"system": system, "messages": cached_messages},
         metadata={
             "thinking_enabled": use_thinking,
             "thinking_effort": THINKING_EFFORT,
@@ -566,9 +641,21 @@ async def call_openai_with_tools(
     )
 
 
+def _flatten_system_blocks(system_prompt: str | list[dict[str, Any]]) -> str:
+    """Flatten Anthropic-style system content blocks into a plain string.
+
+    OpenAI's system message must be a plain string; it has no equivalent of
+    Anthropic's cache_control blocks, so callers on that path can't benefit
+    from prompt caching regardless - just join the block text.
+    """
+    if isinstance(system_prompt, str):
+        return system_prompt
+    return "\n\n".join(block.get("text", "") for block in system_prompt)
+
+
 async def get_ai_response_with_tools(
     messages: list[dict],
-    system_prompt: str,
+    system_prompt: str | list[dict[str, Any]],
     tools: list[dict],
     max_tokens: int = 4096,
     enable_thinking: bool | None = None,
@@ -578,7 +665,11 @@ async def get_ai_response_with_tools(
 
     Args:
         messages: Conversation messages
-        system_prompt: System prompt for context
+        system_prompt: System prompt for context, either a plain string or a
+                       list of cache_control-tagged blocks (from
+                       get_agent_system_blocks()). Blocks pass through
+                       unchanged to Anthropic; they're flattened to a string
+                       for OpenAI, which has no prompt-caching equivalent.
         tools: List of tool definitions (will be converted to provider format)
         max_tokens: Maximum tokens in response
         enable_thinking: Override for extended thinking (Anthropic only).
@@ -601,7 +692,7 @@ async def get_ai_response_with_tools(
         # Also convert any Anthropic-format messages to OpenAI format
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
-            {"role": "system", "content": system_prompt}
+            {"role": "system", "content": _flatten_system_blocks(system_prompt)}
         ] + converted_messages
         # Convert tools to OpenAI format
         openai_tools = _convert_tools_to_openai(tools)
@@ -624,7 +715,7 @@ async def get_ai_response_with_tools(
         # Convert any Anthropic-format messages to OpenAI format
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
-            {"role": "system", "content": system_prompt}
+            {"role": "system", "content": _flatten_system_blocks(system_prompt)}
         ] + converted_messages
         openai_tools = _convert_tools_to_openai(tools)
         return await call_openai_with_tools(

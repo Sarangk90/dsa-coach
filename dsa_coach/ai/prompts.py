@@ -7,7 +7,7 @@ Actual implementations live in:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .student_context import (
     _compute_slice_progress,
@@ -31,6 +31,7 @@ __all__ = [
     "COACH_AGENT_SYSTEM_PROMPT",
     "build_student_context",
     "get_agent_system_prompt",
+    "get_agent_system_blocks",
     # Private helpers re-exported for test access
     "_compute_slice_progress",
     "_format_activity",
@@ -45,11 +46,46 @@ __all__ = [
 ]
 
 
+def _build_dynamic_context_text(
+    dashboard_state: dict | None, student_context: str | None
+) -> str:
+    """Build the per-turn dynamic context suffix (student data), or "" if none.
+
+    Shared by get_agent_system_prompt (flat string, used for the OpenAI path)
+    and get_agent_system_blocks (cache_control-tagged blocks for Anthropic
+    prompt caching) so the two representations can't drift apart.
+    """
+    # Prefer rich student context if available
+    if student_context:
+        return student_context
+
+    # Fallback to dashboard_state if student_context is unavailable
+    if dashboard_state:
+        profile = dashboard_state.get("profile", {})
+        current = dashboard_state.get("current_quest")
+        alerts = dashboard_state.get("alerts", [])
+
+        return f"""## CURRENT SESSION CONTEXT
+- User: {profile.get("name", "Unknown")}
+- Quests Completed: {profile.get("quests_completed", 0)}
+- Member Since: {profile.get("created_at", "N/A")[:10]}
+- Current Quest: {current["title"] if current else "None"}
+- Alerts: {len(alerts)} items needing attention
+"""
+
+    return ""
+
+
 def get_agent_system_prompt(
     dashboard_state: dict | None = None, student_context: str | None = None
 ) -> str:
     """
     Get the system prompt for the coaching agent with student context.
+
+    Flat-string form of the system prompt. Used for the OpenAI path, which
+    doesn't support prompt caching. The Anthropic path should prefer
+    get_agent_system_blocks() so the large static prompt can be served from
+    Anthropic's prompt cache.
 
     Args:
         dashboard_state: Dashboard state used as contextual fallback
@@ -58,27 +94,49 @@ def get_agent_system_prompt(
     Returns:
         Complete system prompt with student context
     """
-    base = COACH_AGENT_SYSTEM_PROMPT
+    dynamic = _build_dynamic_context_text(dashboard_state, student_context)
+    if not dynamic:
+        return COACH_AGENT_SYSTEM_PROMPT
+    return f"{COACH_AGENT_SYSTEM_PROMPT}\n\n{dynamic}"
 
-    # Prefer rich student context if available
-    if student_context:
-        return base + "\n\n" + student_context
 
-    # Fallback to dashboard_state if student_context is unavailable
-    if dashboard_state:
-        profile = dashboard_state.get("profile", {})
-        current = dashboard_state.get("current_quest")
-        alerts = dashboard_state.get("alerts", [])
+def get_agent_system_blocks(
+    dashboard_state: dict | None = None, student_context: str | None = None
+) -> list[dict[str, Any]]:
+    """
+    Get the system prompt as cache_control-tagged content blocks for Anthropic.
 
-        context = f"""
+    Splits the always-identical static prompt (13K+ tokens) from the small
+    per-turn dynamic student context into separate blocks, each with its own
+    ephemeral cache breakpoint. This lets the large static block keep hitting
+    Anthropic's prompt cache even when the dynamic block changes between
+    turns, instead of invalidating the whole prefix on every student-data
+    update.
 
-## CURRENT SESSION CONTEXT
-- User: {profile.get("name", "Unknown")}
-- Quests Completed: {profile.get("quests_completed", 0)}
-- Member Since: {profile.get("created_at", "N/A")[:10]}
-- Current Quest: {current["title"] if current else "None"}
-- Alerts: {len(alerts)} items needing attention
-"""
-        return base + context
+    Args:
+        dashboard_state: Dashboard state used as contextual fallback
+        student_context: Comprehensive student context string from build_student_context()
 
-    return base
+    Returns:
+        List of 1-2 content blocks (static prompt, optional dynamic context),
+        each carrying `cache_control: {"type": "ephemeral"}`.
+    """
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": COACH_AGENT_SYSTEM_PROMPT,
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+
+    dynamic = _build_dynamic_context_text(dashboard_state, student_context)
+    if dynamic:
+        blocks.append(
+            {
+                "type": "text",
+                "text": dynamic,
+                "cache_control": {"type": "ephemeral"},
+            }
+        )
+
+    return blocks

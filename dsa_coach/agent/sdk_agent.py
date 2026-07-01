@@ -24,7 +24,7 @@ from claude_agent_sdk import (
 )
 
 from ..ai.client import PREFERRED_PROVIDER, TokenUsage
-from ..ai.prompts import build_student_context, get_agent_system_prompt
+from ..ai.prompts import build_student_context, get_agent_system_blocks
 from ..ai.tracing import traced_turn
 from ..mcp.client import MCPObsidianClient
 from ..storage.db import Database
@@ -109,9 +109,15 @@ class SDKCoachAgent:
         if result.success:
             self._dashboard_state = result.data
 
-    def get_system_prompt(self) -> str:
-        """Get the system prompt with student context."""
-        return get_agent_system_prompt(
+    def get_system_prompt(self) -> list[dict]:
+        """Get the system prompt as cache_control-tagged blocks with student context.
+
+        Returned as blocks (not a flat string) so the large static prompt can
+        be served from Anthropic's prompt cache independently of the small,
+        per-turn dynamic student context. get_ai_response_with_tools flattens
+        this to a string automatically when routed to OpenAI.
+        """
+        return get_agent_system_blocks(
             dashboard_state=self._dashboard_state,
             student_context=self._student_context,
         )

@@ -184,6 +184,33 @@ async def test_build_student_context_includes_key_sections(monkeypatch):
     assert "Mastered Arrays (2026-02-01)" in context
     assert "edge_case".replace("_", " ").title() in context
 
+    # The static "how to use this context" guidance is no longer rebuilt on
+    # every call - it moved into the cached static system prompt instead.
+    assert "HOW TO USE THIS STUDENT CONTEXT" not in context
+    assert "<context_usage>" not in context
+
+
+def test_context_usage_guidance_lives_in_static_system_prompt():
+    """The static usage guidance (moved out of build_student_context) must be
+    part of the cached COACH_AGENT_SYSTEM_PROMPT, not lost in the move."""
+    assert "HOW TO USE THIS STUDENT CONTEXT" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert "<context_usage>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert "</context_usage>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    # Spot-check a couple of the sub-sections survived the move intact.
+    assert "<scaffolding_guide>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert "<red_flag_recovery>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+
+
+def test_interview_timeline_slice_focus_guidance_preserved_after_dedup():
+    """The deleted <google_l6_prep> mini-table carried slice-focus guidance
+    ("Slice 1 + 2", "Slice 1 only") not present in <interview_timeline>. That
+    guidance must survive the merge, not just the mini-table's deletion."""
+    assert "Slice 1 + 2" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert "Slice 1 only" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    # The duplicate mini-table itself is gone; only one timeline table remains.
+    assert "Interview Timeline Adjustments" not in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert prompts.COACH_AGENT_SYSTEM_PROMPT.count("<interview_timeline>") == 1
+
 
 def test_get_agent_system_prompt_prioritizes_student_context_then_dashboard():
     custom = prompts.get_agent_system_prompt(
@@ -207,3 +234,61 @@ def test_get_agent_system_prompt_prioritizes_student_context_then_dashboard():
     assert "CURRENT SESSION CONTEXT" in dashboard
     assert "User: Bob" in dashboard
     assert "Current Quest: Two Sum" in dashboard
+
+
+def test_get_agent_system_blocks_returns_cache_tagged_static_and_dynamic_blocks():
+    blocks = prompts.get_agent_system_blocks(
+        dashboard_state=None, student_context="STUDENT DATA HERE"
+    )
+
+    assert len(blocks) == 2
+    assert blocks[0] == {
+        "type": "text",
+        "text": prompts.COACH_AGENT_SYSTEM_PROMPT,
+        "cache_control": {"type": "ephemeral"},
+    }
+    assert blocks[1]["type"] == "text"
+    assert blocks[1]["text"] == "STUDENT DATA HERE"
+    assert blocks[1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_get_agent_system_blocks_falls_back_to_dashboard_state():
+    blocks = prompts.get_agent_system_blocks(
+        dashboard_state={
+            "profile": {
+                "name": "Bob",
+                "quests_completed": 9,
+                "created_at": "2026-01-01",
+            },
+            "current_quest": {"title": "Two Sum"},
+            "alerts": [{"type": "review"}],
+        },
+        student_context=None,
+    )
+
+    assert len(blocks) == 2
+    assert "CURRENT SESSION CONTEXT" in blocks[1]["text"]
+    assert "User: Bob" in blocks[1]["text"]
+    assert "Current Quest: Two Sum" in blocks[1]["text"]
+    assert blocks[1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_get_agent_system_blocks_omits_dynamic_block_when_no_context():
+    blocks = prompts.get_agent_system_blocks(dashboard_state=None, student_context=None)
+
+    assert len(blocks) == 1
+    assert blocks[0]["text"] == prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_get_agent_system_blocks_content_matches_flat_prompt():
+    """Blocks joined with a blank line must equal get_agent_system_prompt's output.
+
+    Both functions share the same dynamic-context logic; this guards against
+    the two representations drifting apart.
+    """
+    kwargs = {"dashboard_state": None, "student_context": "SOME CONTEXT"}
+    blocks = prompts.get_agent_system_blocks(**kwargs)
+    flat = prompts.get_agent_system_prompt(**kwargs)
+
+    assert "\n\n".join(b["text"] for b in blocks) == flat

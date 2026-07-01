@@ -20,6 +20,39 @@ def test_token_usage_properties_and_display():
     assert usage.format_display() == "150,000/200,000 (75.0%)"
 
 
+def test_token_usage_percentage_and_display_include_cache_tokens():
+    """Once caching is on, `input_tokens` is only the uncached remainder.
+
+    percentage_used/format_display must include cache_read_tokens and
+    cache_creation_tokens too, or the context-window warning would silently
+    under-report real usage after prompt caching is enabled.
+    """
+    usage = client.TokenUsage(
+        input_tokens=2000,
+        output_tokens=500,
+        cache_read_tokens=17000,
+        cache_creation_tokens=1000,
+        context_limit=200000,
+    )
+
+    # total prompt size = input (2000) + cache_read (17000) + cache_creation (1000) = 20000
+    assert usage.percentage_used == 10.0
+    assert usage.format_display() == "20,000/200,000 (10.0%)"
+
+
+def test_flatten_system_blocks_handles_str_and_list():
+    assert client._flatten_system_blocks("plain string") == "plain string"  # noqa: SLF001
+    assert (
+        client._flatten_system_blocks(  # noqa: SLF001
+            [
+                {"type": "text", "text": "static part"},
+                {"type": "text", "text": "dynamic part"},
+            ]
+        )
+        == "static part\n\ndynamic part"
+    )
+
+
 def test_check_ai_available_prefers_anthropic_then_openai(monkeypatch):
     monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
     monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "anthropic-key")
@@ -126,6 +159,51 @@ async def test_get_ai_response_with_tools_openai_conversion_path(monkeypatch):
     )
     assert captured["tools"][0]["type"] == "function"
     assert captured["max_tokens"] == 200
+
+
+@pytest.mark.asyncio
+async def test_get_ai_response_with_tools_flattens_system_blocks_for_openai(
+    monkeypatch,
+):
+    """The OpenAI path has no prompt-caching concept, so cache_control blocks
+    built for Anthropic must be flattened into a plain system string."""
+    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "openai")
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
+
+    captured = {}
+
+    async def fake_call_openai_with_tools(messages, tools, max_tokens):
+        captured["messages"] = messages
+        return client.LLMResponse(content="ok")
+
+    monkeypatch.setattr(client, "call_openai_with_tools", fake_call_openai_with_tools)
+
+    system_blocks = [
+        {
+            "type": "text",
+            "text": "static part",
+            "cache_control": {"type": "ephemeral"},
+        },
+        {
+            "type": "text",
+            "text": "dynamic part",
+            "cache_control": {"type": "ephemeral"},
+        },
+    ]
+
+    await client.get_ai_response_with_tools(
+        messages=[{"role": "user", "content": "hello"}],
+        system_prompt=system_blocks,
+        tools=[],
+    )
+
+    assert captured["messages"][0] == {
+        "role": "system",
+        "content": "static part\n\ndynamic part",
+    }
 
 
 def test_convert_tools_to_openai_and_messages_to_openai():
@@ -268,6 +346,167 @@ async def test_call_anthropic_with_tools_disables_thinking_when_requested(monkey
     )
 
     assert calls[0]["thinking"] == {"type": "disabled"}
+
+
+@pytest.mark.asyncio
+async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
+    monkeypatch,
+):
+    """cache_control-tagged system blocks (from get_agent_system_blocks) must
+    reach messages.create() byte-for-byte, or Anthropic's prompt cache never
+    engages."""
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
+    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
+
+    calls: list[dict] = []
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="hello")],
+                stop_reason="end_turn",
+                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
+            )
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.messages = FakeMessages()
+
+    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+
+    system_blocks = [
+        {"type": "text", "text": "static", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "dynamic", "cache_control": {"type": "ephemeral"}},
+    ]
+
+    await client.call_anthropic_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        system=system_blocks,
+        tools=[],
+    )
+
+    assert calls[0]["system"] == system_blocks
+
+
+def _count_cache_control_markers(messages: list[dict]) -> int:
+    """Count cache_control markers across all content blocks of all messages."""
+    total = 0
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            total += sum(
+                1
+                for block in content
+                if isinstance(block, dict) and "cache_control" in block
+            )
+    return total
+
+
+def test_with_single_cache_breakpoint_marks_last_block_of_last_message():
+    messages = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "how does binary search work?"},
+    ]
+
+    result = client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+
+    assert _count_cache_control_markers(result) == 1
+    last_content = result[-1]["content"]
+    assert isinstance(last_content, list)
+    assert last_content[-1]["cache_control"] == {"type": "ephemeral"}
+    assert last_content[-1]["text"] == "how does binary search work?"
+
+
+def test_with_single_cache_breakpoint_marks_last_block_when_content_is_blocks():
+    messages = [
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "thinking..."},
+                {"type": "tool_use", "id": "t1", "name": "get_hint", "input": {}},
+            ],
+        }
+    ]
+
+    result = client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+
+    assert _count_cache_control_markers(result) == 1
+    assert "cache_control" not in result[0]["content"][0]
+    assert result[0]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_with_single_cache_breakpoint_strips_stale_markers_from_earlier_messages():
+    """Simulates a leftover marker from a previous call - must be removed, not
+    just added to, or breakpoints accumulate past Anthropic's max of 4."""
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "stale turn",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+        },
+        {"role": "assistant", "content": "reply"},
+        {"role": "user", "content": "new turn"},
+    ]
+
+    result = client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+
+    assert _count_cache_control_markers(result) == 1
+    assert "cache_control" not in result[0]["content"][0]
+
+
+def test_with_single_cache_breakpoint_does_not_mutate_input():
+    original_block = {"type": "text", "text": "hi"}
+    messages = [{"role": "user", "content": [original_block]}]
+
+    client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+
+    assert "cache_control" not in messages[0]["content"][0]
+    assert messages[0]["content"][0] is original_block
+
+
+def test_with_single_cache_breakpoint_handles_empty_messages():
+    assert client._with_single_cache_breakpoint([]) == []  # noqa: SLF001
+
+
+def test_with_single_cache_breakpoint_never_accumulates_across_simulated_tool_loop():
+    """Regression guard for the accumulation bug: simulates the real
+    tool-orchestration loop appending new messages every iteration and
+    re-marking before each call. Total markers must stay at exactly 1,
+    never growing past Anthropic's 4-breakpoint-per-request limit."""
+    messages: list[dict] = [{"role": "user", "content": "start a quest"}]
+
+    for i in range(5):  # max_tool_iterations in SDKCoachAgent
+        marked = client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+        assert _count_cache_control_markers(marked) == 1
+
+        # Simulate the tool loop appending an assistant + tool-result turn,
+        # mirroring SDKCoachAgent._run_turn (messages.append(...) x2 per iteration).
+        messages = [
+            *marked,
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": f"t{i}", "name": "get_hint", "input": {}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": f"t{i}", "content": "ok"}
+                ],
+            },
+        ]
+
+    final = client._with_single_cache_breakpoint(messages)  # noqa: SLF001
+    assert _count_cache_control_markers(final) == 1
 
 
 def test_format_tool_result_helpers():
