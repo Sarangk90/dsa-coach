@@ -103,8 +103,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Test files can be more relaxed
 "tests/**/*.py" = ["ARG", "PTH"]
-# Scripts can use print statements
-"scripts/**/*.py" = ["T201"]
+# Scripts can use print statements and need sys.path manipulation before
+# project imports (E402)
+"scripts/**/*.py" = ["T201", "E402"]
 # Migration scripts can have complex logic
 "**/migrations.py" = ["SIM", "C"]
 
