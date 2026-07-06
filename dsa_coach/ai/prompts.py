@@ -1,7 +1,9 @@
 """System prompts and context builders (re-export facade).
 
 Actual implementations live in:
-- system_prompt.py: COACH_AGENT_SYSTEM_PROMPT (~740 lines)
+- system_prompt.py: COACH_AGENT_SYSTEM_PROMPT (~740 lines), the default prompt
+- system_prompt_v2.py: COACH_AGENT_SYSTEM_PROMPT_V2, a shrunk variant behind
+  the COACH_PROMPT_V2 env toggle (see _active_system_prompt below)
 - student_context.py: build_student_context + format helpers
 """
 
@@ -20,15 +22,18 @@ from .student_context import (
     _format_slice_progress,
     _format_wins,
     _get_current_slice,
+    _prompt_v2_enabled,
     build_student_context,
 )
 from .system_prompt import COACH_AGENT_SYSTEM_PROMPT
+from .system_prompt_v2 import COACH_AGENT_SYSTEM_PROMPT_V2
 
 if TYPE_CHECKING:
     pass
 
 __all__ = [
     "COACH_AGENT_SYSTEM_PROMPT",
+    "COACH_AGENT_SYSTEM_PROMPT_V2",
     "build_student_context",
     "get_agent_system_prompt",
     "get_agent_system_blocks",
@@ -43,7 +48,22 @@ __all__ = [
     "_format_slice_progress",
     "_format_wins",
     "_get_current_slice",
+    "_prompt_v2_enabled",
 ]
+
+
+def _active_system_prompt() -> str:
+    """Select the static system prompt based on the COACH_PROMPT_V2 toggle.
+
+    Read at call time (not import time) so the toggle can be flipped per
+    process/test run without reloading modules. Defaults to the original v1
+    prompt; set COACH_PROMPT_V2=1 to A/B the shrunk v2 variant.
+    """
+    return (
+        COACH_AGENT_SYSTEM_PROMPT_V2
+        if _prompt_v2_enabled()
+        else COACH_AGENT_SYSTEM_PROMPT
+    )
 
 
 def _build_dynamic_context_text(
@@ -95,9 +115,10 @@ def get_agent_system_prompt(
         Complete system prompt with student context
     """
     dynamic = _build_dynamic_context_text(dashboard_state, student_context)
+    active_prompt = _active_system_prompt()
     if not dynamic:
-        return COACH_AGENT_SYSTEM_PROMPT
-    return f"{COACH_AGENT_SYSTEM_PROMPT}\n\n{dynamic}"
+        return active_prompt
+    return f"{active_prompt}\n\n{dynamic}"
 
 
 def get_agent_system_blocks(
@@ -124,7 +145,7 @@ def get_agent_system_blocks(
     blocks: list[dict[str, Any]] = [
         {
             "type": "text",
-            "text": COACH_AGENT_SYSTEM_PROMPT,
+            "text": _active_system_prompt(),
             "cache_control": {"type": "ephemeral"},
         }
     ]

@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
+import os
+from datetime import date
 from typing import TYPE_CHECKING
 
 from ..constants import SLICE_READINESS
 
 if TYPE_CHECKING:
     from ..storage.db import Database
+
+
+def _prompt_v2_enabled() -> bool:
+    """Whether the shrunk v2 system prompt (COACH_PROMPT_V2) is active.
+
+    Read at call time (not cached at import time) so tests and the test
+    harness can flip the toggle per-process. Lives here (rather than in
+    prompts.py) so build_student_context can consult it directly without a
+    circular import, since prompts.py already imports from this module.
+    """
+    return os.getenv("COACH_PROMPT_V2", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def _format_mastery_snapshot(patterns: list) -> str:
@@ -197,6 +215,115 @@ def _get_current_slice(slice_counts: dict) -> str:
     return "ALL COMPLETE"
 
 
+_SCAFFOLDING_TIERS: list[tuple[int, str]] = [
+    (
+        90,
+        "EXPERT (90%+) \u2014 MINIMAL: peer-level optimization, interview simulation "
+        "with full debrief.",
+    ),
+    (
+        75,
+        "ADVANCED (75-90%) \u2014 INTERVIEW-READY: mock conditions, timed problems, "
+        "combined patterns.",
+    ),
+    (
+        55,
+        "PROFICIENT (55-75%) \u2014 LOW: edge cases, trade-offs, peer-like. "
+        "Struggle limit 10 min.",
+    ),
+    (
+        30,
+        "DEVELOPING (30-55%) \u2014 MEDIUM: Socratic questions, hints on request. "
+        "Struggle limit 5 min.",
+    ),
+    (
+        0,
+        "BEGINNER (0-30%) \u2014 HIGH: worked examples, explicit pattern naming. "
+        "Struggle limit 2-3 min.",
+    ),
+]
+
+
+def _compute_scaffolding_tier(current_pattern: str | None, patterns: list) -> str:
+    """Compute the single applicable scaffolding-tier line for this turn.
+
+    Replaces Pillar 6's full 5-tier table (in the static prompt) with one
+    Python-computed line, since only the row matching the student's *current*
+    state ever applies. Priority: the current focus pattern's own progress
+    (most relevant signal) > average across all started patterns (no current
+    focus, but some history) > "assess before scaffolding" (nothing started).
+    A focus pattern with no recorded progress row is treated as fresh/0%
+    (BEGINNER) rather than diluted by other patterns' averages, since
+    scaffolding should match what's actually being taught right now.
+    """
+    if not patterns:
+        return "SCAFFOLDING: no active focus \u2014 assess before scaffolding."
+
+    progress_by_id = {p.pattern_id: p.progress for p in patterns}
+
+    if current_pattern:
+        progress = progress_by_id.get(current_pattern, 0)
+    else:
+        progress = sum(progress_by_id.values()) / len(progress_by_id)
+
+    for threshold, label in _SCAFFOLDING_TIERS:
+        if progress >= threshold:
+            return f"SCAFFOLDING: {label}"
+    return f"SCAFFOLDING: {_SCAFFOLDING_TIERS[-1][1]}"  # pragma: no cover - unreachable
+
+
+_NO_DATE_INTERVIEW_MODE = "INTERVIEW MODE: no date set \u2192 DEEP LEARNING (full Ladder Method, all 3 slices)."
+
+
+def _compute_interview_mode(
+    interview_date: str | None, today: date | None = None
+) -> str:
+    """Compute the single applicable interview-date coaching-mode line.
+
+    Replaces both the static `<interview_timeline>` table and its
+    `context_usage<interview_mode>` restatement with one computed line, since
+    only the row matching days-until-interview ever applies. `today` is
+    injectable for deterministic testing; defaults to the real current date.
+    Band boundaries mirror the original table (>8 / 4-8 / 2-4 / <2 weeks /
+    day-of-or-before), converted to days.
+    """
+    if not interview_date:
+        return _NO_DATE_INTERVIEW_MODE
+
+    try:
+        target = date.fromisoformat(interview_date)
+    except ValueError:
+        return _NO_DATE_INTERVIEW_MODE
+
+    days_left = (target - (today or date.today())).days
+
+    if days_left > 56:
+        return (
+            "INTERVIEW MODE: >8 weeks out \u2192 DEEP LEARNING (full Ladder Method, "
+            "all 3 slices, prioritize understanding over speed)."
+        )
+    if days_left > 28:
+        return (
+            "INTERVIEW MODE: 4-8 weeks out \u2192 BALANCED (pattern recognition + "
+            "speed drills, weekly mocks, focus Slice 1 + 2)."
+        )
+    if days_left > 14:
+        return (
+            "INTERVIEW MODE: 2-4 weeks out \u2192 SIMULATION (timed problems daily, "
+            "weak patterns only, Slice 1 only, integrate behavioral prep)."
+        )
+    if days_left > 1:
+        return (
+            "INTERVIEW MODE: <2 weeks out \u2192 CONFIDENCE BUILDING (review mastered "
+            'patterns, NO new patterns, daily mocks with debrief, "you\'re ready" '
+            "messaging)."
+        )
+    return (
+        "INTERVIEW MODE: day before/of \u2192 NO NEW PROBLEMS, review one easy + one "
+        'medium from strongest patterns, "sleep well, you\'ve got this."'
+    )
+
+
 async def build_student_context(db: Database, user_id: str = "default") -> str:
     """
     Build comprehensive student context for system prompt injection.
@@ -228,7 +355,7 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
     current_slice = _get_current_slice(slice_counts)
 
     # Build the context string
-    return f"""
+    context = f"""
 ## YOUR STUDENT: {profile.name}
 
 ### Mastery Levels
@@ -258,3 +385,18 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
 ### Engagement This Week
 {_format_activity(weekly_activity)}
 """
+
+    # v2 prompt only: replaces the static scaffolding-tier table and
+    # interview-timeline table with the one row that actually applies this
+    # turn (v1 keeps those tables inline in the cached static prompt).
+    if _prompt_v2_enabled():
+        current_pattern = current_session.current_pattern if current_session else None
+        scaffolding_line = _compute_scaffolding_tier(current_pattern, patterns)
+        interview_line = _compute_interview_mode(profile.interview_date)
+        context += f"""
+### Adaptive Guidance (computed this turn)
+{scaffolding_line}
+{interview_line}
+"""
+
+    return context
