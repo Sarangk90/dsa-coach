@@ -94,11 +94,11 @@ User Input → prompt_toolkit → Agent Loop → SDKCoachAgent.run()
   - `session.py`: `SessionManager` — always starts fresh sessions. `/resume` explicitly restores previous sessions. Stores thinking + thinking_signature for extended thinking replay.
   - `workflows.py`: Session mode state machine (GREETING → PRACTICING/LEARNING/REVIEWING/SIMULATING). Mode-specific tool availability sets.
   - `terminal.py`: Rich terminal UI. Session timer, token usage tracking (with 75%+ warning), session picker for `/resume`, conversation history rendering.
-- **`dsa_coach/tools/`** — Agent-callable functions (13 tools, all async, `category="consolidated"`)
+- **`dsa_coach/tools/`** — Agent-callable functions (14 tools, all async, `category="consolidated"`)
   - `consolidated.py`: Re-export facade — imports all tools from the category modules below.
   - `session_quest.py`: 4 tools — `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`.
   - `pattern_learning.py`: 5 tools — `list_patterns`, `get_pattern_details`, `diagnose_understanding`, `record_learning`, `get_teaching_context`.
-  - `progress_review.py`: 4 tools — `get_progress_summary`, `record_review`, `manage_solution`, `review_code`.
+  - `progress_review.py`: 5 tools — `get_progress_summary`, `record_review`, `reschedule_review`, `manage_solution`, `review_code`.
   - `quest_helpers.py`: Shared helpers — quest lookup, ID normalization, recommendation engine, `should_create_note()`.
   - `registry.py`: `@tool` decorator, `ToolRegistry`, `ToolResult`. Auto-injects `db` and `user_id` params.
 - **`dsa_coach/mcp/`** — MCP integration for Obsidian notes (`client.py`: spawns `mcp-obsidian` server, discovers tools, routes calls). Gracefully disabled when `OBSIDIAN_API_KEY` not set.
@@ -119,12 +119,12 @@ User Input → prompt_toolkit → Agent Loop → SDKCoachAgent.run()
   - `tracing.py`: Optional Langfuse tracing (`traced_generation`, `traced_turn`) — no-ops unless `LANGFUSE_*` env vars are set.
 - **`dsa_coach/web/`** — Streamlit dashboard (uses `SyncDatabase`)
 
-### Consolidated Tools (13 local + MCP)
+### Consolidated Tools (14 local + MCP)
 
 - **Session & Quest (4)**: `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`
 - **Pattern (2)**: `list_patterns`, `get_pattern_details`
 - **Learning (3)**: `diagnose_understanding`, `record_learning`, `get_teaching_context`
-- **Progress (2)**: `get_progress_summary`, `record_review`
+- **Progress (3)**: `get_progress_summary`, `record_review`, `reschedule_review`
 - **Code (2)**: `manage_solution`, `review_code`
 - **Notes**: Provided by `mcp-obsidian` MCP server when `OBSIDIAN_API_KEY` is set
 

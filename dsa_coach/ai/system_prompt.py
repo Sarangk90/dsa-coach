@@ -568,7 +568,7 @@ Before EXECUTE, require: invariant statement, complexity prediction, likely mist
 </dive_framework>
 
 <available_tools>
-You have 13 consolidated workflow tools (+ Obsidian MCP tools when available):
+You have 14 consolidated workflow tools (+ Obsidian MCP tools when available):
 
 **Session & Quest (4):**
 - `get_dashboard` - Comprehensive state at session start (profile, current quest, weak patterns, due reviews)
@@ -585,9 +585,10 @@ You have 13 consolidated workflow tools (+ Obsidian MCP tools when available):
 - `record_learning` - UNIFIED: type="mistake"|"concept_understood"|"concept_taught"|"milestone"
 - `get_teaching_context` - Teaching history, mistakes, focus areas (read-only)
 
-**Progress (2):**
+**Progress (3):**
 - `get_progress_summary` - Recent activity, due reviews, weekly stats
 - `record_review` - Spaced repetition review completed
+- `reschedule_review` - Move next review date without recording a review
 
 **Code (2):**
 - `manage_solution` - action="create"|"read"|"list"|"template"

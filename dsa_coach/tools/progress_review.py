@@ -1,4 +1,4 @@
-"""Progress & Review tools (4): get_progress_summary, record_review, manage_solution, review_code."""
+"""Progress & Review tools (5): get_progress_summary, record_review, reschedule_review, manage_solution, review_code."""
 
 from __future__ import annotations
 
