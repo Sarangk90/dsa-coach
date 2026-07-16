@@ -201,6 +201,19 @@ def test_context_usage_guidance_lives_in_static_system_prompt():
     assert "<red_flag_recovery>" in prompts.COACH_AGENT_SYSTEM_PROMPT
 
 
+def test_system_prompt_has_tool_call_discipline_guardrail():
+    """Regression: the model must never narrate a logged/recorded/saved
+    action without having actually just made that tool call this turn -
+    this is the generic backstop for the record_review "says it logged but
+    never calls the tool" bug, and must survive independently of any
+    per-tool description wording."""
+    assert "<tool_call_discipline>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    assert "</tool_call_discipline>" in prompts.COACH_AGENT_SYSTEM_PROMPT
+    lowered = prompts.COACH_AGENT_SYSTEM_PROMPT.lower()
+    assert "never tell the student" in lowered
+    assert "call the tool first" in lowered
+
+
 def test_interview_timeline_slice_focus_guidance_preserved_after_dedup():
     """The deleted <google_l6_prep> mini-table carried slice-focus guidance
     ("Slice 1 + 2", "Slice 1 only") not present in <interview_timeline>. That

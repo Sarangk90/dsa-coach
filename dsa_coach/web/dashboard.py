@@ -18,6 +18,11 @@ from dsa_coach.web.data import (
     get_dashboard_data,
     normalize_tab,
 )
+from dsa_coach.web.matrix_tooltips import (
+    TOOLTIP_CSS,
+    event_cell_tooltip_html,
+    pattern_tooltip_html,
+)
 from dsa_coach.web.notes import load_notes_index, render_pattern_note
 
 _NOTES_DIR = Path(__file__).resolve().parents[2] / "notes" / "Patterns"
@@ -330,11 +335,15 @@ def _pattern_summary_html(pat: dict, pal: dict[str, str]) -> str:
         f'<span style="font-weight:600;color:{count_color};font-size:0.74rem;'
         f'font-family:monospace;margin-left:8px">{bar} {done}/{total}</span>'
     )
+    tooltip = pattern_tooltip_html(pat)
+    trigger_open = '<span class="dsa-tt">' if tooltip else ""
+    trigger_close = "</span>" if tooltip else ""
     return (
         f'<summary style="background:{pal["pat_bg"]};padding:4px 8px;cursor:pointer;'
         f"font-weight:bold;font-size:0.84rem;border-bottom:1px solid {pal['border']};"
         'list-style-position:inside;user-select:none">'
-        f"{pat['pattern_name']}{count_html}</summary>"
+        f"{trigger_open}{pat['pattern_name']}{count_html}{tooltip}{trigger_close}"
+        "</summary>"
     )
 
 
@@ -377,8 +386,15 @@ def _problem_row_html(
         col_bg = _column_bg(d, today_key, pal)
         if d in prob["cells"]:
             glyph = _CELL_GLYPH.get(prob["cells"][d], "")
+            event = prob.get("cell_events", {}).get(d)
+            cell_inner = (
+                f'<span class="dsa-tt">{glyph}'
+                f"{event_cell_tooltip_html(event, prob.get('mistakes', []))}</span>"
+                if event
+                else glyph
+            )
             day_tds.append(
-                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.88rem">{glyph}</td>'
+                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.88rem">{cell_inner}</td>'
             )
         elif next_rev_key and d == next_rev_key:
             day_tds.append(
@@ -507,14 +523,14 @@ def render_practice_matrix(data: dict):
     # as one unit so the header and every pattern table stay aligned. Matches
     # the fixed colgroup widths: 22 (status) + 200 (problem) + 46 + 46 + 32/day.
     min_w = 314 + 32 * len(days)
-    html = (
+    matrix_html = (
         '<div style="overflow-x:auto;margin-top:0.5rem">'
         f'<div style="min-width:{min_w}px">'
         + header_table
         + "".join(pattern_blocks)
         + "</div></div>"
     )
-    st.markdown(html, unsafe_allow_html=True)
+    st.markdown(TOOLTIP_CSS + matrix_html, unsafe_allow_html=True)
     st.caption(
         f"Columns: {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
         f"(shaded bold = today · shaded italic = future 7 days). "

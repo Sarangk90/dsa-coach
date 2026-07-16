@@ -21,6 +21,22 @@ from dsa_coach.tools.consolidated import (
     start_quest,
 )
 from dsa_coach.tools.quest_helpers import _get_all_quests_for_pattern
+from dsa_coach.tools.registry import ToolRegistry
+
+
+def test_record_review_tool_description_carries_its_own_call_timing():
+    """Regression: with COACH_PROMPT_V2 active, the hand-maintained tool
+    catalog in the system prompt is gone, so the tool's own `description`
+    (the only thing surfaced to the model in the tools array) is now the
+    sole signal for when to call it. Without an explicit trigger, the model
+    would narrate "I've logged your review" without ever emitting a
+    record_review tool_use block, so nothing was ever written to coach.db.
+    """
+    registered = ToolRegistry().get_tool("record_review")
+    assert registered is not None
+    description = registered.description.lower()
+    assert "call" in description
+    assert "immediately" in description or "before telling" in description
 
 
 @pytest_asyncio.fixture

@@ -468,6 +468,55 @@ def get_review_queue(
     return buckets
 
 
+_MAX_CONCEPT_NOTES = 6
+
+
+def _trim_mistake(m: dict) -> dict:
+    """Keep only the fields the hover tooltip needs from a raw ``mistakes`` row."""
+    return {
+        "mistake_type": m["mistake_type"],
+        "description": m["description"],
+        "lesson_learned": m.get("lesson_learned"),
+        "recurrence_count": m["recurrence_count"],
+    }
+
+
+def _pattern_mistakes(db: SyncDatabase, user_id: str, pattern_id: str) -> dict:
+    """One pattern's mistakes: a recurrence-ordered flat list plus a per-quest grouping.
+
+    Calls ``get_pattern_mistakes`` exactly once for ``pattern_id``. Callers looping over
+    multiple problems in the same pattern must cache the result themselves (see
+    ``get_practice_matrix``) so this stays "once per pattern", not "once per problem".
+    """
+    raw = db.get_pattern_mistakes(user_id, pattern_id)
+    flat = [_trim_mistake(m) for m in raw]
+    by_quest: dict[str, list[dict]] = defaultdict(list)
+    for m, trimmed in zip(raw, flat, strict=True):
+        by_quest[m["quest_id"]].append(trimmed)
+    return {"flat": flat, "by_quest": by_quest}
+
+
+def _recent_concept_notes(
+    db: SyncDatabase, user_id: str, pattern_id: str, cap: int = _MAX_CONCEPT_NOTES
+) -> tuple[list[dict], int]:
+    """Concepts with a non-empty note for one pattern, most-recently-taught first.
+
+    Capped at ``cap`` entries: some patterns accumulate many near-duplicate concept
+    names (real example: ``trees`` has 21 noted rows for ~8-10 genuinely distinct
+    concepts), so showing everything would be unreadable. Returns ``(shown, total)`` so
+    the caller can render a "+N more" hint.
+    """
+    noted = [c for c in db.get_pattern_concepts(user_id, pattern_id) if c.notes]
+    noted.sort(
+        key=lambda c: c.taught_at or c.diagnosed_at or datetime.min, reverse=True
+    )
+    shown = [
+        {"concept": c.concept, "notes": c.notes, "understood": c.understood}
+        for c in noted[:cap]
+    ]
+    return shown, len(noted)
+
+
 def get_practice_matrix(
     db: SyncDatabase,
     window_days: int = 21,
@@ -484,10 +533,21 @@ def get_practice_matrix(
     classifier as the review queue. The past window starts from the first day
     with any activity (trimmed). The future window extends to ``interview_date``
     when set, otherwise ``future_days`` days ahead.
+
+    Each problem row also carries ``cell_events`` (the raw per-day event facts behind
+    each ``cells`` marker: event type, pass/fail, hints used, time spent) and
+    ``mistakes`` (mistakes logged for that exact ``quest_id``) for an event-cell hover.
+    Each pattern also carries pattern-wide ``mistakes``, ``concept_notes`` +
+    ``concept_notes_total``, and ``struggling_concepts`` for a pattern-header hover.
+    See docs/superpowers/specs/2026-07-06-matrix-mistake-hover-design.md.
     """
     problems = load_all_problems(source)
     events = db.get_practice_events(user_id)
     completions = {c.quest_id: c for c in db.get_completed_quests(user_id)}
+
+    struggling_by_pattern: dict[str, list[dict]] = defaultdict(list)
+    for c in db.get_struggling_concepts(user_id):
+        struggling_by_pattern[c["pattern_id"]].append(c)
 
     today = date.today()
     if interview_date:
@@ -500,6 +560,7 @@ def get_practice_matrix(
     day_key_set = set(day_keys)
 
     cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
+    cell_events_by_quest: dict[str, dict[str, dict]] = defaultdict(dict)
     for e in events:
         d = e.event_date.date().isoformat()
         if d not in day_key_set:
@@ -509,6 +570,12 @@ def get_practice_matrix(
         else:
             marker = "review_pass" if e.success else "review_fail"
         cells_by_quest[e.quest_id][d] = marker
+        cell_events_by_quest[e.quest_id][d] = {
+            "event_type": e.event_type,
+            "success": e.success,
+            "time_minutes": e.time_minutes,
+            "hints_used": e.hints_used,
+        }
 
     # Trim leading empty past-day columns: find the earliest day that has any
     # event and drop everything before it, keeping at least today + future days.
@@ -519,9 +586,13 @@ def get_practice_matrix(
         first_active = min(past_event_days)
         day_keys = [d for d in day_keys if d >= first_active]
 
+    mistake_cache: dict[str, dict] = {}
     by_pattern: dict[str, list[dict]] = defaultdict(list)
     for p in problems:
         qid = p["problem_id"]
+        pid = p["pattern_id"]
+        if pid not in mistake_cache:
+            mistake_cache[pid] = _pattern_mistakes(db, user_id, pid)
         comp = completions.get(qid)
         if comp:
             due = review_due_date(
@@ -535,7 +606,7 @@ def get_practice_matrix(
             status = "todo"
             first_solved = None
             next_review_date = None
-        by_pattern[p["pattern_id"]].append(
+        by_pattern[pid].append(
             {
                 "name": p["problem_name"],
                 "slice": p["slice"],
@@ -544,19 +615,27 @@ def get_practice_matrix(
                 "next_review_date": next_review_date,
                 "leetcode_url": p.get("leetcode_url") or "",
                 "cells": cells_by_quest.get(qid, {}),
+                "cell_events": cell_events_by_quest.get(qid, {}),
+                "mistakes": mistake_cache[pid]["by_quest"].get(qid, []),
             }
         )
 
-    patterns_out = [
-        {
-            "pattern": pid,
-            "pattern_name": pid.replace("_", " ").title(),
-            "problems": probs,
-            "done": sum(1 for p in probs if p["status"] != "todo"),
-            "total": len(probs),
-        }
-        for pid, probs in by_pattern.items()
-    ]
+    patterns_out = []
+    for pid, probs in by_pattern.items():
+        concept_notes, concept_notes_total = _recent_concept_notes(db, user_id, pid)
+        patterns_out.append(
+            {
+                "pattern": pid,
+                "pattern_name": pid.replace("_", " ").title(),
+                "problems": probs,
+                "done": sum(1 for p in probs if p["status"] != "todo"),
+                "total": len(probs),
+                "mistakes": mistake_cache[pid]["flat"],
+                "concept_notes": concept_notes,
+                "concept_notes_total": concept_notes_total,
+                "struggling_concepts": struggling_by_pattern.get(pid, []),
+            }
+        )
     return {"days": day_keys, "patterns": patterns_out}
 
 

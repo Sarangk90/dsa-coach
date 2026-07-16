@@ -362,6 +362,129 @@ def test_matrix_colgroup_has_no_flex_column():
     assert cg.count("<col ") == 6  # status, problem, solved, due + 2 day cols
 
 
+def test_render_practice_matrix_shows_event_cell_tooltip_on_hover(monkeypatch):
+    """A day-cell with event data wraps its glyph in a hover trigger carrying that
+    day's facts and the problem's mistakes."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["matrix"] = {
+        "days": ["2026-05-29"],
+        "patterns": [
+            {
+                "pattern": "two_pointers",
+                "pattern_name": "Two Pointers",
+                "done": 1,
+                "total": 1,
+                "mistakes": [],
+                "concept_notes": [],
+                "concept_notes_total": 0,
+                "struggling_concepts": [],
+                "problems": [
+                    {
+                        "name": "Two Sum II",
+                        "status": "ok",
+                        "first_solved": "2026-05-29",
+                        "cells": {"2026-05-29": "first"},
+                        "cell_events": {
+                            "2026-05-29": {
+                                "event_type": "solve",
+                                "success": True,
+                                "time_minutes": 15,
+                                "hints_used": 0,
+                            }
+                        },
+                        "mistakes": [
+                            {
+                                "mistake_type": "logic",
+                                "description": "picked wrong pointer",
+                                "lesson_learned": None,
+                                "recurrence_count": 1,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    dashboard.render_practice_matrix(data)
+
+    blob = " ".join(fake_st.markdown_calls)
+    assert 'class="dsa-tt"' in blob
+    assert "Hints used: 0" in blob
+    assert "Time: 15m" in blob
+    assert "picked wrong pointer" in blob
+
+
+def test_render_practice_matrix_pattern_header_hover_shows_mistakes_and_notes(
+    monkeypatch,
+):
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["matrix"] = {
+        "days": ["2026-05-29"],
+        "patterns": [
+            {
+                "pattern": "two_pointers",
+                "pattern_name": "Two Pointers",
+                "done": 1,
+                "total": 1,
+                "mistakes": [
+                    {
+                        "mistake_type": "logic",
+                        "description": "pattern-wide issue",
+                        "lesson_learned": None,
+                        "recurrence_count": 2,
+                    }
+                ],
+                "concept_notes": [
+                    {
+                        "concept": "two pointer setup",
+                        "notes": "good grasp",
+                        "understood": True,
+                    }
+                ],
+                "concept_notes_total": 1,
+                "struggling_concepts": [],
+                "problems": [
+                    {
+                        "name": "Two Sum II",
+                        "status": "ok",
+                        "first_solved": "2026-05-29",
+                        "cells": {},
+                        "cell_events": {},
+                        "mistakes": [],
+                    }
+                ],
+            }
+        ],
+    }
+
+    dashboard.render_practice_matrix(data)
+
+    blob = " ".join(fake_st.markdown_calls)
+    assert "pattern-wide issue" in blob
+    assert "flagged 2x in this pattern" in blob
+    assert "two pointer setup" in blob
+
+
+def test_render_practice_matrix_no_new_data_has_no_tooltip_markup(monkeypatch):
+    """Backward compatibility: fixtures without the new fields (cell_events,
+    mistakes, concept_notes, struggling_concepts — as in _sample_dashboard_data())
+    render exactly as before, with no tooltip wrapper anywhere."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    dashboard.render_practice_matrix(_sample_dashboard_data())
+
+    blob = " ".join(fake_st.markdown_calls)
+    assert 'class="dsa-tt"' not in blob
+
+
 def test_render_key_metrics_emits_status_strip(monkeypatch):
     """The shared key-metrics strip shows the five Command Center headline stats."""
     fake_st = FakeStreamlit()

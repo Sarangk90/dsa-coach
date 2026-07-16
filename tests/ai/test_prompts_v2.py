@@ -326,6 +326,17 @@ def test_v2_phase_d_still_preserves_every_example_and_named_protocol():
         assert protocol in lowered
 
 
+def test_v2_has_tool_call_discipline_guardrail_matching_v1():
+    """Same guardrail added to v1 (see test_prompts.py) must also be present
+    in v2 - the shrink pass must never regress this even if tool catalogs or
+    other sections get trimmed further later."""
+    assert "<tool_call_discipline>" in COACH_AGENT_SYSTEM_PROMPT_V2
+    assert "</tool_call_discipline>" in COACH_AGENT_SYSTEM_PROMPT_V2
+    lowered = COACH_AGENT_SYSTEM_PROMPT_V2.lower()
+    assert "never tell the student" in lowered
+    assert "call the tool first" in lowered
+
+
 def test_v2_prompt_is_meaningfully_smaller_than_v1_after_all_phases():
     """Guards against accidentally shipping v2 == v1 (toggle doing nothing).
     All four phases are complete by this point."""
