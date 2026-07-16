@@ -7,7 +7,7 @@ from typing import Literal
 
 from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS
 from ..curriculum import get_pattern_name, get_problem_name
-from ..domain.review_scheduling import next_review_interval
+from ..domain.review_scheduling import anchor_relative_interval, next_review_interval
 from ..storage.db import Database
 from ..storage.models import PatternProgress
 from .quest_helpers import (
@@ -229,6 +229,73 @@ async def record_review(
             "next_review_date": next_review_date.date().isoformat(),
         },
         message=f"Review recorded. Next review in {completion.next_review_in} days.",
+    )
+
+
+@tool(
+    name="reschedule_review",
+    description=(
+        "Move a quest's next spaced-repetition review to a different number "
+        "of days from today (next_review_in_days: 0 = today, 1 = tomorrow, "
+        "etc.), WITHOUT recording that a review happened. Use this when the "
+        "student wants to push a due or upcoming review earlier or later "
+        "(e.g. 'let's do two-sum again tomorrow instead' or 'push this to "
+        "next week') - not after they've actually practiced it (use "
+        "record_review for that)."
+    ),
+    category="consolidated",
+)
+async def reschedule_review(
+    db: Database,
+    quest_id: str,
+    next_review_in_days: int,
+    user_id: str = "default",
+) -> ToolResult:
+    """
+    Move a quest's next review date without recording a review.
+
+    :param quest_id: The quest whose review schedule should move
+    :param next_review_in_days: Days from today the review should land on
+        (0 = today, 1 = tomorrow, etc.)
+    :return: The quest's new next-review date
+    """
+    if next_review_in_days < 0:
+        return ToolResult(
+            success=False,
+            error="next_review_in_days must be 0 or greater",
+        )
+
+    quest_id = _resolve_canonical_quest_id(quest_id)
+
+    completion = await db.get_quest_completion(user_id, quest_id)
+    if not completion:
+        return ToolResult(
+            success=False,
+            error=f"Quest '{quest_id}' not found in completions",
+        )
+
+    today = datetime.now().date()
+    anchor = (completion.last_reviewed or completion.completed_at).date()
+    completion.next_review_in = anchor_relative_interval(
+        next_review_in_days, anchor=anchor, today=today
+    )
+
+    await db.upsert_quest_completion(completion)
+
+    next_review_date = today + timedelta(days=next_review_in_days)
+
+    return ToolResult(
+        success=True,
+        data={
+            "quest_id": quest_id,
+            "next_review_in_days": next_review_in_days,
+            "next_review_date": next_review_date.isoformat(),
+        },
+        message=(
+            f"Next review for {quest_id} moved to "
+            f"{next_review_date.isoformat()} ({next_review_in_days} day(s) "
+            "from today)."
+        ),
     )
 
 
