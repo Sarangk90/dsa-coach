@@ -101,9 +101,10 @@ async def test_reschedule_review_overdue_anchor_still_lands_on_target_date(
     assert result.data["next_review_date"] == expected_date
 
     after = await test_db.get_quest_completion("default", "arrays_hashing_two_sum")
-    # review_count and last_reviewed are untouched - no review happened.
+    # review_count, last_reviewed, and completed_at are untouched - no review happened.
     assert after.review_count == before.review_count == 2
     assert after.last_reviewed == before.last_reviewed
+    assert after.completed_at == before.completed_at
     due = after.last_reviewed.date() + timedelta(days=after.next_review_in)
     assert due.isoformat() == expected_date
 

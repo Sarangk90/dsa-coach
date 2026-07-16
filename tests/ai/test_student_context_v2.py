@@ -224,6 +224,18 @@ async def test_build_student_context_always_includes_today_line(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_build_student_context_includes_today_line_when_v2_enabled(
+    monkeypatch,
+):
+    monkeypatch.setenv("COACH_PROMPT_V2", "1")
+    monkeypatch.setattr(
+        student_context_mod, "_compute_slice_progress", _fake_slice_progress
+    )
+    context = await student_context_mod.build_student_context(_FakeDB(), "u1")
+    assert "Today: " in context
+
+
+@pytest.mark.asyncio
 async def test_build_student_context_injects_computed_lines_when_v2_enabled(
     monkeypatch,
 ):
