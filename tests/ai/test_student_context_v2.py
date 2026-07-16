@@ -17,6 +17,7 @@ from dsa_coach.ai import student_context as student_context_mod
 from dsa_coach.ai.student_context import (
     _compute_interview_mode,
     _compute_scaffolding_tier,
+    _format_today_line,
 )
 
 
@@ -76,6 +77,19 @@ def test_scaffolding_tier_boundaries_are_inclusive_on_the_lower_edge():
 
 def test_scaffolding_tier_line_is_a_single_line():
     line = _compute_scaffolding_tier("p", [_pattern("p", 10)])
+    assert "\n" not in line
+
+
+# --- _format_today_line ---
+
+
+def test_today_line_uses_injected_date():
+    line = _format_today_line(today=date(2026, 7, 16))
+    assert line == "Today: 2026-07-16 (Thursday)"
+
+
+def test_today_line_is_a_single_line():
+    line = _format_today_line(today=date(2026, 1, 1))
     assert "\n" not in line
 
 
@@ -197,6 +211,16 @@ async def test_build_student_context_omits_computed_lines_when_v2_disabled(
     context = await student_context_mod.build_student_context(_FakeDB(), "u1")
     assert "SCAFFOLDING:" not in context
     assert "INTERVIEW MODE:" not in context
+
+
+@pytest.mark.asyncio
+async def test_build_student_context_always_includes_today_line(monkeypatch):
+    monkeypatch.delenv("COACH_PROMPT_V2", raising=False)
+    monkeypatch.setattr(
+        student_context_mod, "_compute_slice_progress", _fake_slice_progress
+    )
+    context = await student_context_mod.build_student_context(_FakeDB(), "u1")
+    assert "Today: " in context
 
 
 @pytest.mark.asyncio

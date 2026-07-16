@@ -28,6 +28,20 @@ def _prompt_v2_enabled() -> bool:
     }
 
 
+def _format_today_line(today: date | None = None) -> str:
+    """One-line date grounding for the LLM.
+
+    No other literal date is ever present in context otherwise (the static
+    system prompts, get_dashboard's payload, and every other _format_*
+    helper here all avoid raw dates) - without this, the model has no way to
+    know what "today" is when reasoning about relative day-counts like
+    "tomorrow" or "in 4 days". `today` is injectable for deterministic
+    testing.
+    """
+    d = today or date.today()
+    return f"Today: {d.isoformat()} ({d.strftime('%A')})"
+
+
 def _format_mastery_snapshot(patterns: list) -> str:
     """Format pattern mastery levels for context injection."""
     if not patterns:
@@ -356,6 +370,8 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
 
     # Build the context string
     context = f"""
+{_format_today_line()}
+
 ## YOUR STUDENT: {profile.name}
 
 ### Mastery Levels
