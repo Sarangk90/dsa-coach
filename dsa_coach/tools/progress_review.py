@@ -111,7 +111,15 @@ async def get_progress_summary(
 
 @tool(
     name="record_review",
-    description="Record a spaced repetition review was completed.",
+    description=(
+        "Record a spaced repetition review. Call this immediately after the "
+        "student finishes reviewing a due problem - before telling them it's "
+        "logged or mentioning the next review date. Saying it's recorded "
+        "without calling this tool means nothing was actually saved. By "
+        "default the next review date is computed automatically; pass "
+        "next_review_in_days (days from today, e.g. 1 for tomorrow) only if "
+        "the student explicitly asks for a specific timing instead."
+    ),
     category="consolidated",
 )
 async def record_review(
@@ -120,6 +128,7 @@ async def record_review(
     success: bool = True,
     hints_used: int = 0,
     user_id: str = "default",
+    next_review_in_days: int | None = None,
 ) -> ToolResult:
     """
     Record a spaced repetition review.
@@ -127,8 +136,18 @@ async def record_review(
     :param quest_id: The quest that was reviewed
     :param success: Whether the review was successful
     :param hints_used: Number of hints used during the review (0 = clean review)
+    :param next_review_in_days: Explicit override for when to review this again
+        (days from today, e.g. 1 for "tomorrow"). Skips the automatic
+        interview-aware cadence entirely - only set this when the student
+        explicitly asks for specific timing, not for a normal review.
     :return: Updated review schedule
     """
+    if next_review_in_days is not None and next_review_in_days < 0:
+        return ToolResult(
+            success=False,
+            error="next_review_in_days must be 0 or greater",
+        )
+
     quest_id = _resolve_canonical_quest_id(quest_id)
 
     completion = await db.get_quest_completion(user_id, quest_id)
@@ -141,15 +160,20 @@ async def record_review(
     completion.review_count += 1
     completion.last_reviewed = datetime.now()
 
-    # Interview-aware cadence: compressed + deadline-capped during the run-up,
-    # normal spaced repetition otherwise (incl. when no interview date is set).
-    deadline = await _resolve_review_deadline(db, user_id)
-    completion.next_review_in = next_review_interval(
-        review_count=completion.review_count,
-        success=success,
-        today=datetime.now().date(),
-        deadline=deadline,
-    )
+    if next_review_in_days is not None:
+        # Explicit student request wins over the automatic cadence - even on
+        # a failed review, where the cadence would otherwise force 1 day.
+        completion.next_review_in = next_review_in_days
+    else:
+        # Interview-aware cadence: compressed + deadline-capped during the run-up,
+        # normal spaced repetition otherwise (incl. when no interview date is set).
+        deadline = await _resolve_review_deadline(db, user_id)
+        completion.next_review_in = next_review_interval(
+            review_count=completion.review_count,
+            success=success,
+            today=datetime.now().date(),
+            deadline=deadline,
+        )
 
     await db.upsert_quest_completion(completion)
 

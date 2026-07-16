@@ -54,3 +54,52 @@ async def test_record_review_falls_back_to_normal_without_interview_date(
     assert result.success
     # No interview date -> normal cadence: first review -> REVIEW_INTERVALS[1] = 3.
     assert result.data["next_review_in_days"] == 3
+
+
+@pytest.mark.asyncio
+async def test_record_review_explicit_override_bypasses_normal_cadence(
+    test_db: Database,
+):
+    await _seed(test_db)
+    result = await record_review(
+        db=test_db,
+        quest_id="arrays_hashing_two_sum",
+        success=True,
+        next_review_in_days=4,
+    )
+    assert result.success
+    # Normal cadence for a first review would be REVIEW_INTERVALS[1] = 3, not 4.
+    assert result.data["next_review_in_days"] == 4
+
+
+@pytest.mark.asyncio
+async def test_record_review_explicit_override_wins_even_on_failure(
+    test_db: Database,
+):
+    await _seed(test_db)
+    result = await record_review(
+        db=test_db,
+        quest_id="arrays_hashing_two_sum",
+        success=False,
+        next_review_in_days=4,
+    )
+    assert result.success
+    # Without the override, a failed review would force next_review_in_days == 1.
+    assert result.data["next_review_in_days"] == 4
+
+
+@pytest.mark.asyncio
+async def test_record_review_rejects_negative_override_without_writing(
+    test_db: Database,
+):
+    await _seed(test_db)
+    result = await record_review(
+        db=test_db,
+        quest_id="arrays_hashing_two_sum",
+        next_review_in_days=-1,
+    )
+    assert result.success is False
+    assert "next_review_in_days" in result.error
+
+    completion = await test_db.get_quest_completion("default", "arrays_hashing_two_sum")
+    assert completion.review_count == 0
