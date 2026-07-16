@@ -5,6 +5,8 @@ and utilities for converting to LLM-compatible tool schemas.
 """
 
 import inspect
+import types
+import typing
 from collections.abc import Callable
 from functools import wraps
 from typing import Any, get_type_hints
@@ -13,6 +15,24 @@ from pydantic import BaseModel, Field
 
 # Global registry of all tools
 _TOOL_REGISTRY: dict[str, "RegisteredTool"] = {}
+
+
+def _unwrap_optional(param_type: Any) -> Any:
+    """Reduce ``X | None`` / ``Optional[X]`` to ``X`` for schema purposes.
+
+    A bare identity check (``param_type is int``) never matches a union, so
+    without this an optional int param falls through to the "string"
+    default - the model then sends a quoted number, and any int comparison
+    in the tool body blows up (e.g. ``'<' not supported between instances of
+    'str' and 'int'``). "Optional" here means "may be omitted from the tool
+    call", not "may be null", so unwrapping to the inner type is correct.
+    """
+    origin = typing.get_origin(param_type)
+    if origin is types.UnionType or origin is typing.Union:
+        args = [a for a in typing.get_args(param_type) if a is not type(None)]
+        if len(args) == 1:
+            return args[0]
+    return param_type
 
 
 class ToolResult(BaseModel):
@@ -65,7 +85,7 @@ def tool(
             if param_name in ("self", "db", "ctx"):  # Skip context params
                 continue
 
-            param_type = hints.get(param_name, str)
+            param_type = _unwrap_optional(hints.get(param_name, str))
 
             # Map Python types to JSON schema types
             json_type = "string"

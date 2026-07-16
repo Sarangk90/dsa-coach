@@ -6,7 +6,43 @@ import uuid
 
 import pytest
 
+from dsa_coach.tools import consolidated  # noqa: F401 - registers record_review
 from dsa_coach.tools.registry import _TOOL_REGISTRY, ToolRegistry, tool
+
+
+@pytest.mark.asyncio
+async def test_optional_int_param_schema_type_is_integer_not_string():
+    """Regression: `int | None` params must map to JSON schema "integer", not
+    the "string" fallback. When the schema says "string", the model sends a
+    quoted number (e.g. "4"), which then blows up any int comparison in the
+    tool body ('<' not supported between instances of 'str' and 'int') -
+    this bit record_review's next_review_in_days override in production."""
+    name = f"test_optional_int_tool_{uuid.uuid4().hex[:8]}"
+
+    @tool(name=name, description="test tool", category="test")
+    async def sample_tool(maybe_count: int | None = None, db=None):
+        return {"maybe_count": maybe_count}
+
+    try:
+        registered = ToolRegistry().get_tool(name)
+        assert registered is not None
+        assert (
+            registered.parameters_schema["properties"]["maybe_count"]["type"]
+            == "integer"
+        )
+    finally:
+        _TOOL_REGISTRY.pop(name, None)
+
+
+@pytest.mark.asyncio
+async def test_record_review_next_review_in_days_schema_type_is_integer():
+    """Same regression, pinned to the real tool that broke in production."""
+    registered = ToolRegistry().get_tool("record_review")
+    assert registered is not None
+    assert (
+        registered.parameters_schema["properties"]["next_review_in_days"]["type"]
+        == "integer"
+    )
 
 
 @pytest.mark.asyncio
