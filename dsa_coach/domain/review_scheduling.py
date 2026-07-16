@@ -68,3 +68,16 @@ def next_review_interval(
     win_idx = min(max(review_count - 1, 0), len(WINDOW_REVIEW_INTERVALS) - 1)
     interval = WINDOW_REVIEW_INTERVALS[win_idx]
     return interval if interval <= days_to_deadline else normal  # graduate, don't clamp
+
+
+def anchor_relative_interval(days_from_today: int, anchor: date, today: date) -> int:
+    """Convert a caller-facing "N days from today" into the DB's anchor-relative
+    ``next_review_in`` value (anchor = ``last_reviewed`` or ``completed_at``).
+
+    ``QuestCompletion.next_review_in`` is always counted from the most recent
+    touch (the anchor), which may be in the past for an overdue item. Callers
+    that want "review this again in N days from *today*" (not from the
+    anchor) need this conversion so the due-date formula
+    (``anchor + next_review_in`` days) lands on ``today + days_from_today``.
+    """
+    return (today - anchor).days + days_from_today

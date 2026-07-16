@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import date
 
 from dsa_coach.domain.review_scheduling import (
+    anchor_relative_interval,
     distribute_first_pass,
     next_review_interval,
 )
@@ -57,3 +58,23 @@ def test_next_review_interval_after_deadline_uses_normal():
 def test_next_review_interval_no_deadline_uses_normal():
     today = date(2026, 6, 8)
     assert next_review_interval(2, True, today, None) == 7  # REVIEW_INTERVALS[2]
+
+
+def test_anchor_relative_interval_anchor_is_today_passes_through():
+    today = date(2026, 6, 8)
+    assert anchor_relative_interval(1, anchor=today, today=today) == 1
+    assert anchor_relative_interval(4, anchor=today, today=today) == 4
+
+
+def test_anchor_relative_interval_anchor_in_the_past_adds_makeup_days():
+    # Anchor 3 days ago (already overdue) -> pushing to "1 day from today"
+    # must land on today + 1, so the stored interval absorbs the 3 make-up days.
+    anchor = date(2026, 6, 5)
+    today = date(2026, 6, 8)
+    assert anchor_relative_interval(1, anchor=anchor, today=today) == 4
+
+
+def test_anchor_relative_interval_zero_offset_means_due_today():
+    anchor = date(2026, 6, 5)
+    today = date(2026, 6, 8)
+    assert anchor_relative_interval(0, anchor=anchor, today=today) == 3
