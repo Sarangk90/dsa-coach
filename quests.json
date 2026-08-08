@@ -3195,6 +3195,22 @@
                   "two-pointers",
                   "neetcode-150"
                 ]
+              },
+              {
+                "problem_id": "two_pointers_4sum",
+                "problem_name": "4Sum",
+                "difficulty": "Medium",
+                "estimated_time_minutes": 30,
+                "url": "https://leetcode.com/problems/4sum",
+                "reason_for_selection": "Extension of 3Sum with nested loops + two pointers",
+                "solution_approaches": [
+                  "Sort + nested loops + two pointers",
+                  "Skip duplicates"
+                ],
+                "tags": [
+                  "two-pointers",
+                  "neetcode-150"
+                ]
               }
             ]
           }
@@ -3356,6 +3372,22 @@
                 "tags": [
                   "stack",
                   "sorting",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "stack_implement_queue_using_stacks",
+                "problem_name": "Implement Queue using Stacks",
+                "difficulty": "Easy",
+                "estimated_time_minutes": 20,
+                "url": "https://leetcode.com/problems/implement-queue-using-stacks",
+                "reason_for_selection": "Two-stack queue; Excel gap not in Fast Track",
+                "solution_approaches": [
+                  "Two-stack amortized O(1)"
+                ],
+                "tags": [
+                  "stack",
+                  "queue",
                   "neetcode-150"
                 ]
               }
@@ -3535,6 +3567,22 @@
                   "linked-list",
                   "neetcode-150"
                 ]
+              },
+              {
+                "problem_id": "linked_lists_swap_nodes_in_pairs",
+                "problem_name": "Swap Nodes in Pairs",
+                "difficulty": "Medium",
+                "estimated_time_minutes": 30,
+                "url": "https://leetcode.com/problems/swap-nodes-in-pairs",
+                "reason_for_selection": "Pointer rewiring practice beyond reverse/merge basics",
+                "solution_approaches": [
+                  "Iterative pointer rewiring",
+                  "Recursive swap"
+                ],
+                "tags": [
+                  "linked-list",
+                  "neetcode-150"
+                ]
               }
             ]
           }
@@ -3664,6 +3712,38 @@
                 "tags": [
                   "tree",
                   "dfs",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_symmetric_tree",
+                "problem_name": "Symmetric Tree",
+                "difficulty": "Easy",
+                "estimated_time_minutes": 20,
+                "url": "https://leetcode.com/problems/symmetric-tree",
+                "reason_for_selection": "Mirror recursion / BFS pairing; Excel gap not in Fast Track",
+                "solution_approaches": [
+                  "Recursive mirror check",
+                  "Iterative BFS pair comparison"
+                ],
+                "tags": [
+                  "tree",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "trees_convert_sorted_array_to_bst",
+                "problem_name": "Convert Sorted Array to Binary Search Tree",
+                "difficulty": "Easy",
+                "estimated_time_minutes": 20,
+                "url": "https://leetcode.com/problems/convert-sorted-array-to-binary-search-tree",
+                "reason_for_selection": "Build balanced BST from sorted array via mid-as-root",
+                "solution_approaches": [
+                  "Mid as root recursively"
+                ],
+                "tags": [
+                  "tree",
+                  "bst",
                   "neetcode-150"
                 ]
               }
@@ -4212,6 +4292,23 @@
                   "dp",
                   "neetcode-150"
                 ]
+              },
+              {
+                "problem_id": "dynamic_programming_combination_sum_iv",
+                "problem_name": "Combination Sum IV",
+                "difficulty": "Medium",
+                "estimated_time_minutes": 30,
+                "url": "https://leetcode.com/problems/combination-sum-iv",
+                "reason_for_selection": "Unbounded knapsack-style 1D DP; Blind 75 gap not in Fast Track",
+                "solution_approaches": [
+                  "Top-down memoization",
+                  "Bottom-up DP O(target * n)"
+                ],
+                "tags": [
+                  "dp",
+                  "neetcode-150",
+                  "blind-75"
+                ]
               }
             ]
           },
@@ -4634,6 +4731,22 @@
                 "tags": [
                   "geometry",
                   "design",
+                  "neetcode-150"
+                ]
+              },
+              {
+                "problem_id": "math_geometry_count_primes",
+                "problem_name": "Count Primes",
+                "difficulty": "Medium",
+                "estimated_time_minutes": 30,
+                "url": "https://leetcode.com/problems/count-primes",
+                "reason_for_selection": "Sieve of Eratosthenes proxy from Excel practice list",
+                "solution_approaches": [
+                  "Sieve of Eratosthenes"
+                ],
+                "tags": [
+                  "math",
+                  "sieve",
                   "neetcode-150"
                 ]
               }
