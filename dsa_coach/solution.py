@@ -106,9 +106,16 @@ def ensure_quest_solution_file(
         return solution_file, True
 
     title = quest.get("title", quest_id)
-    template = quest.get(
-        "template",
-        f"# Solution for {title}\n\n# Your code here\n",
+    from dsa_coach.runner.problem_specs import get_problem_spec
+
+    spec = get_problem_spec(quest_id)
+    template = (
+        spec.starter_code
+        if spec is not None
+        else quest.get(
+            "template",
+            f"# Solution for {title}\n\n# Your code here\n",
+        )
     )
     header = f'''"""
 {title}

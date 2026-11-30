@@ -59,6 +59,16 @@ class SaveSolutionRequest(BaseModel):
     content: str = Field(..., max_length=200_000)
 
 
+class RunSolutionRequest(BaseModel):
+    code: str = Field(..., max_length=200_000)
+
+
+class CompleteCodeRequest(BaseModel):
+    code: str = Field(..., max_length=200_000)
+    line: int = Field(..., ge=1, le=50_000)
+    column: int = Field(..., ge=0, le=10_000)
+
+
 class CreateTakeawayRequest(BaseModel):
     takeaway: str = Field(..., min_length=1, max_length=1000)
     pitfall: str | None = Field(default=None, max_length=1000)

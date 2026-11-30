@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,6 +14,7 @@ from dsa_coach import paths
 from dsa_coach.api.routes_chat import router as chat_router
 from dsa_coach.api.routes_dashboard import router as dashboard_router
 from dsa_coach.api.routes_progress import router as progress_router
+from dsa_coach.api.routes_solutions import editor_router
 from dsa_coach.api.routes_solutions import router as solutions_router
 from dsa_coach.api.security import LocalSecurityMiddleware, generate_csrf_token
 from dsa_coach.api.state import AppState
@@ -68,6 +69,7 @@ def create_app(
     app.include_router(dashboard_router)
     app.include_router(progress_router)
     app.include_router(solutions_router)
+    app.include_router(editor_router)
     app.include_router(chat_router)
 
     # Serve built React frontend when present; otherwise show clear local status page.
@@ -88,6 +90,8 @@ def create_app(
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa_fallback(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
             candidate = (resolved_static / full_path).resolve()
             if resolved_static.resolve() in candidate.parents and candidate.is_file():
                 return FileResponse(candidate)

@@ -10,12 +10,22 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
-from dsa_coach.api.schemas import SaveSolutionRequest
+from dsa_coach.api.schemas import (
+    CompleteCodeRequest,
+    RunSolutionRequest,
+    SaveSolutionRequest,
+)
 from dsa_coach.api.state import AppState
 from dsa_coach.curriculum import find_quest, resolve_canonical_quest_id
+from dsa_coach.runner import (
+    get_problem_spec,
+    get_python_completions,
+    run_solution_code,
+)
 from dsa_coach.solution import ensure_quest_solution_file
 
 router = APIRouter(prefix="/api/solutions", tags=["solutions"])
+editor_router = APIRouter(prefix="/api/editor", tags=["editor"])
 
 
 def _state(request: Request) -> AppState:
@@ -101,6 +111,7 @@ async def get_solution(
         else f"solutions/{quest.get('pattern', 'unknown')}/{canonical}.py"
     )
 
+    spec = get_problem_spec(canonical)
     return {
         "quest_id": canonical,
         "title": quest.get("title", canonical),
@@ -114,6 +125,8 @@ async def get_solution(
         "etag": etag,
         "path_display": path_display,
         "blind_masked": blind_mode,
+        "has_curated_tests": spec is not None,
+        "problem_summary": spec.summary if spec is not None else None,
     }
 
 
@@ -148,3 +161,46 @@ async def save_solution(
     response.headers["ETag"] = new_etag
 
     return {"quest_id": canonical, "saved": True, "etag": new_etag}
+
+
+@router.post("/{quest_id}/run")
+async def run_solution(
+    quest_id: str, payload: RunSolutionRequest, request: Request
+) -> dict:
+    st = _state(request)
+    _quest, canonical, _filepath = _resolve_safe_solution_path(
+        quest_id, st.solutions_dir
+    )
+    result = await run_solution_code(canonical, payload.code)
+    return {
+        "quest_id": result.quest_id,
+        "mode": result.mode,
+        "passed": result.passed,
+        "timed_out": result.timed_out,
+        "duration_ms": result.duration_ms,
+        "passed_count": result.passed_count,
+        "total_count": result.total_count,
+        "cases": [
+            {
+                "name": c.name,
+                "passed": c.passed,
+                "input_preview": c.input_preview,
+                "expected": c.expected,
+                "actual": c.actual,
+                "error": c.error,
+                "hidden": c.hidden,
+            }
+            for c in result.cases
+        ],
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "notice": result.notice,
+    }
+
+
+@editor_router.post("/complete")
+async def complete_editor_code(payload: CompleteCodeRequest) -> dict:
+    items = await get_python_completions(
+        payload.code, line=payload.line, column=payload.column
+    )
+    return {"items": items}
