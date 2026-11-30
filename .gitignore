@@ -15,6 +15,12 @@ ENV/
 dist/
 build/
 
+# Frontend build & test artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+
 # uv
 .python-version
 uv.lock

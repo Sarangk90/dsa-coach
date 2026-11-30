@@ -1,0 +1,315 @@
+export type SurfaceView = "coach" | "progress";
+export type ProgressSubTab = "up_next" | "patterns" | "matrix";
+export type SessionMode =
+  | "greeting"
+  | "learning"
+  | "practicing"
+  | "reviewing"
+  | "simulating";
+export type MasteryState = "cold_verified" | "assisted" | "legacy" | "not_started";
+export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
+
+export interface BootstrapResponse {
+  csrf_token: string;
+  version: string;
+  ai: {
+    available: boolean;
+    provider: string;
+    message: string;
+  };
+}
+
+export interface ReviewItem {
+  quest_id: string;
+  title: string;
+  pattern_id: string;
+  pattern_name: string;
+  difficulty: string;
+  slice: number;
+  leetcode_url: string;
+  due_date: string;
+  urgency: "overdue" | "due_today" | "upcoming";
+  days_overdue: number;
+  review_count: number;
+  last_failed: boolean;
+  mastery_state: MasteryState;
+  deferred: boolean;
+}
+
+export interface DashboardSummary {
+  source: string;
+  profile: {
+    name: string;
+    interview_date: string | null;
+    days_to_interview: number | null;
+  };
+  stats: {
+    completed: number;
+    total_problems: number;
+    overall_progress: number;
+    streak_days: number;
+    cold_verified_count: number;
+    assisted_count: number;
+    legacy_count: number;
+    due_reviews_count: number;
+    overdue_count: number;
+  };
+  review_batch: {
+    cap: number;
+    today: ReviewItem[];
+    overflow_count: number;
+    all_due_count: number;
+  };
+  next_up: {
+    kind: "review" | "practice";
+    quest_id: string;
+    title: string;
+    pattern_id: string;
+    pattern_name: string;
+    reason: string;
+    blind_recommended: boolean;
+  } | null;
+  ai: {
+    available: boolean;
+    provider: string;
+    message: string;
+  };
+}
+
+export interface ScheduleResponse {
+  source: string;
+  daily_cap: number;
+  overflow_count: number;
+  days: {
+    date: string;
+    is_today: boolean;
+    items: ReviewItem[];
+  }[];
+}
+
+export interface LadderStage {
+  stage: number;
+  key: string;
+  label: string;
+  detail: string;
+  completed: boolean;
+}
+
+export interface PatternTakeaway {
+  id: string;
+  takeaway: string;
+  pitfall: string | null;
+  session_id: string | null;
+  created_at: string;
+}
+
+export interface PatternProblem {
+  problem_id: string;
+  title: string;
+  difficulty: string;
+  slice: number;
+  leetcode_url: string;
+  mastery_state: MasteryState;
+  urgency: string;
+  next_review_date: string | null;
+  review_count: number;
+  hints_used: number;
+  last_practiced: string | null;
+}
+
+export interface PatternRoadmap {
+  pattern_id: string;
+  pattern_name: string;
+  description: string;
+  progress: number;
+  solved: number;
+  total: number;
+  cold_verified: number;
+  assisted: number;
+  legacy: number;
+  overdue_count: number;
+  due_today_count: number;
+  mastered: boolean;
+  ladder: {
+    current_stage: number;
+    stages: LadderStage[];
+  };
+  concepts: { concept: string; understood: boolean; notes: string }[];
+  mistakes: {
+    id: string;
+    quest_id: string;
+    mistake_type: string;
+    description: string;
+    lesson_learned: string | null;
+    recurrence_count: number;
+  }[];
+  takeaways: PatternTakeaway[];
+  problems: PatternProblem[];
+}
+
+export interface MatrixCellEvent {
+  event_type: string;
+  success: boolean;
+  time_minutes: number | null;
+  hints_used: number;
+  assistance_tracked?: boolean;
+}
+
+export interface MatrixResponse {
+  days: string[];
+  today: string;
+  patterns: {
+    pattern_id: string;
+    pattern_name: string;
+    done: number;
+    total: number;
+    concept_notes: { concept: string; notes: string; understood: boolean }[];
+    problems: {
+      problem_id: string;
+      name: string;
+      difficulty: string;
+      slice: number;
+      status: string;
+      mastery_state: MasteryState;
+      first_solved: string | null;
+      next_review_date: string | null;
+      leetcode_url: string;
+      cells: Record<string, string>;
+      cell_events: Record<string, MatrixCellEvent>;
+      mistakes: {
+        mistake_type: string;
+        description: string;
+        lesson_learned: string | null;
+        recurrence_count: number;
+      }[];
+    }[];
+  }[];
+}
+
+export interface SessionSummary {
+  id: string;
+  created_at: string;
+  updated_at: string;
+  session_type: string;
+  current_pattern: string | null;
+  current_quest: string | null;
+  metadata?: Record<string, unknown>;
+  message_count: number;
+  first_message: string | null;
+}
+
+export interface SessionDetail {
+  id: string;
+  user_id: string;
+  created_at: string;
+  updated_at: string;
+  session_type: string;
+  current_pattern: string | null;
+  current_quest: string | null;
+  mode: SessionMode;
+  blind_mode: boolean;
+  metadata: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "tool_call";
+  content?: string;
+  thinking?: string | null;
+  tool_name?: string | null;
+  tool_args?: Record<string, unknown> | null;
+  turn_id?: string | null;
+  created_at: string;
+}
+
+export interface VisualTracePayload {
+  kind: "array" | "grid" | "graph" | "linked_list";
+  title: string;
+  subtitle?: string;
+  steps: Record<string, unknown>[];
+}
+
+export interface BriefingResponse {
+  greeting: string;
+  due_reviews_count: number;
+  current_quest: {
+    quest_id?: string;
+    title: string;
+    pattern_id?: string;
+    pattern_name?: string;
+  } | null;
+  current_pattern: string | null;
+  mode: SessionMode;
+  blind_mode: boolean;
+  suggested_actions: {
+    id: string;
+    label: string;
+    mode: SessionMode;
+    quest_id?: string;
+    pattern_id?: string;
+    blind_mode?: boolean;
+    prompt: string;
+  }[];
+}
+
+export interface SolutionResponse {
+  quest_id: string;
+  title: string;
+  pattern_id: string | null;
+  pattern_name: string | null;
+  difficulty: string;
+  leetcode_url: string;
+  approaches: string[];
+  reason: string;
+  content: string;
+  etag: string;
+  path_display: string;
+  blind_masked: boolean;
+  has_curated_tests?: boolean;
+  problem_summary?: string | null;
+}
+
+export interface TestCaseResult {
+  name: string;
+  passed: boolean;
+  input_preview: string;
+  expected: string;
+  actual: string;
+  error?: string | null;
+  hidden?: boolean;
+}
+
+export interface RunSolutionResponse {
+  quest_id: string;
+  mode: "curated_suite" | "script_only";
+  passed: boolean;
+  timed_out: boolean;
+  duration_ms: number;
+  passed_count: number;
+  total_count: number;
+  cases: TestCaseResult[];
+  stdout: string;
+  stderr: string;
+  notice?: string | null;
+}
+
+export interface CompletionItem {
+  label: string;
+  type: string;
+  detail?: string;
+}
+
+export interface PatternDrillItem {
+  quest_id: string;
+  title: string;
+  prompt_snippet: string;
+  constraints: string;
+  choices: { pattern_id: string; pattern_name: string }[];
+  correct_pattern_id: string;
+  signal_explanation: string;
+}
+
+export interface SSEEvent {
+  event: string;
+  data: Record<string, unknown>;
+}

@@ -1,0 +1,608 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Bug,
+  CheckCircle2,
+  ExternalLink,
+  Eye,
+  Play,
+  Sparkles,
+  X,
+  XCircle,
+} from "lucide-react";
+import { api, ConflictError } from "../../api/client";
+import type {
+  RunSolutionResponse,
+  SessionMode,
+  SolutionResponse,
+  VisualTracePayload,
+} from "../../api/types";
+import { PythonCodeEditor } from "./PythonCodeEditor";
+
+interface CodeDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  questId: string | null;
+  blindMode: boolean;
+  onRevealPattern: () => void;
+  mode: SessionMode;
+  canPassRecall: boolean;
+  theme: "light" | "dark";
+  activeTab: "code" | "trace";
+  onChangeTab: (tab: "code" | "trace") => void;
+  visualTrace: VisualTracePayload | null;
+  renderTrace?: (trace: VisualTracePayload) => React.ReactNode;
+  onReviewCode: (questTitle: string, code: string) => void;
+  onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
+  onMarkSolved: (questId: string, hintsUsed: number) => Promise<void>;
+  onRecordReview: (questId: string, success: boolean, hintsUsed: number, days?: number) => Promise<void>;
+  onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
+  onRunPassed?: () => void;
+}
+
+export function CodeDrawer({
+  open,
+  onClose,
+  questId,
+  blindMode,
+  onRevealPattern,
+  mode,
+  canPassRecall,
+  theme,
+  activeTab,
+  onChangeTab,
+  visualTrace,
+  renderTrace,
+  onReviewCode,
+  onDebugWithCoach,
+  onMarkSolved,
+  onRecordReview,
+  onNotify,
+  onRunPassed,
+}: CodeDrawerProps) {
+  const [solution, setSolution] = useState<SolutionResponse | null>(null);
+  const [code, setCode] = useState("");
+  const [etag, setEtag] = useState("");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "conflict">("idle");
+  const [conflictDisk, setConflictDisk] = useState<{ etag: string; content: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [runResult, setRunResult] = useState<RunSolutionResponse | null>(null);
+  const [hintsUsed, setHintsUsed] = useState(0);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open || !questId) return;
+    let cancelled = false;
+    setLoading(true);
+    setRunResult(null);
+    setConflictDisk(null);
+    api
+      .getSolution(questId, blindMode)
+      .then((res) => {
+        if (cancelled) return;
+        setSolution(res);
+        setCode(res.content);
+        setEtag(res.etag);
+        setSaveState("idle");
+      })
+      .catch((err: Error) => {
+        if (!cancelled) onNotify(err.message, "error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, questId, blindMode]);
+
+  const persistCode = async (nextCode: string, currentEtag: string) => {
+    if (!questId || !currentEtag) return;
+    setSaveState("saving");
+    try {
+      const saved = await api.saveSolution(questId, nextCode, currentEtag);
+      setEtag(saved.etag);
+      setSaveState("saved");
+      setConflictDisk(null);
+    } catch (err) {
+      if (err instanceof ConflictError) {
+        setSaveState("conflict");
+        setConflictDisk({ etag: err.etag, content: err.content });
+      } else if (err instanceof Error) {
+        setSaveState("idle");
+        onNotify(err.message, "error");
+      }
+    }
+  };
+
+  const handleCodeChange = (nextCode: string) => {
+    setCode(nextCode);
+    setSaveState("idle");
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const activeEtag = etag;
+    saveTimerRef.current = window.setTimeout(() => {
+      void persistCode(nextCode, activeEtag);
+    }, 650);
+  };
+
+  const handleRunTests = async () => {
+    if (!questId) return;
+    setRunning(true);
+    try {
+      const res = await api.runSolution(questId, code);
+      setRunResult(res);
+      if (res.passed && res.mode === "curated_suite") {
+        onNotify(`All ${res.total_count} tests passed (${res.duration_ms}ms)`, "success");
+        onRunPassed?.();
+      } else if (res.timed_out) {
+        onNotify("Execution timed out after 2.0s", "error");
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Run failed", "error");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const showTabs = Boolean(visualTrace);
+
+  return (
+    <aside
+      aria-label="Workbench drawer"
+      className="w-full lg:w-[46%] lg:min-w-[440px] lg:max-w-[660px] h-full flex flex-col border-l shrink-0"
+      style={{
+        backgroundColor: "var(--bg-surface)",
+        borderColor: "var(--border-hairline)",
+      }}
+    >
+      {/* Drawer Header */}
+      <div
+        className="px-4 py-2.5 flex items-center justify-between gap-2 border-b shrink-0"
+        style={{ borderColor: "var(--border-hairline)" }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {showTabs ? (
+            <div
+              className="flex items-center p-0.5 rounded-md border"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-hairline)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onChangeTab("code")}
+                className="px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
+                style={
+                  activeTab === "code"
+                    ? { backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }
+                    : { color: "var(--text-secondary)" }
+                }
+              >
+                Code
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab("trace")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
+                style={
+                  activeTab === "trace"
+                    ? { backgroundColor: "var(--bg-surface)", color: "var(--accent)" }
+                    : { color: "var(--text-secondary)" }
+                }
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                Trace
+              </button>
+            </div>
+          ) : (
+            <span className="text-[0.82rem] font-semibold truncate">
+              {solution?.title || "Code Workbench"}
+            </span>
+          )}
+
+          {activeTab === "code" && solution && (
+            <span
+              className="text-[0.7rem] font-medium uppercase px-1.5 py-0.5 rounded"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {solution.difficulty}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {activeTab === "code" && saveState === "saved" && (
+            <span className="text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
+              Saved
+            </span>
+          )}
+          {activeTab === "code" && saveState === "saving" && (
+            <span className="text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
+              Saving…
+            </span>
+          )}
+          {solution?.leetcode_url && activeTab === "code" && (
+            <a
+              href={solution.leetcode_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[0.75rem] font-medium hover:underline"
+              style={{ color: "var(--accent)" }}
+            >
+              LeetCode
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close workbench drawer"
+            className="p-1 rounded-md cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Trace Tab */}
+      {activeTab === "trace" && visualTrace && renderTrace ? (
+        <div className="flex-1 overflow-y-auto scroll-contain p-4">
+          {renderTrace(visualTrace)}
+        </div>
+      ) : !questId ? (
+        <div
+          className="flex-1 flex flex-col items-center justify-center p-8 text-center"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <p className="text-[0.9rem] font-medium" style={{ color: "var(--text-primary)" }}>
+            No active problem selected
+          </p>
+          <p className="text-[0.82rem] mt-1.5 max-w-xs">
+            Pick a problem from Progress or ask the Coach to start one — your Python file will open right here.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Context strip (path + blind reveal + problem summary) */}
+          <div
+            className="px-4 py-2 border-b text-[0.78rem] space-y-1.5 shrink-0"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[0.73rem] truncate" style={{ color: "var(--text-secondary)" }}>
+                {solution?.path_display || `solutions/${questId}.py`}
+              </span>
+              {blindMode && (
+                <button
+                  type="button"
+                  onClick={onRevealPattern}
+                  className="inline-flex items-center gap-1 text-[0.73rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                  style={{
+                    borderColor: "var(--border-strong)",
+                    color: "var(--text-primary)",
+                    backgroundColor: "var(--bg-surface)",
+                  }}
+                >
+                  <Eye className="w-3 h-3" aria-hidden="true" />
+                  Reveal Pattern
+                </button>
+              )}
+            </div>
+            {solution?.problem_summary && (
+              <p className="text-[0.78rem] leading-snug" style={{ color: "var(--text-secondary)" }}>
+                {solution.problem_summary}
+              </p>
+            )}
+          </div>
+
+          {/* External edit conflict banner */}
+          {saveState === "conflict" && conflictDisk && (
+            <div
+              className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-[0.78rem]"
+              style={{
+                backgroundColor: "var(--status-warn-bg)",
+                borderColor: "var(--status-warn)",
+                color: "var(--status-warn)",
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                File changed on disk externally.
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCode(conflictDisk.content);
+                    setEtag(conflictDisk.etag);
+                    setConflictDisk(null);
+                    setSaveState("idle");
+                    onNotify("Reloaded disk version", "info");
+                  }}
+                  className="px-2 py-0.5 rounded border text-[0.74rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  Reload Disk
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void persistCode(code, conflictDisk.etag)}
+                  className="px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--status-warn)",
+                    color: "#ffffff",
+                  }}
+                >
+                  Keep Mine
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* CodeMirror 6 Editor */}
+          <div className="flex-1 min-h-0">
+            {loading ? (
+              <div
+                className="h-full flex items-center justify-center text-[0.84rem]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Loading solution…
+              </div>
+            ) : (
+              <PythonCodeEditor value={code} onChange={handleCodeChange} theme={theme} />
+            )}
+          </div>
+
+          {/* Test Run Output Tray */}
+          {runResult && (
+            <div
+              className="max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-hairline)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-medium">
+                  {runResult.mode === "curated_suite" ? (
+                    runResult.passed ? (
+                      <>
+                        <CheckCircle2
+                          className="w-4 h-4"
+                          style={{ color: "var(--status-ok)" }}
+                          aria-hidden="true"
+                        />
+                        <span style={{ color: "var(--status-ok)" }}>
+                          {runResult.passed_count}/{runResult.total_count} tests passed
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <XCircle
+                          className="w-4 h-4"
+                          style={{ color: "var(--status-danger)" }}
+                          aria-hidden="true"
+                        />
+                        <span style={{ color: "var(--status-danger)" }}>
+                          {runResult.passed_count}/{runResult.total_count} passed
+                          {runResult.timed_out ? " (Timed out)" : ""}
+                        </span>
+                      </>
+                    )
+                  ) : (
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      {runResult.notice || "Ran script (no curated test suite yet)"}
+                    </span>
+                  )}
+                  <span className="tabular-nums text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
+                    · {runResult.duration_ms}ms
+                  </span>
+                </div>
+
+                {!runResult.passed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDebugWithCoach(solution?.title || questId, code, runResult)
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-text)",
+                    }}
+                  >
+                    <Bug className="w-3 h-3" aria-hidden="true" />
+                    Debug with Coach
+                  </button>
+                )}
+              </div>
+
+              {runResult.cases.length > 0 && (
+                <div className="space-y-1">
+                  {runResult.cases.map((tc, i) => (
+                    <div
+                      key={`${tc.name}-${i}`}
+                      className="px-2.5 py-1.5 rounded border font-mono text-[0.73rem]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: tc.passed
+                          ? "var(--border-hairline)"
+                          : "var(--status-danger)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{tc.name}</span>
+                        <span
+                          style={{
+                            color: tc.passed
+                              ? "var(--status-ok)"
+                              : "var(--status-danger)",
+                          }}
+                        >
+                          {tc.passed ? "PASS" : "FAIL"}
+                        </span>
+                      </div>
+                      {!tc.passed && (
+                        <div className="mt-1 space-y-0.5 text-[0.71rem]" style={{ color: "var(--text-secondary)" }}>
+                          {tc.input_preview && <div>in: {tc.input_preview}</div>}
+                          {tc.expected && <div>exp: {tc.expected}</div>}
+                          {tc.actual && <div>got: {tc.actual}</div>}
+                          {tc.error && (
+                            <div style={{ color: "var(--status-danger)" }}>{tc.error}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(runResult.stdout || runResult.stderr) && (
+                <pre
+                  className="p-2 rounded border font-mono text-[0.72rem] overflow-x-auto whitespace-pre-wrap"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hairline)",
+                    color: runResult.stderr
+                      ? "var(--status-danger)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  {runResult.stderr || runResult.stdout}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {/* Action Footer */}
+          <div
+            className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRunTests}
+                disabled={running}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-text)",
+                }}
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                {running ? "Running…" : "Run"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onReviewCode(solution?.title || questId, code)}
+                className="px-2.5 py-1.5 rounded-md border text-[0.78rem] font-medium cursor-pointer"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                Review Code
+              </button>
+            </div>
+
+            {mode === "reviewing" ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canPassRecall}
+                  title={
+                    canPassRecall
+                      ? "Record clean cold recall"
+                      : "Explain your approach in chat or pass local tests first to unlock Pass"
+                  }
+                  onClick={() => void onRecordReview(questId, true, hintsUsed)}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: "var(--status-ok-bg)",
+                    color: "var(--status-ok)",
+                  }}
+                >
+                  Pass
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRecordReview(questId, true, Math.max(1, hintsUsed), 2)}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--status-warn-bg)",
+                    color: "var(--status-warn)",
+                  }}
+                >
+                  Shaky (+2d)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRecordReview(questId, false, Math.max(1, hintsUsed), 1)}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--status-danger-bg)",
+                    color: "var(--status-danger)",
+                  }}
+                >
+                  Miss
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1 text-[0.74rem]" style={{ color: "var(--text-muted)" }}>
+                  Hints
+                  <select
+                    aria-label="Hints used"
+                    value={hintsUsed}
+                    onChange={(e) => setHintsUsed(Number(e.target.value))}
+                    className="rounded border px-1.5 py-0.5 text-[0.74rem] tabular-nums"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-hairline)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <option value={0}>0 (Cold)</option>
+                    <option value={1}>1</option>
+                    <option value={2}>2</option>
+                    <option value={3}>3+</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void onMarkSolved(questId, hintsUsed)}
+                  className="px-2.5 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--status-ok-bg)",
+                    color: "var(--status-ok)",
+                  }}
+                >
+                  Mark Solved
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}
