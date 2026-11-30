@@ -48,11 +48,29 @@ def _format_mastery_snapshot(patterns: list) -> str:
 
 
 def _format_current_session(session) -> str:
-    """Format current session context."""
+    """Format current session context, strictly masking pattern labels in Blind Mode."""
     if not session:
         return "No active session."
 
+    meta = getattr(session, "metadata", None) or {}
+    blind_mode = bool(meta.get("blind_mode", False))
+
     parts = [f"Type: {session.session_type}"]
+    if blind_mode:
+        parts.append("BLIND MODE ACTIVE")
+        if session.current_quest:
+            quest_label = session.current_quest
+            if session.current_pattern and quest_label.startswith(
+                f"{session.current_pattern}_"
+            ):
+                quest_label = quest_label[len(session.current_pattern) + 1 :]
+            parts.append(f"Problem: {quest_label.replace('_', ' ').title()}")
+        parts.append(
+            "RULE: Do NOT reveal or name the underlying pattern or category until the "
+            "learner identifies it themselves or explicitly asks to reveal it."
+        )
+        return " | ".join(parts)
+
     if session.current_pattern:
         parts.append(f"Pattern: {session.current_pattern.replace('_', ' ').title()}")
     if session.current_quest:

@@ -20,6 +20,7 @@ from dsa_coach.api.schemas import (
     UpdateSessionModeRequest,
 )
 from dsa_coach.api.state import AppState
+from dsa_coach.services.takeaway_service import extract_session_takeaways
 from dsa_coach.storage.models import Session
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -266,3 +267,15 @@ async def stream_chat_turn(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/{session_id}/finish")
+async def finish_session_endpoint(session_id: str, request: Request) -> dict:
+    """Wrap up a session and idempotently distill 1-2 takeaways into pattern_takeaways."""
+    st = _state(request)
+    session = await st.db.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
+    lock = st.session_lock(session_id)
+    async with lock:
+        return await extract_session_takeaways(st.db, st.user_id, session_id)

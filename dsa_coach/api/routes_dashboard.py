@@ -14,6 +14,7 @@ from dsa_coach.services.dashboard_service import (
     get_practice_matrix_async,
     get_upcoming_schedule,
 )
+from dsa_coach.services.drill_service import generate_pattern_drill
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -103,3 +104,11 @@ async def pattern_detail(
     if roadmap is None:
         raise HTTPException(status_code=404, detail=f"Pattern not found: {pattern_id}")
     return roadmap
+
+
+@router.get("/drill/patterns")
+async def pattern_drill(
+    count: int = Query(default=5, ge=1, le=10),
+) -> dict:
+    """Return unlabeled 3-minute Pattern Recognition Drill items."""
+    return {"items": generate_pattern_drill(count=count)}

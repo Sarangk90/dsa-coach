@@ -105,10 +105,14 @@ async def get_solution(
     display_content = (
         _strip_pattern_header_for_blind_mode(raw_content) if blind_mode else raw_content
     )
+    pattern_slug = str(quest.get("pattern") or "unknown")
+    blind_filename = canonical
+    if pattern_slug and blind_filename.startswith(f"{pattern_slug}_"):
+        blind_filename = blind_filename[len(pattern_slug) + 1 :]
     path_display = (
-        f"solutions/{canonical}.py"
+        f"solutions/{blind_filename}.py"
         if blind_mode
-        else f"solutions/{quest.get('pattern', 'unknown')}/{canonical}.py"
+        else f"solutions/{pattern_slug}/{canonical}.py"
     )
 
     spec = get_problem_spec(canonical)
