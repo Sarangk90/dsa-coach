@@ -2,8 +2,9 @@
 """DSA Coach entrypoint.
 
 Usage:
-    python coach.py                     - Start interactive AI coach
-    python coach.py dashboard           - Open progress dashboard in browser
+    python coach.py                     - Start interactive AI coach (terminal)
+    python coach.py web [--port 8000]   - Launch unified Socratic browser studio
+    python coach.py dashboard           - Open legacy Streamlit progress dashboard
     python coach.py dashboard --daemon  - Start dashboard in background
     python coach.py dashboard --stop    - Stop background dashboard
 """
@@ -11,6 +12,37 @@ Usage:
 from __future__ import annotations
 
 import sys
+
+
+def cmd_web(port: int = 8000, open_browser: bool = True) -> None:
+    """Launch the local-only FastAPI + React unified browser studio."""
+    import threading
+    import time
+    import webbrowser
+
+    import uvicorn
+
+    from dsa_coach.api.app import DEFAULT_FRONTEND_DIST, create_app
+
+    url = f"http://127.0.0.1:{port}"
+    print(f"Starting DSA Coach Studio at {url}")
+    if not (DEFAULT_FRONTEND_DIST / "index.html").exists():
+        print(
+            "Note: frontend/dist not built yet. Run `cd frontend && npm install && npm run build` "
+            "or run Vite dev server (`npm run dev`)."
+        )
+    print("Press Ctrl+C to stop")
+
+    if open_browser:
+
+        def _open_when_ready() -> None:
+            time.sleep(0.8)
+            webbrowser.open(url)
+
+        threading.Thread(target=_open_when_ready, daemon=True).start()
+
+    app = create_app()
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def cmd_dashboard(daemon: bool = False, stop: bool = False) -> None:
@@ -104,6 +136,17 @@ def main() -> None:
     """Main entrypoint."""
     if len(sys.argv) > 1 and sys.argv[1] in ("--help", "-h"):
         print(__doc__)
+        return
+
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "web":
+        argv = sys.argv[2:]
+        port = 8000
+        open_browser = "--no-browser" not in argv
+        if "--port" in argv:
+            idx = argv.index("--port")
+            if idx + 1 < len(argv):
+                port = int(argv[idx + 1])
+        cmd_web(port=port, open_browser=open_browser)
         return
 
     if len(sys.argv) > 1 and sys.argv[1].lower() == "dashboard":

@@ -6,19 +6,31 @@ workflow state management, and optional MCP Obsidian integration.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
-from collections.abc import Callable
+import uuid
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
-from ..ai.client import PREFERRED_PROVIDER, TokenUsage
+from ..ai.client import PREFERRED_PROVIDER, LLMConfig, LLMResponse, TokenUsage
 from ..ai.prompts import build_student_context, get_agent_system_blocks
 from ..ai.tracing import traced_turn
 from ..mcp.client import MCPObsidianClient
 from ..storage.db import Database
+from ..storage.models import Session
 from ..tools.registry import ToolRegistry, ToolResult
 from .session import SessionManager
 from .workflows import SessionMode, WorkflowManager, WorkflowState
+
+
+@dataclass
+class AgentStreamEvent:
+    """Typed streaming event yielded by ``SDKCoachAgent.run_stream``."""
+
+    type: str
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -47,11 +59,13 @@ class SDKCoachAgent:
         user_id: str = "default",
         max_tool_iterations: int = 5,
         allow_browser: bool = True,
+        enable_mcp: bool = True,
     ):
         self.db = db
         self.user_id = user_id
         self.max_tool_iterations = max_tool_iterations
         self.allow_browser = allow_browser
+        self.enable_mcp = enable_mcp
 
         self.tools = ToolRegistry()
         self.session = SessionManager(db, user_id)
@@ -62,20 +76,87 @@ class SDKCoachAgent:
         self._token_usage: TokenUsage | None = None
         self._mcp: MCPObsidianClient = MCPObsidianClient()
 
-    async def initialize(self) -> None:
-        """Initialize the agent, starting or resuming a session."""
-        await self.session.start_or_resume()
+    async def initialize(self, *, session_id: str | None = None) -> None:
+        """Initialize the agent, starting a fresh session or resuming ``session_id``."""
+        if session_id:
+            resumed = await self.session.resume_by_id(session_id)
+            if resumed is None:
+                await self.session.start_or_resume()
+        else:
+            await self.session.start_or_resume()
+
         await self._refresh_student_context()
 
         # Initialize token usage tracking
         context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
         self._token_usage = TokenUsage(context_limit=context_limit)
 
-        # Connect MCP Obsidian (gracefully degrades if unavailable)
-        await self._mcp.connect()
+        # Connect MCP Obsidian only when enabled (disabled in browser studio)
+        if self.enable_mcp:
+            await self._mcp.connect()
 
         # Restore workflow state from active session metadata if available
         self.sync_workflow_from_session()
+
+    async def resume_session(self, session_id: str) -> Session | None:
+        """Resume an existing session by ID and synchronize workflow & context."""
+        resumed = await self.session.resume_by_id(session_id)
+        if resumed is None:
+            return None
+        if self._token_usage is None:
+            context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
+            self._token_usage = TokenUsage(context_limit=context_limit)
+        self.sync_workflow_from_session()
+        await self._refresh_student_context()
+        return resumed
+
+    async def set_mode(
+        self,
+        mode: SessionMode,
+        *,
+        pattern_id: str | None = None,
+        quest_id: str | None = None,
+        blind_mode: bool | None = None,
+    ) -> WorkflowState:
+        """Explicitly transition session workflow mode, focus, and blind-mode flag."""
+        self.workflow.transition_to(mode)
+        if pattern_id is not None:
+            self.workflow.state.current_pattern = pattern_id
+        if quest_id is not None:
+            self.workflow.state.current_quest = quest_id
+        if blind_mode is not None:
+            self.workflow.state.metadata["blind_mode"] = blind_mode
+
+        active = getattr(self.session, "session", None)
+        if active is not None:
+            session_type_map = {
+                SessionMode.GREETING: "general",
+                SessionMode.LEARNING: "learn",
+                SessionMode.PRACTICING: "practice",
+                SessionMode.REVIEWING: "review",
+                SessionMode.SIMULATING: "mock",
+            }
+            if hasattr(self.db, "update_session_focus"):
+                refreshed = await self.db.update_session_focus(
+                    active.id,
+                    current_pattern=(
+                        pattern_id if pattern_id is not None else active.current_pattern
+                    ),
+                    current_quest=(
+                        quest_id if quest_id is not None else active.current_quest
+                    ),
+                    session_type=session_type_map.get(mode, active.session_type),
+                )
+                if refreshed is not None:
+                    self.session._current_session = refreshed  # noqa: SLF001
+
+            patch = dict(self.workflow.state.to_dict())
+            if blind_mode is not None:
+                patch["blind_mode"] = blind_mode
+            await self._persist_workflow_state(extra_patch=patch)
+
+        await self._refresh_student_context()
+        return self.workflow.state
 
     def sync_workflow_from_session(self) -> None:
         """Restore workflow state from the currently active session's metadata."""
@@ -122,23 +203,35 @@ class SDKCoachAgent:
         if result.success:
             self._dashboard_state = result.data
 
-    async def _persist_workflow_state(self) -> None:
+    async def _persist_workflow_state(
+        self, extra_patch: dict[str, Any] | None = None
+    ) -> None:
         """Merge current workflow state into the active session's metadata.
 
-        Targets ``self.session.session`` when active (so resumed older sessions
-        update themselves rather than clobbering a newer session) and merges
-        instead of replacing so unrelated metadata keys such as
-        ``active_curriculum_mode`` are preserved.
+        Uses targeted ``update_session_metadata`` when available so stale in-memory
+        ``current_quest`` / ``current_pattern`` fields never overwrite tool updates
+        like ``start_quest``.
         """
         try:
             target = getattr(self.session, "session", None)
             if target is None:
                 target = await self.db.get_latest_session(self.user_id)
             if target:
-                merged = dict(target.metadata or {})
-                merged.update(self.workflow.state.to_dict())
-                target.metadata = merged
-                await self.db.update_session(target)
+                patch = dict(self.workflow.state.to_dict())
+                if extra_patch:
+                    patch.update(extra_patch)
+                if hasattr(self.db, "update_session_metadata"):
+                    updated = await self.db.update_session_metadata(target.id, patch)
+                    if updated is not None:
+                        target.metadata = updated.metadata
+                        target.current_pattern = updated.current_pattern
+                        target.current_quest = updated.current_quest
+                        target.session_type = updated.session_type
+                else:
+                    merged = dict(target.metadata or {})
+                    merged.update(patch)
+                    target.metadata = merged
+                    await self.db.update_session(target)
         except Exception:
             pass  # Don't fail on state persistence
 
@@ -335,24 +428,281 @@ class SDKCoachAgent:
             workflow_state=self.workflow.state,
         )
 
-    async def _execute_tool_calls_with_hooks(
-        self, tool_calls: list
-    ) -> tuple[list, list[dict]]:
-        """Execute tool calls with workflow hooks.
+    async def _set_turn_status(self, turn_id: str, status: str) -> None:
+        """Persist turn status in session metadata for disconnect recovery."""
+        active = getattr(self.session, "session", None)
+        if active is None or not hasattr(self.db, "update_session_metadata"):
+            return
+        turn_statuses = dict((active.metadata or {}).get("turn_statuses") or {})
+        turn_statuses[turn_id] = status
+        # Keep only the most recent 50 turn statuses in metadata.
+        if len(turn_statuses) > 50:
+            for old_key in list(turn_statuses.keys())[:-50]:
+                del turn_statuses[old_key]
+        updated = await self.db.update_session_metadata(
+            active.id, {"turn_statuses": turn_statuses}
+        )
+        if updated is not None:
+            active.metadata = updated.metadata
 
-        This wraps the standard tool execution with hooks that update
-        workflow state after each tool completes.
-        """
+    async def run_stream(
+        self,
+        user_message: str,
+        *,
+        turn_id: str | None = None,
+        config: LLMConfig | None = None,
+    ) -> AsyncIterator[AgentStreamEvent]:
+        """Stream a coaching turn with incremental thinking/text deltas and tool events."""
+        from ..ai.client import (
+            format_tool_result_for_anthropic,
+            stream_ai_response_with_tools,
+        )
+
+        resolved_turn_id = turn_id or str(uuid.uuid4())
+        current_session = getattr(self.session, "session", None)
+        session_id = current_session.id if current_session else None
+
+        yield AgentStreamEvent(
+            type="turn_start",
+            data={"turn_id": resolved_turn_id, "session_id": session_id},
+        )
+
+        self.workflow.increment_message_count()
+        await self.session.add_user_message(user_message, turn_id=resolved_turn_id)
+        await self._set_turn_status(resolved_turn_id, "in_progress")
+
+        messages = self.session.get_messages_for_llm()
+        tool_calls_made: list[dict[str, Any]] = []
+        all_tool_errors: list[dict[str, Any]] = []
+        accumulated_text = ""
+
+        with traced_turn(
+            name="coach-turn-stream",
+            user_id=self.user_id,
+            session_id=session_id,
+            tags=[self.workflow.state.mode.value],
+        ):
+            try:
+                iterations = 0
+                final_response: LLMResponse | None = None
+
+                while True:
+                    iteration_text = ""
+                    response: LLMResponse | None = None
+
+                    async for chunk in stream_ai_response_with_tools(
+                        messages=messages,
+                        system_prompt=self.get_system_prompt(),
+                        tools=self.get_tools_for_llm(),
+                        config=config,
+                    ):
+                        if chunk.type == "thinking_delta":
+                            yield AgentStreamEvent(
+                                type="thinking_delta", data={"text": chunk.text}
+                            )
+                        elif chunk.type == "text_delta":
+                            iteration_text += chunk.text
+                            accumulated_text += chunk.text
+                            yield AgentStreamEvent(
+                                type="text_delta", data={"text": chunk.text}
+                            )
+                        elif chunk.type == "response_complete":
+                            response = chunk.response
+
+                    if response is None:
+                        raise RuntimeError("LLM stream ended without a final response")
+
+                    final_response = response
+                    if self._token_usage:
+                        self._token_usage.set_from_response(response)
+
+                    if (
+                        not response.has_tool_calls
+                        or iterations >= self.max_tool_iterations
+                    ):
+                        break
+
+                    iterations += 1
+                    for tc in response.tool_calls:
+                        yield AgentStreamEvent(
+                            type="tool_start",
+                            data={"id": tc.id, "name": tc.name, "args": tc.arguments},
+                        )
+
+                    (
+                        tool_results,
+                        tool_errors,
+                        raw_results,
+                    ) = await self._execute_tool_calls_with_hooks_detailed(
+                        response.tool_calls, turn_id=resolved_turn_id
+                    )
+                    tool_calls_made.extend(
+                        [
+                            {"id": tc.id, "name": tc.name, "args": tc.arguments}
+                            for tc in response.tool_calls
+                        ]
+                    )
+                    all_tool_errors.extend(tool_errors)
+
+                    for tc, raw_res in zip(
+                        response.tool_calls, raw_results, strict=False
+                    ):
+                        yield AgentStreamEvent(
+                            type="tool_result",
+                            data={
+                                "id": tc.id,
+                                "name": tc.name,
+                                "success": raw_res.success,
+                                "data": raw_res.data,
+                                "error": raw_res.error,
+                            },
+                        )
+                        if (
+                            tc.name == "show_visual_trace"
+                            and raw_res.success
+                            and isinstance(raw_res.data, dict)
+                        ):
+                            yield AgentStreamEvent(
+                                type="visual_trace", data=raw_res.data
+                            )
+
+                    yield AgentStreamEvent(
+                        type="state_updated",
+                        data={
+                            "workflow_state": self.workflow.state.to_dict(),
+                            "tools": [tc.name for tc in response.tool_calls],
+                        },
+                    )
+
+                    assistant_content: list[dict[str, Any]] = []
+                    if response.thinking and response.thinking_signature:
+                        assistant_content.append(
+                            {
+                                "type": "thinking",
+                                "thinking": response.thinking,
+                                "signature": response.thinking_signature,
+                            }
+                        )
+                    if response.content:
+                        assistant_content.append(
+                            {"type": "text", "text": response.content}
+                        )
+                    for tc in response.tool_calls:
+                        assistant_content.append(
+                            {
+                                "type": "tool_use",
+                                "id": tc.id,
+                                "name": tc.name,
+                                "input": tc.arguments,
+                            }
+                        )
+                    messages.append({"role": "assistant", "content": assistant_content})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": format_tool_result_for_anthropic(tool_results),
+                        }
+                    )
+
+                final_text = (final_response.content if final_response else "") or ""
+                if not final_text and tool_calls_made:
+                    final_text = (
+                        "I've updated your progress. What would you like to do next?"
+                    )
+                    yield AgentStreamEvent(type="text_delta", data={"text": final_text})
+
+                if final_text:
+                    await self.session.add_assistant_message(
+                        final_text,
+                        thinking=(final_response.thinking if final_response else None),
+                        thinking_signature=(
+                            final_response.thinking_signature
+                            if final_response
+                            else None
+                        ),
+                        turn_id=resolved_turn_id,
+                    )
+
+                if tool_calls_made:
+                    await self._refresh_student_context()
+
+                await self._set_turn_status(resolved_turn_id, "completed")
+                yield AgentStreamEvent(
+                    type="done",
+                    data={
+                        "turn_id": resolved_turn_id,
+                        "content": final_text,
+                        "tool_calls_made": tool_calls_made,
+                        "tool_errors": all_tool_errors,
+                        "state_updated": bool(tool_calls_made),
+                        "workflow_state": self.workflow.state.to_dict(),
+                        "token_usage": {
+                            "input_tokens": self._token_usage.input_tokens,
+                            "output_tokens": self._token_usage.output_tokens,
+                            "cache_read_tokens": self._token_usage.cache_read_tokens,
+                            "cache_creation_tokens": (
+                                self._token_usage.cache_creation_tokens
+                            ),
+                            "context_limit": self._token_usage.context_limit,
+                            "percentage_used": round(
+                                self._token_usage.percentage_used, 1
+                            ),
+                        }
+                        if self._token_usage
+                        else None,
+                    },
+                )
+            except asyncio.CancelledError:
+                if accumulated_text.strip():
+                    with contextlib.suppress(Exception):
+                        await self.session.add_assistant_message(
+                            accumulated_text + "\n\n_(Response stopped)_",
+                            turn_id=resolved_turn_id,
+                        )
+                with contextlib.suppress(Exception):
+                    await self._set_turn_status(resolved_turn_id, "cancelled")
+                raise
+            except Exception as e:
+                with contextlib.suppress(Exception):
+                    await self._set_turn_status(resolved_turn_id, "failed")
+                yield AgentStreamEvent(
+                    type="error",
+                    data={"turn_id": resolved_turn_id, "message": str(e)},
+                )
+
+    async def _execute_tool_calls_with_hooks(
+        self, tool_calls: list, *, turn_id: str | None = None
+    ) -> tuple[list, list[dict]]:
+        """Execute tool calls with workflow hooks."""
+        (
+            results,
+            errors_for_ui,
+            _raw,
+        ) = await self._execute_tool_calls_with_hooks_detailed(
+            tool_calls, turn_id=turn_id
+        )
+        return results, errors_for_ui
+
+    async def _execute_tool_calls_with_hooks_detailed(
+        self, tool_calls: list, *, turn_id: str | None = None
+    ) -> tuple[list, list[dict], list[ToolResult]]:
+        """Execute tool calls with workflow hooks and return raw ToolResults too."""
         from ..ai.client import ToolResult as LLMToolResult
 
         results = []
         errors_for_ui = []
+        raw_results: list[ToolResult] = []
 
         for tc in tool_calls:
-            await self.session.add_tool_call(tc.name, tc.arguments)
+            if isinstance(self.session, SessionManager):
+                await self.session.add_tool_call(
+                    tc.name, tc.arguments, tool_use_id=tc.id, turn_id=turn_id
+                )
+            else:
+                await self.session.add_tool_call(tc.name, tc.arguments)
 
             # Route MCP tool calls separately (no workflow hooks)
-            if self._mcp.is_mcp_tool(tc.name):
+            if self.enable_mcp and self._mcp.is_mcp_tool(tc.name):
                 try:
                     content = await self._mcp.call_tool(tc.name, tc.arguments)
                     results.append(
@@ -362,7 +712,13 @@ class SDKCoachAgent:
                             is_error=False,
                         )
                     )
-                    await self.session.add_tool_result(tc.name, content)
+                    raw_results.append(ToolResult(success=True, message=content))
+                    if isinstance(self.session, SessionManager):
+                        await self.session.add_tool_result(
+                            tc.name, content, tool_use_id=tc.id, turn_id=turn_id
+                        )
+                    else:
+                        await self.session.add_tool_result(tc.name, content)
                 except Exception as e:
                     error_msg = f"MCP tool failed: {e}"
                     errors_for_ui.append({"tool": tc.name, "error": str(e)})
@@ -373,9 +729,19 @@ class SDKCoachAgent:
                             is_error=True,
                         )
                     )
-                    await self.session.add_tool_result(
-                        tc.name, error_msg, is_error=True
-                    )
+                    raw_results.append(ToolResult(success=False, error=error_msg))
+                    if isinstance(self.session, SessionManager):
+                        await self.session.add_tool_result(
+                            tc.name,
+                            error_msg,
+                            is_error=True,
+                            tool_use_id=tc.id,
+                            turn_id=turn_id,
+                        )
+                    else:
+                        await self.session.add_tool_result(
+                            tc.name, error_msg, is_error=True
+                        )
                 continue
 
             kwargs = {
@@ -388,6 +754,7 @@ class SDKCoachAgent:
 
             try:
                 result = await self.tools.execute(tc.name, **kwargs)
+                raw_results.append(result)
 
                 # Format result for LLM
                 if result.success:
@@ -412,9 +779,18 @@ class SDKCoachAgent:
                     )
                 )
 
-                await self.session.add_tool_result(
-                    tc.name, content, is_error=not result.success
-                )
+                if isinstance(self.session, SessionManager):
+                    await self.session.add_tool_result(
+                        tc.name,
+                        content,
+                        is_error=not result.success,
+                        tool_use_id=tc.id,
+                        turn_id=turn_id,
+                    )
+                else:
+                    await self.session.add_tool_result(
+                        tc.name, content, is_error=not result.success
+                    )
 
                 # === WORKFLOW HOOK: Update state based on tool ===
                 await self._apply_workflow_hook(tc.name, result)
@@ -422,6 +798,7 @@ class SDKCoachAgent:
             except Exception as e:
                 error_msg = f"Tool execution failed: {str(e)}"
                 errors_for_ui.append({"tool": tc.name, "error": str(e)})
+                raw_results.append(ToolResult(success=False, error=error_msg))
                 results.append(
                     LLMToolResult(
                         tool_use_id=tc.id,
@@ -429,9 +806,20 @@ class SDKCoachAgent:
                         is_error=True,
                     )
                 )
-                await self.session.add_tool_result(tc.name, error_msg, is_error=True)
+                if isinstance(self.session, SessionManager):
+                    await self.session.add_tool_result(
+                        tc.name,
+                        error_msg,
+                        is_error=True,
+                        tool_use_id=tc.id,
+                        turn_id=turn_id,
+                    )
+                else:
+                    await self.session.add_tool_result(
+                        tc.name, error_msg, is_error=True
+                    )
 
-        return results, errors_for_ui
+        return results, errors_for_ui, raw_results
 
     async def _apply_workflow_hook(self, tool_name: str, result: ToolResult) -> None:
         """Apply workflow state changes based on tool execution."""
@@ -503,6 +891,77 @@ class SDKCoachAgent:
                 greeting_parts.append("What pattern would you like to focus on today?")
 
         return " ".join(greeting_parts)
+
+    async def get_daily_briefing(self) -> dict[str, Any]:
+        """Return a structured, zero-LLM-cost opening briefing for the browser UI."""
+        await self._refresh_dashboard()
+        data = self._dashboard_state or {}
+        due_reviews = await self.db.get_due_reviews(self.user_id)
+        greeting = await self.get_greeting()
+
+        suggested_actions: list[dict[str, Any]] = []
+        if due_reviews:
+            suggested_actions.append(
+                {
+                    "id": "daily_review",
+                    "label": f"Start Daily Review ({min(len(due_reviews), 4)} due)",
+                    "mode": SessionMode.REVIEWING.value,
+                    "blind_mode": True,
+                    "prompt": "Let's start my daily spaced-repetition review in blind mode. Quiz me on the first due problem without naming the pattern.",
+                }
+            )
+
+        current_quest = data.get("current_quest")
+        if current_quest:
+            suggested_actions.append(
+                {
+                    "id": "continue_quest",
+                    "label": f"Continue {current_quest['title']}",
+                    "mode": SessionMode.PRACTICING.value,
+                    "quest_id": current_quest.get("quest_id"),
+                    "pattern_id": current_quest.get("pattern_id"),
+                    "prompt": f"Let's continue working on {current_quest['title']}. Ask me a Socratic check-in question about my current approach.",
+                }
+            )
+
+        weak_patterns = data.get("weak_patterns") or []
+        if weak_patterns:
+            weak = weak_patterns[0]
+            suggested_actions.append(
+                {
+                    "id": "learn_pattern",
+                    "label": f"Learn {weak['pattern_name']}",
+                    "mode": SessionMode.LEARNING.value,
+                    "pattern_id": weak.get("pattern_id"),
+                    "prompt": f"Teach me the {weak['pattern_name']} pattern from first principles using Socratic questions.",
+                }
+            )
+
+        suggested_actions.append(
+            {
+                "id": "pattern_drill",
+                "label": "3-min Pattern Drill",
+                "mode": SessionMode.REVIEWING.value,
+                "blind_mode": True,
+                "prompt": "Give me a quick 3-minute blind pattern recognition drill with a short problem scenario and ask me to identify the pattern and constraint signal.",
+            }
+        )
+
+        return {
+            "greeting": greeting,
+            "due_reviews_count": len(due_reviews),
+            "current_quest": current_quest,
+            "current_pattern": self.workflow.state.current_pattern,
+            "mode": self.workflow.state.mode.value,
+            "blind_mode": bool(
+                (
+                    getattr(self.session, "session", None)
+                    and self.session.session.metadata.get("blind_mode")
+                )
+                or self.workflow.state.metadata.get("blind_mode")
+            ),
+            "suggested_actions": suggested_actions[:4],
+        }
 
     @property
     def dashboard(self) -> dict | None:

@@ -23,6 +23,9 @@ class ProgressMixin:
     def conn(self) -> aiosqlite.Connection:
         raise NotImplementedError
 
+    async def _commit_if_needed(self) -> None:
+        await self.conn.commit()
+
     async def get_pattern_progress(
         self, user_id: str, pattern_id: str
     ) -> PatternProgress | None:
@@ -82,7 +85,7 @@ class ProgressMixin:
                 1 if progress.mastered else 0,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     def _row_to_pattern_progress(self, row: aiosqlite.Row) -> PatternProgress:
         """Convert database row to PatternProgress model."""

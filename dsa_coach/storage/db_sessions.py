@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime
+from typing import Any
 
 import aiosqlite
 
 from .models import Message, Session
+
+_UNSET: Any = object()
 
 
 class SessionMixin:
@@ -17,6 +20,9 @@ class SessionMixin:
     @property
     def conn(self) -> aiosqlite.Connection:
         raise NotImplementedError
+
+    async def _commit_if_needed(self) -> None:
+        await self.conn.commit()
 
     async def create_session(
         self,
@@ -52,7 +58,7 @@ class SessionMixin:
                 json.dumps(session.metadata),
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         return session
 
     async def get_session(self, session_id: str) -> Session | None:
@@ -81,22 +87,11 @@ class SessionMixin:
         user_id: str = "default",
         limit: int = 10,
         exclude_session_id: str | None = None,
+        include_empty: bool = False,
     ) -> list[dict]:
-        """List recent sessions with preview info for /resume picker.
-
-        Returns list of dicts with:
-        - id, created_at, updated_at, session_type
-        - current_pattern, current_quest
-        - message_count
-        - first_message (first user message content)
-
-        Filters out:
-        - Sessions with 0 messages
-        - The current session (if exclude_session_id provided)
-
-        Orders by updated_at DESC.
-        """
-        query = """
+        """List recent sessions with preview info for /resume picker and browser drawer."""
+        having_clause = "" if include_empty else "HAVING COUNT(m.id) > 0"
+        query = f"""
             SELECT
                 s.id,
                 s.created_at,
@@ -104,6 +99,7 @@ class SessionMixin:
                 s.session_type,
                 s.current_pattern,
                 s.current_quest,
+                s.metadata,
                 COUNT(m.id) as message_count,
                 (SELECT content FROM messages m2
                  WHERE m2.session_id = s.id AND m2.role = 'user'
@@ -113,7 +109,7 @@ class SessionMixin:
             WHERE s.user_id = ?
               AND (? IS NULL OR s.id != ?)
             GROUP BY s.id
-            HAVING COUNT(m.id) > 0
+            {having_clause}
             ORDER BY s.updated_at DESC
             LIMIT ?
         """
@@ -130,6 +126,9 @@ class SessionMixin:
                         "session_type": row["session_type"],
                         "current_pattern": row["current_pattern"],
                         "current_quest": row["current_quest"],
+                        "metadata": json.loads(row["metadata"])
+                        if row["metadata"]
+                        else {},
                         "message_count": row["message_count"],
                         "first_message": row["first_message"],
                     }
@@ -155,7 +154,60 @@ class SessionMixin:
                 session.id,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
+
+    async def update_session_metadata(
+        self, session_id: str, patch: dict[str, Any]
+    ) -> Session | None:
+        """Merge ``patch`` into session metadata without touching focus columns."""
+        existing = await self.get_session(session_id)
+        if not existing:
+            return None
+        merged = dict(existing.metadata or {})
+        merged.update(patch)
+        now = datetime.now()
+        await self.conn.execute(
+            "UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(merged), now.isoformat(), session_id),
+        )
+        await self._commit_if_needed()
+        existing.metadata = merged
+        existing.updated_at = now
+        return existing
+
+    async def update_session_focus(
+        self,
+        session_id: str,
+        *,
+        current_pattern: Any = _UNSET,
+        current_quest: Any = _UNSET,
+        session_type: str | None = None,
+    ) -> Session | None:
+        """Update only requested focus columns without touching metadata."""
+        updates: list[str] = []
+        params: list[Any] = []
+        if current_pattern is not _UNSET:
+            updates.append("current_pattern = ?")
+            params.append(current_pattern)
+        if current_quest is not _UNSET:
+            updates.append("current_quest = ?")
+            params.append(current_quest)
+        if session_type is not None:
+            updates.append("session_type = ?")
+            params.append(session_type)
+        if not updates:
+            return await self.get_session(session_id)
+
+        now = datetime.now()
+        updates.append("updated_at = ?")
+        params.append(now.isoformat())
+        params.append(session_id)
+        await self.conn.execute(
+            f"UPDATE sessions SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        await self._commit_if_needed()
+        return await self.get_session(session_id)
 
     def _row_to_session(self, row: aiosqlite.Row) -> Session:
         """Convert a database row to a Session model."""
@@ -181,6 +233,8 @@ class SessionMixin:
         thinking_signature: str | None = None,
         tool_name: str | None = None,
         tool_args: dict | None = None,
+        turn_id: str | None = None,
+        tool_use_id: str | None = None,
     ) -> Message:
         """Add a message to a session."""
         message = Message(
@@ -192,12 +246,17 @@ class SessionMixin:
             thinking_signature=thinking_signature,
             tool_name=tool_name,
             tool_args=tool_args,
+            turn_id=turn_id,
+            tool_use_id=tool_use_id,
             created_at=datetime.now(),
         )
         await self.conn.execute(
             """
-            INSERT INTO messages (id, session_id, role, content, thinking, thinking_signature, tool_name, tool_args, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (
+                id, session_id, role, content, thinking, thinking_signature,
+                tool_name, tool_args, turn_id, tool_use_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 message.id,
@@ -207,11 +266,15 @@ class SessionMixin:
                 message.thinking,
                 message.thinking_signature,
                 message.tool_name,
-                json.dumps(message.tool_args) if message.tool_args else None,
+                json.dumps(message.tool_args)
+                if message.tool_args is not None
+                else None,
+                message.turn_id,
+                message.tool_use_id,
                 message.created_at.isoformat(),
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         return message
 
     async def get_messages(
@@ -233,28 +296,42 @@ class SessionMixin:
         messages = []
         async with self.conn.execute(query, params) as cursor:
             async for row in cursor:
-                # Handle thinking columns (may not exist in older DBs)
-                thinking = None
-                thinking_signature = None
-                try:
-                    thinking = row["thinking"]
-                    thinking_signature = row["thinking_signature"]
-                except (IndexError, KeyError):
-                    pass
-
-                messages.append(
-                    Message(
-                        id=row["id"],
-                        session_id=row["session_id"],
-                        role=row["role"],
-                        content=row["content"],
-                        thinking=thinking,
-                        thinking_signature=thinking_signature,
-                        tool_name=row["tool_name"],
-                        tool_args=json.loads(row["tool_args"])
-                        if row["tool_args"]
-                        else None,
-                        created_at=datetime.fromisoformat(row["created_at"]),
-                    )
-                )
+                messages.append(self._row_to_message(row))
         return messages
+
+    async def get_messages_by_turn(
+        self, session_id: str, turn_id: str
+    ) -> list[Message]:
+        """Get all messages belonging to a specific turn, ordered chronologically."""
+        messages = []
+        async with self.conn.execute(
+            """
+            SELECT * FROM messages
+            WHERE session_id = ? AND turn_id = ?
+            ORDER BY created_at
+            """,
+            (session_id, turn_id),
+        ) as cursor:
+            async for row in cursor:
+                messages.append(self._row_to_message(row))
+        return messages
+
+    @staticmethod
+    def _row_to_message(row: aiosqlite.Row) -> Message:
+        """Convert a database row to a Message model defensively."""
+        keys = set(row.keys())
+        return Message(
+            id=row["id"],
+            session_id=row["session_id"],
+            role=row["role"],
+            content=row["content"],
+            thinking=row["thinking"] if "thinking" in keys else None,
+            thinking_signature=(
+                row["thinking_signature"] if "thinking_signature" in keys else None
+            ),
+            tool_name=row["tool_name"],
+            tool_args=json.loads(row["tool_args"]) if row["tool_args"] else None,
+            turn_id=row["turn_id"] if "turn_id" in keys else None,
+            tool_use_id=row["tool_use_id"] if "tool_use_id" in keys else None,
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )

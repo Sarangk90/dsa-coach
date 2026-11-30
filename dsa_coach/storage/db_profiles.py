@@ -16,6 +16,9 @@ class ProfileMixin:
     def conn(self) -> aiosqlite.Connection:
         raise NotImplementedError
 
+    async def _commit_if_needed(self) -> None:
+        await self.conn.commit()
+
     async def get_or_create_profile(self, user_id: str = "default") -> UserProfile:
         """Get user profile, creating if it doesn't exist."""
         async with self.conn.execute(
@@ -52,7 +55,7 @@ class ProfileMixin:
                 profile.last_active.isoformat(),
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         return profile
 
     async def update_profile(self, profile: UserProfile) -> None:
@@ -71,7 +74,7 @@ class ProfileMixin:
                 profile.id,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     async def get_interview_date(self, user_id: str = "default") -> str | None:
         """Return the stored interview date (ISO string) or None."""
@@ -90,4 +93,4 @@ class ProfileMixin:
             "UPDATE user_profiles SET interview_date = ? WHERE id = ?",
             (interview_date, user_id),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()

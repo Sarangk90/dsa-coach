@@ -4,8 +4,11 @@ Provides async database operations with automatic migrations.
 The Database class composes domain-specific mixins for a clean public API.
 """
 
+import asyncio
+import contextlib
 import shutil
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 
@@ -28,21 +31,63 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 # Schema version for migrations.
 # v6: canonicalize quest IDs (lossless merge) + resync pattern_progress cache.
 # v7: redeemable progress (clean review restores full points).
-SCHEMA_VERSION = 7
+# v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
+SCHEMA_VERSION = 8
 
 
 class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMixin):
-    """Async SQLite database wrapper with connection pooling."""
+    """Async SQLite database wrapper with WAL concurrency and atomic transactions."""
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
         self.db_path = Path(db_path)
         self._connection: aiosqlite.Connection | None = None
+        self._tx_lock = asyncio.Lock()
+        self._tx_depth = 0
 
     async def connect(self) -> None:
-        """Open database connection and ensure schema exists."""
+        """Open database connection, configure SQLite pragmas, and ensure schema exists."""
         self._connection = await aiosqlite.connect(self.db_path)
         self._connection.row_factory = aiosqlite.Row
+        await self._configure_pragmas()
         await self._ensure_schema()
+
+    async def _configure_pragmas(self) -> None:
+        """Configure SQLite durability, foreign keys, and concurrency pragmas."""
+        await self.conn.execute("PRAGMA foreign_keys = ON")
+        await self.conn.execute("PRAGMA busy_timeout = 5000")
+        if str(self.db_path) != ":memory:":
+            await self.conn.execute("PRAGMA journal_mode = WAL")
+            await self.conn.execute("PRAGMA synchronous = NORMAL")
+
+    async def _commit_if_needed(self) -> None:
+        """Commit immediately unless inside an explicit ``transaction()`` block."""
+        if self._tx_depth == 0:
+            await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        """Run a multi-statement mutation inside an atomic ``BEGIN IMMEDIATE`` transaction.
+
+        Serialized per ``Database`` instance via ``_tx_lock`` so concurrent async
+        callers sharing one connection never collide on SQLite transaction state.
+        """
+        async with self._tx_lock:
+            if self._tx_depth == 0:
+                if self.conn.in_transaction:
+                    await self.conn.commit()
+                await self.conn.execute("BEGIN IMMEDIATE")
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth -= 1
+                if self._tx_depth == 0:
+                    await self.conn.rollback()
+                raise
+            else:
+                self._tx_depth -= 1
+                if self._tx_depth == 0:
+                    await self.conn.commit()
 
     async def close(self) -> None:
         """Close database connection."""
@@ -183,17 +228,21 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
     async def _backup_database(self, tag: str) -> Path | None:
         """Snapshot the DB before a mutating migration.
 
-        Only snapshots real on-disk databases that already contain user data,
-        so fresh/empty (and in-memory test) databases are skipped. Uses SQLite's
-        atomic ``VACUUM INTO`` when available, falling back to a file copy.
-        Returns the backup path, or None when no backup was needed.
+        Snapshots any real on-disk database that already contains user data
+        (including session-only DBs), skipping fresh/empty and in-memory DBs.
+        Uses SQLite's WAL-safe atomic ``VACUUM INTO`` when available.
         """
         if str(self.db_path) == ":memory:":
             return None
 
         async with self.conn.execute(
-            "SELECT (SELECT COUNT(*) FROM quest_completions) "
-            "+ (SELECT COUNT(*) FROM pattern_progress)"
+            "SELECT "
+            "(SELECT COUNT(*) FROM quest_completions) "
+            "+ (SELECT COUNT(*) FROM pattern_progress) "
+            "+ (SELECT COUNT(*) FROM sessions) "
+            "+ (SELECT COUNT(*) FROM messages) "
+            "+ (SELECT COUNT(*) FROM user_profiles) "
+            "+ (SELECT COUNT(*) FROM mistakes)"
         ) as cursor:
             row = await cursor.fetchone()
         if not row or not row[0]:
@@ -208,24 +257,67 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         try:
             await self.conn.execute("VACUUM INTO ?", (str(target),))
         except Exception:
-            # Fallback: file copy (DB is in a consistent state pre-migration).
+            # Fallback: file copy after checkpointing WAL frames.
+            with contextlib.suppress(Exception):
+                await self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             shutil.copy2(self.db_path, target)
         return target
 
     async def _run_versioned_migrations(self) -> None:
         """Run one-time data-integrity migrations, backing up first.
 
-        Gated by ``schema_version`` so it runs at most once per DB and never
-        churns user data on every connect.
+        Each schema version is gated individually so upgrading from v7 -> v8
+        never re-runs v6/v7 migrations.
         """
         current = await self._get_schema_version()
         if current >= SCHEMA_VERSION:
             return
 
         await self._backup_database(f"v{SCHEMA_VERSION}_premigrate")
-        await self._migrate_canonicalize_quest_ids()
-        await self._migrate_resync_pattern_progress()
+        if current < 7:
+            await self._migrate_canonicalize_quest_ids()
+            await self._migrate_resync_pattern_progress()
+        if current < 8:
+            await self._migrate_v8_browser_studio()
         await self._set_schema_version(SCHEMA_VERSION)
+
+    async def _migrate_v8_browser_studio(self) -> None:
+        """Additive v8 migration: pattern_takeaways, assistance_tracked, turn/tool_use IDs."""
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pattern_takeaways (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                pattern_id TEXT NOT NULL,
+                session_id TEXT,
+                takeaway TEXT NOT NULL,
+                pitfall TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await self.conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_pattern_takeaways_pattern
+                ON pattern_takeaways(user_id, pattern_id)
+            """
+        )
+
+        async with self.conn.execute("PRAGMA table_info(practice_events)") as cur:
+            pe_cols = {row["name"] async for row in cur}
+        if "assistance_tracked" not in pe_cols:
+            await self.conn.execute(
+                "ALTER TABLE practice_events ADD COLUMN assistance_tracked INTEGER NOT NULL DEFAULT 0"
+            )
+
+        async with self.conn.execute("PRAGMA table_info(messages)") as cur:
+            msg_cols = {row["name"] async for row in cur}
+        if "turn_id" not in msg_cols:
+            await self.conn.execute("ALTER TABLE messages ADD COLUMN turn_id TEXT")
+        if "tool_use_id" not in msg_cols:
+            await self.conn.execute("ALTER TABLE messages ADD COLUMN tool_use_id TEXT")
+
+        await self.conn.commit()
 
     @staticmethod
     def _merge_completion_rows(keep: dict, drop: dict) -> dict:

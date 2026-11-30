@@ -56,7 +56,7 @@ class SessionManager:
         self._messages = []
         return self._current_session
 
-    async def _load_messages(self, limit: int = 50) -> None:
+    async def _load_messages(self, limit: int = 200) -> None:
         """Load message history from database."""
         if not self._current_session:
             return
@@ -66,29 +66,43 @@ class SessionManager:
         self._messages = []
         for msg in db_messages:
             if msg.role == "user":
-                self._messages.append({"role": "user", "content": msg.content})
+                self._messages.append(
+                    {"role": "user", "content": msg.content, "turn_id": msg.turn_id}
+                )
             elif msg.role == "assistant":
-                # Store with thinking and signature if available
                 self._messages.append(
                     {
                         "role": "assistant",
                         "content": msg.content,
-                        "thinking": msg.thinking,  # May be None for old messages
-                        "thinking_signature": msg.thinking_signature,  # Required for replay
+                        "thinking": msg.thinking,
+                        "thinking_signature": msg.thinking_signature,
+                        "turn_id": msg.turn_id,
+                    }
+                )
+            elif msg.role == "tool_call":
+                self._messages.append(
+                    {
+                        "role": "tool_call",
+                        "tool_name": msg.tool_name,
+                        "tool_args": msg.tool_args or {},
+                        "tool_use_id": msg.tool_use_id,
+                        "turn_id": msg.turn_id,
                     }
                 )
             elif msg.role == "tool_result":
-                # Preserve tool results as a distinct role so display filtering
-                # can exclude them while LLM formatting can still include them.
                 self._messages.append(
                     {
                         "role": "tool_result",
                         "tool_name": msg.tool_name,
                         "content": msg.content,
+                        "tool_use_id": msg.tool_use_id,
+                        "turn_id": msg.turn_id,
                     }
                 )
 
-    async def add_user_message(self, content: str) -> Message:
+    async def add_user_message(
+        self, content: str, turn_id: str | None = None
+    ) -> Message:
         """Add a user message to the session."""
         if not self._current_session:
             raise RuntimeError("No active session. Call start_or_resume first.")
@@ -97,9 +111,10 @@ class SessionManager:
             session_id=self._current_session.id,
             role="user",
             content=content,
+            turn_id=turn_id,
         )
 
-        self._messages.append({"role": "user", "content": content})
+        self._messages.append({"role": "user", "content": content, "turn_id": turn_id})
         return message
 
     async def add_assistant_message(
@@ -107,14 +122,9 @@ class SessionManager:
         content: str,
         thinking: str | None = None,
         thinking_signature: str | None = None,
+        turn_id: str | None = None,
     ) -> Message:
-        """Add an assistant message to the session.
-
-        Args:
-            content: The text content of the message
-            thinking: Optional extended thinking content from Claude
-            thinking_signature: Signature for thinking block (required for replay)
-        """
+        """Add an assistant message to the session."""
         if not self._current_session:
             raise RuntimeError("No active session. Call start_or_resume first.")
 
@@ -124,6 +134,7 @@ class SessionManager:
             content=content,
             thinking=thinking,
             thinking_signature=thinking_signature,
+            turn_id=turn_id,
         )
 
         self._messages.append(
@@ -132,6 +143,7 @@ class SessionManager:
                 "content": content,
                 "thinking": thinking,
                 "thinking_signature": thinking_signature,
+                "turn_id": turn_id,
             }
         )
         return message
@@ -140,42 +152,70 @@ class SessionManager:
         self,
         tool_name: str,
         tool_args: dict,
+        tool_use_id: str | None = None,
+        turn_id: str | None = None,
     ) -> Message:
         """Record a tool call."""
         if not self._current_session:
             raise RuntimeError("No active session.")
 
-        return await self.db.add_message(
+        message = await self.db.add_message(
             session_id=self._current_session.id,
             role="tool_call",
             content=f"Calling {tool_name}",
             tool_name=tool_name,
             tool_args=tool_args,
+            tool_use_id=tool_use_id,
+            turn_id=turn_id,
         )
+        self._messages.append(
+            {
+                "role": "tool_call",
+                "tool_name": tool_name,
+                "tool_args": tool_args,
+                "tool_use_id": tool_use_id,
+                "turn_id": turn_id,
+            }
+        )
+        return message
 
     async def add_tool_result(
         self,
         tool_name: str,
         result: str,
         is_error: bool = False,
+        tool_use_id: str | None = None,
+        turn_id: str | None = None,
     ) -> Message:
         """Record a tool result."""
         if not self._current_session:
             raise RuntimeError("No active session.")
 
-        return await self.db.add_message(
+        message = await self.db.add_message(
             session_id=self._current_session.id,
             role="tool_result",
             content=result,
             tool_name=tool_name,
+            tool_use_id=tool_use_id,
+            turn_id=turn_id,
         )
+        self._messages.append(
+            {
+                "role": "tool_result",
+                "tool_name": tool_name,
+                "content": result,
+                "tool_use_id": tool_use_id,
+                "turn_id": turn_id,
+            }
+        )
+        return message
 
     async def update_context(
         self,
         pattern_id: str | None = None,
         quest_id: str | None = None,
     ) -> None:
-        """Update session context."""
+        """Update session focus columns without clobbering metadata."""
         if not self._current_session:
             return
 
@@ -184,7 +224,16 @@ class SessionManager:
         if quest_id is not None:
             self._current_session.current_quest = quest_id
 
-        await self.db.update_session(self._current_session)
+        if hasattr(self.db, "update_session_focus"):
+            refreshed = await self.db.update_session_focus(
+                self._current_session.id,
+                current_pattern=self._current_session.current_pattern,
+                current_quest=self._current_session.current_quest,
+            )
+            if refreshed is not None:
+                self._current_session = refreshed
+        else:
+            await self.db.update_session(self._current_session)
 
     async def get_context_summary(self) -> dict:
         """Get a summary of the current session context."""
@@ -202,52 +251,134 @@ class SessionManager:
         }
 
     def get_messages_for_llm(self) -> list[dict]:
-        """
-        Get messages formatted for LLM context.
+        """Get provider-compatible messages for LLM context.
 
-        When extended thinking is enabled:
-        - User messages are always included as plain strings
-        - Assistant messages WITH thinking+signature use block format
-        - Assistant messages WITHOUT thinking+signature use plain string format
-
-        This keeps all context while allowing thinking to stay enabled.
-        Plain string assistant messages are valid even when thinking is enabled.
+        - Pairs v8+ ``tool_call`` + ``tool_result`` rows that share a ``tool_use_id``
+          into canonical Anthropic ``tool_use`` / ``tool_result`` blocks (which
+          ``_convert_messages_to_openai`` also translates cleanly for OpenAI).
+        - Handles legacy ``tool_result`` rows without a ``tool_use_id`` safely by
+          formatting them as text and coalescing adjacent ``user`` messages so
+          strict alternating-role providers never reject resumed sessions.
         """
-        result = []
-        for m in self._messages:
+        # Collect tool_use_ids that have BOTH a tool_call and a tool_result.
+        call_ids = {
+            m.get("tool_use_id")
+            for m in self._messages
+            if m.get("role") == "tool_call" and m.get("tool_use_id")
+        }
+        result_ids = {
+            m.get("tool_use_id")
+            for m in self._messages
+            if m.get("role") == "tool_result" and m.get("tool_use_id")
+        }
+        paired_ids = call_ids & result_ids
+
+        raw: list[dict] = []
+        i = 0
+        n = len(self._messages)
+        while i < n:
+            m = self._messages[i]
             role = m.get("role")
+
             if role == "user":
-                result.append({"role": "user", "content": m.get("content", "")})
+                raw.append({"role": "user", "content": m.get("content", "")})
+                i += 1
             elif role == "assistant":
                 content = m.get("content", "")
                 thinking = m.get("thinking")
                 thinking_signature = m.get("thinking_signature")
-
                 if THINKING_BUDGET > 0 and thinking and thinking_signature:
-                    # Has stored thinking WITH signature - use block format
-                    blocks = [
+                    raw.append(
                         {
-                            "type": "thinking",
-                            "thinking": thinking,
-                            "signature": thinking_signature,
-                        },
-                        {"type": "text", "text": content},
-                    ]
-                    result.append({"role": "assistant", "content": blocks})
+                            "role": "assistant",
+                            "content": [
+                                {
+                                    "type": "thinking",
+                                    "thinking": thinking,
+                                    "signature": thinking_signature,
+                                },
+                                {"type": "text", "text": content},
+                            ],
+                        }
+                    )
                 else:
-                    # Plain string content remains valid when thinking is enabled.
-                    result.append({"role": "assistant", "content": content})
+                    raw.append({"role": "assistant", "content": content})
+                i += 1
+            elif role == "tool_call" and m.get("tool_use_id") in paired_ids:
+                # Group consecutive paired tool calls into one assistant message.
+                blocks = []
+                while (
+                    i < n
+                    and self._messages[i].get("role") == "tool_call"
+                    and self._messages[i].get("tool_use_id") in paired_ids
+                ):
+                    tc = self._messages[i]
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": tc["tool_use_id"],
+                            "name": tc.get("tool_name") or "tool",
+                            "input": tc.get("tool_args") or {},
+                        }
+                    )
+                    i += 1
+                raw.append({"role": "assistant", "content": blocks})
+            elif role == "tool_result" and m.get("tool_use_id") in paired_ids:
+                # Group consecutive paired tool results into one user message.
+                blocks = []
+                while (
+                    i < n
+                    and self._messages[i].get("role") == "tool_result"
+                    and self._messages[i].get("tool_use_id") in paired_ids
+                ):
+                    tr = self._messages[i]
+                    blocks.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tr["tool_use_id"],
+                            "content": tr.get("content", ""),
+                        }
+                    )
+                    i += 1
+                raw.append({"role": "user", "content": blocks})
             elif role == "tool_result":
+                # Legacy tool result without paired tool_use_id.
                 tool_name = m.get("tool_name") or "tool"
                 tool_content = m.get("content", "")
-                result.append(
+                raw.append(
                     {
                         "role": "user",
                         "content": f"[Tool Result: {tool_name}]\n{tool_content}",
                     }
                 )
+                i += 1
+            else:
+                # Unpaired tool_call (e.g., cancelled mid-tool) — skip for LLM replay.
+                i += 1
 
-        return result
+        # Coalesce consecutive same-role messages so providers never see user->user.
+        coalesced: list[dict] = []
+        for msg in raw:
+            if not coalesced or coalesced[-1]["role"] != msg["role"]:
+                coalesced.append(msg)
+                continue
+            prev = coalesced[-1]
+            if isinstance(prev["content"], str) and isinstance(msg["content"], str):
+                prev["content"] = f"{prev['content']}\n\n{msg['content']}"
+            else:
+                prev_blocks = (
+                    [{"type": "text", "text": prev["content"]}]
+                    if isinstance(prev["content"], str)
+                    else list(prev["content"])
+                )
+                cur_blocks = (
+                    [{"type": "text", "text": msg["content"]}]
+                    if isinstance(msg["content"], str)
+                    else list(msg["content"])
+                )
+                prev["content"] = prev_blocks + cur_blocks
+
+        return coalesced
 
     def has_messages_without_thinking(self) -> bool:
         """Check if any assistant messages lack stored thinking content and signature.

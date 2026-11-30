@@ -20,6 +20,8 @@ dependencies = [
     "streamlit>=1.32.0",
     "plotly>=5.18.0",
     "langfuse>=4.12.0",
+    "fastapi>=0.165.0",
+    "uvicorn[standard]>=0.40.0",
 ]
 
 [project.optional-dependencies]
@@ -42,6 +44,7 @@ dev = [
     "mypy>=1.19.1",
     "pre-commit>=4.5.1",
     "vulture>=2.14",
+    "httpx>=0.28.1",
 ]
 
 [tool.pytest.ini_options]

@@ -17,6 +17,9 @@ class QuestMixin:
     def conn(self) -> aiosqlite.Connection:
         raise NotImplementedError
 
+    async def _commit_if_needed(self) -> None:
+        await self.conn.commit()
+
     async def get_quest_completion(
         self, user_id: str, quest_id: str
     ) -> QuestCompletion | None:
@@ -106,7 +109,7 @@ class QuestMixin:
                 completion.next_review_in,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     async def add_practice_event(
         self,
@@ -118,6 +121,7 @@ class QuestMixin:
         time_minutes: int | None = None,
         hints_used: int = 0,
         event_date: datetime | None = None,
+        assistance_tracked: bool = False,
     ) -> str:
         """Append a solve/review event. Returns the new event id."""
         event_id = str(uuid.uuid4())
@@ -126,8 +130,8 @@ class QuestMixin:
             """
             INSERT INTO practice_events
                 (id, user_id, quest_id, pattern_id, event_type, event_date,
-                 success, time_minutes, hints_used)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 success, time_minutes, hints_used, assistance_tracked)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event_id,
@@ -139,9 +143,10 @@ class QuestMixin:
                 1 if success else 0,
                 time_minutes,
                 hints_used,
+                1 if assistance_tracked else 0,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         return event_id
 
     async def get_practice_events(
@@ -158,6 +163,7 @@ class QuestMixin:
         events: list[PracticeEvent] = []
         async with self.conn.execute(query, params) as cursor:
             async for row in cursor:
+                keys = set(row.keys())
                 events.append(
                     PracticeEvent(
                         id=row["id"],
@@ -169,6 +175,11 @@ class QuestMixin:
                         success=bool(row["success"]),
                         time_minutes=row["time_minutes"],
                         hints_used=row["hints_used"],
+                        assistance_tracked=(
+                            bool(row["assistance_tracked"])
+                            if "assistance_tracked" in keys
+                            else False
+                        ),
                     )
                 )
         return events

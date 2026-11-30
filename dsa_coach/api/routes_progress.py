@@ -1,0 +1,180 @@
+"""Progress mutation routes: solve, review, reschedule, interview date, takeaways."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, Header, HTTPException, Request
+
+from dsa_coach.api.schemas import (
+    CreateTakeawayRequest,
+    RecordReviewRequest,
+    RecordSolveRequest,
+    RescheduleReviewRequest,
+    UpdateInterviewDateRequest,
+)
+from dsa_coach.api.state import AppState
+from dsa_coach.curriculum import resolve_canonical_quest_id
+from dsa_coach.services.progress_recorder import record_review_result, record_solve
+
+router = APIRouter(prefix="/api", tags=["progress"])
+
+
+def _state(request: Request) -> AppState:
+    return request.app.state.coach
+
+
+@router.post("/progress/solve")
+async def solve_quest(
+    payload: RecordSolveRequest,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict:
+    st = _state(request)
+    cached = st.get_idempotent("solve", idempotency_key)
+    if cached is not None:
+        return cached
+
+    outcome = await record_solve(
+        st.db,
+        st.user_id,
+        payload.quest_id,
+        success=payload.success,
+        time_minutes=payload.time_minutes,
+        hints_used=payload.hints_used,
+        mode=payload.source,
+    )
+    if outcome is None:
+        raise HTTPException(
+            status_code=404, detail=f"Unknown quest_id: {payload.quest_id}"
+        )
+
+    result = {
+        "quest_id": outcome.quest_id,
+        "title": outcome.title,
+        "pattern_id": outcome.pattern_id,
+        "pattern_progress": outcome.pattern_progress,
+        "already_completed": outcome.already_completed,
+        "milestone_awarded": outcome.milestone_awarded,
+        "total_quests_completed": outcome.total_quests_completed,
+        "completed_at": outcome.completed_at.isoformat()
+        if outcome.completed_at
+        else None,
+    }
+    st.store_idempotent("solve", idempotency_key, result)
+    return result
+
+
+@router.post("/progress/review")
+async def review_quest(
+    payload: RecordReviewRequest,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict:
+    st = _state(request)
+    cached = st.get_idempotent("review", idempotency_key)
+    if cached is not None:
+        return cached
+
+    outcome = await record_review_result(
+        st.db,
+        st.user_id,
+        payload.quest_id,
+        success=payload.success,
+        hints_used=payload.hints_used,
+        next_review_in_days=payload.next_review_in_days,
+    )
+    if outcome is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Quest has not been completed yet: {payload.quest_id}",
+        )
+
+    result = {
+        "quest_id": outcome.quest_id,
+        "pattern_id": outcome.pattern_id,
+        "review_count": outcome.review_count,
+        "next_review_in_days": outcome.next_review_in_days,
+        "next_review_date": outcome.next_review_date,
+    }
+    st.store_idempotent("review", idempotency_key, result)
+    return result
+
+
+@router.post("/progress/reschedule")
+async def reschedule_review(payload: RescheduleReviewRequest, request: Request) -> dict:
+    st = _state(request)
+    canonical = resolve_canonical_quest_id(payload.quest_id)
+    async with st.db.transaction():
+        comp = await st.db.get_quest_completion(st.user_id, canonical)
+        if comp is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Quest has not been completed yet: {payload.quest_id}",
+            )
+        comp.last_reviewed = datetime.now()
+        comp.next_review_in = payload.days_from_now
+        await st.db.upsert_quest_completion(comp)
+
+    next_date = (datetime.now() + timedelta(days=payload.days_from_now)).date()
+    return {
+        "quest_id": canonical,
+        "next_review_in_days": payload.days_from_now,
+        "next_review_date": next_date.isoformat(),
+    }
+
+
+@router.put("/profile/interview-date")
+async def update_interview_date(
+    payload: UpdateInterviewDateRequest, request: Request
+) -> dict:
+    st = _state(request)
+    if payload.interview_date is not None:
+        try:
+            date.fromisoformat(payload.interview_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail="interview_date must be YYYY-MM-DD"
+            ) from exc
+
+    await st.db.set_interview_date(st.user_id, payload.interview_date)
+    days_left = (
+        (date.fromisoformat(payload.interview_date) - date.today()).days
+        if payload.interview_date
+        else None
+    )
+    return {
+        "interview_date": payload.interview_date,
+        "days_to_interview": days_left,
+    }
+
+
+@router.post("/patterns/{pattern_id}/takeaways", status_code=201)
+async def create_takeaway(
+    pattern_id: str, payload: CreateTakeawayRequest, request: Request
+) -> dict:
+    st = _state(request)
+    item = await st.db.add_pattern_takeaway(
+        user_id=st.user_id,
+        pattern_id=pattern_id,
+        takeaway=payload.takeaway,
+        pitfall=payload.pitfall,
+        session_id=payload.session_id,
+    )
+    return {
+        "id": item.id,
+        "pattern_id": item.pattern_id,
+        "takeaway": item.takeaway,
+        "pitfall": item.pitfall,
+        "session_id": item.session_id,
+        "created_at": item.created_at.isoformat(),
+    }
+
+
+@router.delete("/patterns/{pattern_id}/takeaways/{takeaway_id}")
+async def delete_takeaway(pattern_id: str, takeaway_id: str, request: Request) -> dict:
+    st = _state(request)
+    deleted = await st.db.delete_pattern_takeaway(st.user_id, takeaway_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Takeaway not found")
+    return {"deleted": True, "id": takeaway_id, "pattern_id": pattern_id}

@@ -9,15 +9,18 @@ from typing import Any
 
 import aiosqlite
 
-from .models import ConceptUnderstanding
+from .models import ConceptUnderstanding, PatternTakeaway
 
 
 class LearningMixin:
-    """Mixin providing concept understanding, mistakes, daily logs, milestones, and teaching history operations."""
+    """Mixin providing concept understanding, mistakes, daily logs, milestones, teaching history, and takeaways."""
 
     @property
     def conn(self) -> aiosqlite.Connection:
         raise NotImplementedError
+
+    async def _commit_if_needed(self) -> None:
+        await self.conn.commit()
 
     # ==================== Concept Understanding Operations ====================
 
@@ -84,7 +87,7 @@ class LearningMixin:
                 concept.notes,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     def _row_to_concept_understanding(self, row: aiosqlite.Row) -> ConceptUnderstanding:
         """Convert database row to ConceptUnderstanding model."""
@@ -144,7 +147,7 @@ class LearningMixin:
                 """,
                 (description, lesson_learned, now, row["id"]),
             )
-            await self.conn.commit()
+            await self._commit_if_needed()
             return str(row["id"])
 
         mistake_id = str(uuid.uuid4())
@@ -164,7 +167,7 @@ class LearningMixin:
                 now,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         return mistake_id
 
     async def get_recent_mistakes(self, user_id: str, limit: int = 5) -> list[dict]:
@@ -308,7 +311,7 @@ class LearningMixin:
                 json.dumps(patterns),
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     async def get_weekly_activity(self, user_id: str) -> dict:
         """Get activity summary for current week."""
@@ -367,7 +370,7 @@ class LearningMixin:
                 datetime.now().isoformat(),
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
         if cursor.rowcount == 0:
             async with self.conn.execute(
                 """
@@ -443,7 +446,7 @@ class LearningMixin:
                 student_response,
             ),
         )
-        await self.conn.commit()
+        await self._commit_if_needed()
 
     async def get_teaching_history(
         self, user_id: str, pattern_id: str | None = None
@@ -539,3 +542,78 @@ class LearningMixin:
                     }
                 )
         return concepts
+
+    # ==================== Pattern Takeaways Operations (v8) ====================
+
+    async def add_pattern_takeaway(
+        self,
+        user_id: str,
+        pattern_id: str,
+        takeaway: str,
+        pitfall: str | None = None,
+        session_id: str | None = None,
+    ) -> PatternTakeaway:
+        """Store a concise takeaway and optional pitfall for a pattern."""
+        record = PatternTakeaway(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            pattern_id=pattern_id,
+            session_id=session_id,
+            takeaway=takeaway.strip(),
+            pitfall=pitfall.strip() if pitfall else None,
+            created_at=datetime.now(),
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO pattern_takeaways
+                (id, user_id, pattern_id, session_id, takeaway, pitfall, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.id,
+                record.user_id,
+                record.pattern_id,
+                record.session_id,
+                record.takeaway,
+                record.pitfall,
+                record.created_at.isoformat(),
+            ),
+        )
+        await self._commit_if_needed()
+        return record
+
+    async def get_pattern_takeaways(
+        self, user_id: str = "default", pattern_id: str | None = None
+    ) -> list[PatternTakeaway]:
+        """List stored takeaways for a user, optionally filtered by pattern."""
+        query = "SELECT * FROM pattern_takeaways WHERE user_id = ?"
+        params: list[Any] = [user_id]
+        if pattern_id is not None:
+            query += " AND pattern_id = ?"
+            params.append(pattern_id)
+        query += " ORDER BY created_at DESC"
+
+        items: list[PatternTakeaway] = []
+        async with self.conn.execute(query, params) as cursor:
+            async for row in cursor:
+                items.append(
+                    PatternTakeaway(
+                        id=row["id"],
+                        user_id=row["user_id"],
+                        pattern_id=row["pattern_id"],
+                        session_id=row["session_id"],
+                        takeaway=row["takeaway"],
+                        pitfall=row["pitfall"],
+                        created_at=datetime.fromisoformat(row["created_at"]),
+                    )
+                )
+        return items
+
+    async def delete_pattern_takeaway(self, user_id: str, takeaway_id: str) -> bool:
+        """Delete a takeaway by ID. Returns True if a row was deleted."""
+        cursor = await self.conn.execute(
+            "DELETE FROM pattern_takeaways WHERE user_id = ? AND id = ?",
+            (user_id, takeaway_id),
+        )
+        await self._commit_if_needed()
+        return cursor.rowcount > 0

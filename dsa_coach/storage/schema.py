@@ -25,6 +25,8 @@ SCHEMA_SQL = """
         thinking_signature TEXT,
         tool_name TEXT,
         tool_args TEXT,
+        turn_id TEXT,
+        tool_use_id TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
     );
@@ -163,11 +165,25 @@ SCHEMA_SQL = """
         event_date TEXT NOT NULL,
         success INTEGER NOT NULL DEFAULT 1,
         time_minutes INTEGER,
-        hints_used INTEGER NOT NULL DEFAULT 0
+        hints_used INTEGER NOT NULL DEFAULT 0,
+        assistance_tracked INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_practice_events_user ON practice_events(user_id);
     CREATE INDEX IF NOT EXISTS idx_practice_events_quest ON practice_events(user_id, quest_id);
     CREATE INDEX IF NOT EXISTS idx_practice_events_date ON practice_events(user_id, event_date);
+
+    -- Native in-app pattern takeaways (v8)
+    CREATE TABLE IF NOT EXISTS pattern_takeaways (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        pattern_id TEXT NOT NULL,
+        session_id TEXT,
+        takeaway TEXT NOT NULL,
+        pitfall TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pattern_takeaways_pattern
+        ON pattern_takeaways(user_id, pattern_id);
 
     -- Schema version table
     CREATE TABLE IF NOT EXISTS schema_version (

@@ -1,0 +1,150 @@
+"""Safe solution file read/write routes with ETag conflict detection and atomic writes."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+
+from dsa_coach.api.schemas import SaveSolutionRequest
+from dsa_coach.api.state import AppState
+from dsa_coach.curriculum import find_quest, resolve_canonical_quest_id
+from dsa_coach.solution import ensure_quest_solution_file
+
+router = APIRouter(prefix="/api/solutions", tags=["solutions"])
+
+
+def _state(request: Request) -> AppState:
+    return request.app.state.coach
+
+
+def _compute_etag(content: str, stat_mtime_ns: int) -> str:
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+    return f'"{stat_mtime_ns}-{digest}"'
+
+
+def _strip_pattern_header_for_blind_mode(content: str) -> str:
+    """Remove the Pattern: line from display/starter comments when in blind mode."""
+    lines = content.splitlines(keepends=True)
+    filtered = [line for line in lines if not line.lstrip().startswith("Pattern:")]
+    return "".join(filtered)
+
+
+def _resolve_safe_solution_path(
+    quest_id: str, solutions_dir: Path
+) -> tuple[dict[str, Any], str, Path]:
+    """Resolve ``quest_id`` strictly through canonical curriculum IDs inside ``solutions_dir``."""
+    if "/" in quest_id or "\\" in quest_id or ".." in quest_id:
+        raise HTTPException(status_code=404, detail=f"Unknown quest_id: {quest_id}")
+
+    quest = find_quest(quest_id, "fast_track") or find_quest(quest_id, "neetcode_150")
+    if not quest:
+        raise HTTPException(status_code=404, detail=f"Unknown quest_id: {quest_id}")
+
+    canonical = resolve_canonical_quest_id(quest_id)
+    filepath, _existed = ensure_quest_solution_file(
+        quest, canonical, solutions_dir=solutions_dir
+    )
+
+    resolved_root = solutions_dir.resolve()
+    resolved_file = filepath.resolve()
+    if resolved_root not in resolved_file.parents:
+        raise HTTPException(status_code=403, detail="Solution path escapes workspace")
+
+    return quest, canonical, resolved_file
+
+
+def _atomic_write_text(filepath: Path, content: str) -> None:
+    """Write file atomically using temp file in the same directory + os.replace."""
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(filepath.parent), prefix=".sol_", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp_path.replace(filepath)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+@router.get("/{quest_id}")
+async def get_solution(
+    quest_id: str,
+    request: Request,
+    response: Response,
+    blind_mode: bool = Query(default=False),
+) -> dict:
+    st = _state(request)
+    quest, canonical, filepath = _resolve_safe_solution_path(quest_id, st.solutions_dir)
+
+    raw_content = filepath.read_text(encoding="utf-8")
+    stat = filepath.stat()
+    etag = _compute_etag(raw_content, stat.st_mtime_ns)
+    response.headers["ETag"] = etag
+
+    display_content = (
+        _strip_pattern_header_for_blind_mode(raw_content) if blind_mode else raw_content
+    )
+    path_display = (
+        f"solutions/{canonical}.py"
+        if blind_mode
+        else f"solutions/{quest.get('pattern', 'unknown')}/{canonical}.py"
+    )
+
+    return {
+        "quest_id": canonical,
+        "title": quest.get("title", canonical),
+        "pattern_id": None if blind_mode else quest.get("pattern"),
+        "pattern_name": None if blind_mode else quest.get("pattern_name"),
+        "difficulty": quest.get("difficulty", "medium"),
+        "leetcode_url": quest.get("link") or quest.get("url") or "",
+        "approaches": [] if blind_mode else quest.get("solution_approaches", []),
+        "reason": "" if blind_mode else quest.get("reason_for_selection", ""),
+        "content": display_content,
+        "etag": etag,
+        "path_display": path_display,
+        "blind_masked": blind_mode,
+    }
+
+
+@router.put("/{quest_id}")
+async def save_solution(
+    quest_id: str,
+    payload: SaveSolutionRequest,
+    request: Request,
+    response: Response,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> dict:
+    st = _state(request)
+    _quest, canonical, filepath = _resolve_safe_solution_path(
+        quest_id, st.solutions_dir
+    )
+
+    current_content = filepath.read_text(encoding="utf-8")
+    current_etag = _compute_etag(current_content, filepath.stat().st_mtime_ns)
+
+    if not if_match or if_match.strip() != current_etag:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Solution file was modified externally. Resolve conflict before saving.",
+                "etag": current_etag,
+                "content": current_content,
+            },
+        )
+
+    _atomic_write_text(filepath, payload.content)
+    new_etag = _compute_etag(payload.content, filepath.stat().st_mtime_ns)
+    response.headers["ETag"] = new_etag
+
+    return {"quest_id": canonical, "saved": True, "etag": new_etag}

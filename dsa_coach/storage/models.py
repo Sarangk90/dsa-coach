@@ -46,6 +46,14 @@ class Message(BaseModel):
     tool_args: dict | None = Field(
         default=None, description="Tool arguments if tool call"
     )
+    turn_id: str | None = Field(
+        default=None,
+        description="Turn identifier grouping a user/tool/assistant exchange",
+    )
+    tool_use_id: str | None = Field(
+        default=None,
+        description="Provider tool_use_id linking tool_call and tool_result",
+    )
     created_at: datetime = Field(default_factory=datetime.now)
 
 
@@ -121,6 +129,22 @@ class PracticeEvent(BaseModel):
     success: bool = Field(default=True, description="Whether the attempt succeeded")
     time_minutes: int | None = Field(default=None)
     hints_used: int = Field(default=0)
+    assistance_tracked: bool = Field(
+        default=False,
+        description="True when assistance/hints were explicitly recorded (v8+)",
+    )
+
+
+class PatternTakeaway(BaseModel):
+    """Distilled takeaway and common pitfall stored per pattern."""
+
+    id: str = Field(description="Unique ID (UUID)")
+    user_id: str = Field(default="default")
+    pattern_id: str = Field(description="Pattern identifier")
+    session_id: str | None = Field(default=None)
+    takeaway: str = Field(description="Concise mental model or invariant")
+    pitfall: str | None = Field(default=None, description="Common mistake to avoid")
+    created_at: datetime = Field(default_factory=datetime.now)
 
 
 class ConceptUnderstanding(BaseModel):

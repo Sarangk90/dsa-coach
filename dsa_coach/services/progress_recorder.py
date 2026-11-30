@@ -98,129 +98,131 @@ async def record_solve(
     pattern_id = quest.get("pattern", "unknown")
     title = quest.get("title", canonical_quest_id)
 
-    existing_completion = await db.get_quest_completion(user_id, canonical_quest_id)
-    if existing_completion is not None:
-        pattern_progress_record = await db.get_pattern_progress(user_id, pattern_id)
+    async with db.transaction():
+        existing_completion = await db.get_quest_completion(user_id, canonical_quest_id)
+        if existing_completion is not None:
+            pattern_progress_record = await db.get_pattern_progress(user_id, pattern_id)
+            return SolveOutcome(
+                quest_id=canonical_quest_id,
+                title=title,
+                pattern_id=pattern_id,
+                pattern_progress=(
+                    pattern_progress_record.progress if pattern_progress_record else 0
+                ),
+                already_completed=True,
+                milestone_awarded=None,
+                total_quests_completed=await db.get_total_quests_completed(user_id),
+                completed_at=existing_completion.completed_at,
+            )
+
+        # NEW COMPLETION - insert the quest completion record (SOURCE OF TRUTH).
+        # Counters (quests_completed, progress) are DERIVED from this table.
+        completion = QuestCompletion(
+            id=f"{user_id}_{canonical_quest_id}",
+            user_id=user_id,
+            quest_id=canonical_quest_id,
+            pattern_id=pattern_id,
+            completed_at=datetime.now(),
+            time_minutes=time_minutes,
+            hints_used=hints_used,
+            success=success,
+            last_reviewed=datetime.now(),
+            next_review_in=1,  # Review tomorrow
+        )
+        await db.upsert_quest_completion(completion)
+
+        # Append-only practice event (matrix history + honest assistance tracking).
+        await db.add_practice_event(
+            user_id=user_id,
+            quest_id=canonical_quest_id,
+            pattern_id=pattern_id,
+            event_type="solve",
+            success=success,
+            time_minutes=time_minutes,
+            hints_used=hints_used,
+            assistance_tracked=True,
+        )
+
+        # Always prefer the live curriculum total so a grown curriculum refreshes
+        # the denominator (prevents stale quests_total drift). Fall back to any
+        # stored value only when the pattern isn't in the curriculum.
+        pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
+        curriculum_total = count_total_quests_for_pattern(pattern_id, mode)
+        if curriculum_total > 0:
+            quests_total = curriculum_total
+        elif pattern_progress and pattern_progress.quests_total > 0:
+            quests_total = pattern_progress.quests_total
+        else:
+            quests_total = 0
+
+        # Get derived stats from quest_completions (single source of truth). Pass
+        # quests_total for proper progress scaling.
+        derived_stats = await db.get_derived_pattern_stats(
+            user_id, pattern_id, quests_total=quests_total
+        )
+        derived_progress = int(derived_stats["progress"])
+        derived_quests_completed = int(derived_stats["quests_completed"])
+
+        # Update pattern_progress for non-derived fields (last_practiced, mastered,
+        # quests_total).
+        if not pattern_progress:
+            pattern_progress = PatternProgress(
+                id=f"{user_id}_{pattern_id}",
+                user_id=user_id,
+                pattern_id=pattern_id,
+                quests_total=quests_total,
+            )
+
+        # Refresh the denominator from the curriculum so it can't go stale.
+        if quests_total > 0:
+            pattern_progress.quests_total = quests_total
+
+        pattern_progress.last_practiced = datetime.now()
+        # Sync derived values into pattern_progress for fast reads.
+        pattern_progress.quests_completed = derived_quests_completed
+        pattern_progress.progress = derived_progress
+
+        await db.upsert_pattern_progress(pattern_progress)
+
+        # Always logged, regardless of pattern/mastery outcome.
+        await db.upsert_daily_log(
+            user_id=user_id,
+            problems_delta=1,
+            time_delta_mins=time_minutes or 0,
+            hints_delta=hints_used,
+            pattern_worked=pattern_id,
+        )
+
+        milestone_awarded = None
+        if derived_progress >= MASTERY_THRESHOLD and not pattern_progress.mastered:
+            pattern_progress.mastered = True
+            await db.upsert_pattern_progress(pattern_progress)
+
+            pattern_name = get_pattern_name(pattern_id)
+            milestone_id = await db.add_milestone(
+                user_id=user_id,
+                milestone_type="pattern_mastered",
+                description=f"Mastered {pattern_name}!",
+                pattern_id=pattern_id,
+            )
+            milestone_awarded = {
+                "type": "pattern_mastered",
+                "id": milestone_id,
+                "description": f"Mastered {pattern_name}!",
+            }
+
+        total_quests_completed = await db.get_total_quests_completed(user_id)
+
         return SolveOutcome(
             quest_id=canonical_quest_id,
             title=title,
             pattern_id=pattern_id,
-            pattern_progress=(
-                pattern_progress_record.progress if pattern_progress_record else 0
-            ),
-            already_completed=True,
-            milestone_awarded=None,
-            total_quests_completed=await db.get_total_quests_completed(user_id),
-            completed_at=existing_completion.completed_at,
+            pattern_progress=derived_progress,
+            already_completed=False,
+            milestone_awarded=milestone_awarded,
+            total_quests_completed=total_quests_completed,
+            completed_at=completion.completed_at,
         )
-
-    # NEW COMPLETION - insert the quest completion record (SOURCE OF TRUTH).
-    # Counters (quests_completed, progress) are DERIVED from this table.
-    completion = QuestCompletion(
-        id=f"{user_id}_{canonical_quest_id}",
-        user_id=user_id,
-        quest_id=canonical_quest_id,
-        pattern_id=pattern_id,
-        completed_at=datetime.now(),
-        time_minutes=time_minutes,
-        hints_used=hints_used,
-        success=success,
-        last_reviewed=datetime.now(),
-        next_review_in=1,  # Review tomorrow
-    )
-    await db.upsert_quest_completion(completion)
-
-    # Append-only practice event (matrix history).
-    await db.add_practice_event(
-        user_id=user_id,
-        quest_id=canonical_quest_id,
-        pattern_id=pattern_id,
-        event_type="solve",
-        success=success,
-        time_minutes=time_minutes,
-        hints_used=hints_used,
-    )
-
-    # Always prefer the live curriculum total so a grown curriculum refreshes
-    # the denominator (prevents stale quests_total drift). Fall back to any
-    # stored value only when the pattern isn't in the curriculum.
-    pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-    curriculum_total = count_total_quests_for_pattern(pattern_id, mode)
-    if curriculum_total > 0:
-        quests_total = curriculum_total
-    elif pattern_progress and pattern_progress.quests_total > 0:
-        quests_total = pattern_progress.quests_total
-    else:
-        quests_total = 0
-
-    # Get derived stats from quest_completions (single source of truth). Pass
-    # quests_total for proper progress scaling.
-    derived_stats = await db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=quests_total
-    )
-    derived_progress = int(derived_stats["progress"])
-    derived_quests_completed = int(derived_stats["quests_completed"])
-
-    # Update pattern_progress for non-derived fields (last_practiced, mastered,
-    # quests_total).
-    if not pattern_progress:
-        pattern_progress = PatternProgress(
-            id=f"{user_id}_{pattern_id}",
-            user_id=user_id,
-            pattern_id=pattern_id,
-            quests_total=quests_total,
-        )
-
-    # Refresh the denominator from the curriculum so it can't go stale.
-    if quests_total > 0:
-        pattern_progress.quests_total = quests_total
-
-    pattern_progress.last_practiced = datetime.now()
-    # Sync derived values into pattern_progress for fast reads.
-    pattern_progress.quests_completed = derived_quests_completed
-    pattern_progress.progress = derived_progress
-
-    await db.upsert_pattern_progress(pattern_progress)
-
-    # Always logged, regardless of pattern/mastery outcome.
-    await db.upsert_daily_log(
-        user_id=user_id,
-        problems_delta=1,
-        time_delta_mins=time_minutes or 0,
-        hints_delta=hints_used,
-        pattern_worked=pattern_id,
-    )
-
-    milestone_awarded = None
-    if derived_progress >= MASTERY_THRESHOLD and not pattern_progress.mastered:
-        pattern_progress.mastered = True
-        await db.upsert_pattern_progress(pattern_progress)
-
-        pattern_name = get_pattern_name(pattern_id)
-        milestone_id = await db.add_milestone(
-            user_id=user_id,
-            milestone_type="pattern_mastered",
-            description=f"Mastered {pattern_name}!",
-            pattern_id=pattern_id,
-        )
-        milestone_awarded = {
-            "type": "pattern_mastered",
-            "id": milestone_id,
-            "description": f"Mastered {pattern_name}!",
-        }
-
-    total_quests_completed = await db.get_total_quests_completed(user_id)
-
-    return SolveOutcome(
-        quest_id=canonical_quest_id,
-        title=title,
-        pattern_id=pattern_id,
-        pattern_progress=derived_progress,
-        already_completed=False,
-        milestone_awarded=milestone_awarded,
-        total_quests_completed=total_quests_completed,
-        completed_at=completion.completed_at,
-    )
 
 
 async def record_review_result(
@@ -248,80 +250,82 @@ async def record_review_result(
     """
     canonical_quest_id = resolve_canonical_quest_id(quest_id)
 
-    completion = await db.get_quest_completion(user_id, canonical_quest_id)
-    if not completion:
-        return None
+    async with db.transaction():
+        completion = await db.get_quest_completion(user_id, canonical_quest_id)
+        if not completion:
+            return None
 
-    completion.review_count += 1
-    completion.last_reviewed = datetime.now()
+        completion.review_count += 1
+        completion.last_reviewed = datetime.now()
 
-    if next_review_in_days is not None:
-        # Explicit request wins over the automatic cadence - even on a failed
-        # review, where the cadence would otherwise force 1 day.
-        completion.next_review_in = next_review_in_days
-    else:
-        # Interview-aware cadence: compressed + deadline-capped during the
-        # run-up, normal spaced repetition otherwise (incl. when no interview
-        # date is set).
-        deadline = await _resolve_review_deadline(db, user_id)
-        completion.next_review_in = next_review_interval(
-            review_count=completion.review_count,
-            success=success,
-            today=datetime.now().date(),
-            deadline=deadline,
-        )
+        if next_review_in_days is not None:
+            # Explicit request wins over the automatic cadence - even on a failed
+            # review, where the cadence would otherwise force 1 day.
+            completion.next_review_in = next_review_in_days
+        else:
+            # Interview-aware cadence: compressed + deadline-capped during the
+            # run-up, normal spaced repetition otherwise (incl. when no interview
+            # date is set).
+            deadline = await _resolve_review_deadline(db, user_id)
+            completion.next_review_in = next_review_interval(
+                review_count=completion.review_count,
+                success=success,
+                today=datetime.now().date(),
+                deadline=deadline,
+            )
 
-    await db.upsert_quest_completion(completion)
+        await db.upsert_quest_completion(completion)
 
-    # Append-only practice event (matrix history).
-    await db.add_practice_event(
-        user_id=user_id,
-        quest_id=canonical_quest_id,
-        pattern_id=completion.pattern_id,
-        event_type="review",
-        success=success,
-        hints_used=hints_used,
-    )
-
-    pattern_progress = await db.get_pattern_progress(user_id, completion.pattern_id)
-    curriculum_total = count_total_quests_for_pattern(completion.pattern_id)
-    quests_total = (
-        curriculum_total
-        if curriculum_total > 0
-        else (pattern_progress.quests_total if pattern_progress else 0)
-    )
-
-    derived_stats = await db.get_derived_pattern_stats(
-        user_id, completion.pattern_id, quests_total=quests_total
-    )
-
-    if not pattern_progress:
-        pattern_progress = PatternProgress(
-            id=f"{user_id}_{completion.pattern_id}",
+        # Append-only practice event (matrix history + honest assistance tracking).
+        await db.add_practice_event(
             user_id=user_id,
+            quest_id=canonical_quest_id,
             pattern_id=completion.pattern_id,
-            quests_total=quests_total,
+            event_type="review",
+            success=success,
+            hints_used=hints_used,
+            assistance_tracked=True,
         )
 
-    if quests_total > 0:
-        pattern_progress.quests_total = quests_total
+        pattern_progress = await db.get_pattern_progress(user_id, completion.pattern_id)
+        curriculum_total = count_total_quests_for_pattern(completion.pattern_id)
+        quests_total = (
+            curriculum_total
+            if curriculum_total > 0
+            else (pattern_progress.quests_total if pattern_progress else 0)
+        )
 
-    pattern_progress.last_practiced = datetime.now()
-    pattern_progress.quests_completed = int(derived_stats["quests_completed"])
-    pattern_progress.progress = int(derived_stats["progress"])
-    if derived_stats["mastered"] and not pattern_progress.mastered:
-        # Unlike record_solve, reviews flip the mastered flag but never award
-        # a milestone. Preserved intentionally - see the design doc.
-        pattern_progress.mastered = True
+        derived_stats = await db.get_derived_pattern_stats(
+            user_id, completion.pattern_id, quests_total=quests_total
+        )
 
-    await db.upsert_pattern_progress(pattern_progress)
+        if not pattern_progress:
+            pattern_progress = PatternProgress(
+                id=f"{user_id}_{completion.pattern_id}",
+                user_id=user_id,
+                pattern_id=completion.pattern_id,
+                quests_total=quests_total,
+            )
 
-    next_review_date = datetime.now() + timedelta(days=completion.next_review_in)
+        if quests_total > 0:
+            pattern_progress.quests_total = quests_total
 
-    return ReviewOutcome(
-        quest_id=canonical_quest_id,
-        pattern_id=completion.pattern_id,
-        review_count=completion.review_count,
-        next_review_in_days=completion.next_review_in,
-        next_review_date=next_review_date.date().isoformat(),
-    )
+        pattern_progress.last_practiced = datetime.now()
+        pattern_progress.quests_completed = int(derived_stats["quests_completed"])
+        pattern_progress.progress = int(derived_stats["progress"])
+        if derived_stats["mastered"] and not pattern_progress.mastered:
+            # Unlike record_solve, reviews flip the mastered flag but never award
+            # a milestone. Preserved intentionally - see the design doc.
+            pattern_progress.mastered = True
+
+        await db.upsert_pattern_progress(pattern_progress)
+
+        next_review_date = datetime.now() + timedelta(days=completion.next_review_in)
+
+        return ReviewOutcome(
+            quest_id=canonical_quest_id,
+            pattern_id=completion.pattern_id,
+            review_count=completion.review_count,
+            next_review_in_days=completion.next_review_in,
+            next_review_date=next_review_date.date().isoformat(),
+        )
