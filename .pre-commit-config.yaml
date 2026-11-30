@@ -23,7 +23,6 @@ repos:
       - id: mypy
         additional_dependencies:
           - pydantic>=2.0.0
-          - pydantic-ai==0.3.0
           - types-aiofiles
         # Only check files in dsa_coach package and tests
         files: ^(dsa_coach|tests)/.*\.py$

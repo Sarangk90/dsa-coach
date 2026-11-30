@@ -326,3 +326,38 @@ async def test_record_learning_recurrence_and_teaching_advice_paths(test_db: Dat
     assert any(
         "Confused concepts to reteach" in area for area in context.data["focus_areas"]
     )
+
+
+@pytest.mark.asyncio
+async def test_start_quest_targets_explicit_session_id_and_respects_headless(
+    test_db: Database, monkeypatch
+):
+    """Explicit session_id updates that session instead of latest, and
+    allow_browser=False or COACH_HEADLESS=1 suppresses webbrowser.open."""
+    user_id = "multi_session_user"
+    older = await test_db.create_session(user_id=user_id, session_type="general")
+    newer = await test_db.create_session(user_id=user_id, session_type="general")
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        session_quest_mod.webbrowser, "open", lambda url: opened.append(url)
+    )
+    monkeypatch.setenv("COACH_HEADLESS", "1")
+
+    res = await start_quest(
+        db=test_db,
+        quest_id="arrays_hashing_two_sum",
+        open_browser=True,
+        user_id=user_id,
+        session_id=older.id,
+    )
+
+    assert res.success
+    assert opened == []
+    reloaded_older = await test_db.get_session(older.id)
+    reloaded_newer = await test_db.get_session(newer.id)
+    assert (
+        reloaded_older is not None
+        and reloaded_older.current_quest == "arrays_hashing_two_sum"
+    )
+    assert reloaded_newer is not None and reloaded_newer.current_quest is None

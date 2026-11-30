@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -10,22 +9,6 @@ from ..constants import SLICE_READINESS
 
 if TYPE_CHECKING:
     from ..storage.db import Database
-
-
-def _prompt_v2_enabled() -> bool:
-    """Whether the shrunk v2 system prompt (COACH_PROMPT_V2) is active.
-
-    Read at call time (not cached at import time) so tests and the test
-    harness can flip the toggle per-process. Lives here (rather than in
-    prompts.py) so build_student_context can consult it directly without a
-    circular import, since prompts.py already imports from this module.
-    """
-    return os.getenv("COACH_PROMPT_V2", "0").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
 
 
 def _format_today_line(today: date | None = None) -> str:
@@ -148,8 +131,10 @@ def _format_activity(activity: dict) -> str:
         return "No activity this week yet."
 
     problems = activity.get("problems_solved", 0)
-    time_mins = activity.get("time_spent_mins", 0)
-    patterns = activity.get("patterns_worked", [])
+    # db.get_weekly_activity() returns "time_mins" and "patterns"; keep fallback
+    # aliases ("time_spent_mins", "patterns_worked") for callers/tests using DailyLog keys.
+    time_mins = activity.get("time_mins", activity.get("time_spent_mins", 0))
+    patterns = activity.get("patterns", activity.get("patterns_worked", []))
 
     hours = time_mins // 60
     mins = time_mins % 60
@@ -338,7 +323,11 @@ def _compute_interview_mode(
     )
 
 
-async def build_student_context(db: Database, user_id: str = "default") -> str:
+async def build_student_context(
+    db: Database,
+    user_id: str = "default",
+    session_id: str | None = None,
+) -> str:
     """
     Build comprehensive student context for system prompt injection.
 
@@ -348,6 +337,7 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
     Args:
         db: Database instance (must be connected)
         user_id: User identifier
+        session_id: Optional explicit session ID (defaults to latest session)
 
     Returns:
         Formatted student context string for system prompt
@@ -356,12 +346,13 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
     profile = await db.get_or_create_profile(user_id)
     patterns = await db.get_all_pattern_progress(user_id)
     due_reviews = await db.get_due_reviews(user_id)
-    await db.get_recent_mistakes(user_id, limit=5)
     recurring_mistakes = await db.get_recurring_mistake_types(user_id)
     concepts_struggling = await db.get_struggling_concepts(user_id)
     concepts_mastered = await db.get_mastered_concepts(user_id)
     recent_wins = await db.get_recent_milestones(user_id, days=7)
-    current_session = await db.get_latest_session(user_id)
+    current_session = (
+        await db.get_session(session_id) if session_id else None
+    ) or await db.get_latest_session(user_id)
     weekly_activity = await db.get_weekly_activity(user_id)
 
     # Compute Google L6 slice progress
@@ -402,14 +393,11 @@ async def build_student_context(db: Database, user_id: str = "default") -> str:
 {_format_activity(weekly_activity)}
 """
 
-    # v2 prompt only: replaces the static scaffolding-tier table and
-    # interview-timeline table with the one row that actually applies this
-    # turn (v1 keeps those tables inline in the cached static prompt).
-    if _prompt_v2_enabled():
-        current_pattern = current_session.current_pattern if current_session else None
-        scaffolding_line = _compute_scaffolding_tier(current_pattern, patterns)
-        interview_line = _compute_interview_mode(profile.interview_date)
-        context += f"""
+    # Always include the computed scaffolding tier and interview mode line.
+    current_pattern = current_session.current_pattern if current_session else None
+    scaffolding_line = _compute_scaffolding_tier(current_pattern, patterns)
+    interview_line = _compute_interview_mode(getattr(profile, "interview_date", None))
+    context += f"""
 ### Adaptive Guidance (computed this turn)
 {scaffolding_line}
 {interview_line}

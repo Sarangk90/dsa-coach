@@ -186,29 +186,32 @@ def test_matrix_attaches_mistakes_to_matching_quest_id_only(tmp_path):
     assert two_pointers["mistakes"] == []
 
 
-def test_matrix_calls_get_pattern_mistakes_once_per_pattern_not_per_problem(
-    tmp_path, monkeypatch
-):
-    """Regression guard for the exact N+1 the design doc calls out (§6/§7): must be
-    called once per distinct pattern, never once per problem."""
+def test_matrix_loads_mistakes_in_a_single_bulk_query(tmp_path, monkeypatch):
+    """Regression guard against N+1 mistake queries: SyncDatabase uses a single
+    bulk get_all_mistakes() call rather than querying per-problem or per-pattern."""
     db_path = tmp_path / "callcount.db"
     with SyncDatabase(db_path) as db:
-        calls: list[str] = []
-        original = SyncDatabase.get_pattern_mistakes
+        bulk_calls: list[str] = []
+        pattern_calls: list[str] = []
+        original_bulk = SyncDatabase.get_all_mistakes
+        original_pattern = SyncDatabase.get_pattern_mistakes
 
-        def counting(self, user_id, pattern_id):
-            calls.append(pattern_id)
-            return original(self, user_id, pattern_id)
+        def counting_bulk(self, user_id="default"):
+            bulk_calls.append(user_id)
+            return original_bulk(self, user_id)
 
-        monkeypatch.setattr(SyncDatabase, "get_pattern_mistakes", counting)
+        def counting_pattern(self, user_id, pattern_id):
+            pattern_calls.append(pattern_id)
+            return original_pattern(self, user_id, pattern_id)
+
+        monkeypatch.setattr(SyncDatabase, "get_all_mistakes", counting_bulk)
+        monkeypatch.setattr(SyncDatabase, "get_pattern_mistakes", counting_pattern)
 
         matrix = get_practice_matrix(db, window_days=7, source="fast_track")
 
-    distinct_patterns = {pat["pattern"] for pat in matrix["patterns"]}
-    total_problems = sum(len(pat["problems"]) for pat in matrix["patterns"])
-    assert len(calls) == len(distinct_patterns)
-    assert len(calls) < total_problems
-    assert sorted(calls) == sorted(distinct_patterns)
+    assert matrix["patterns"]
+    assert len(bulk_calls) == 1
+    assert pattern_calls == []
 
 
 def test_matrix_pattern_concept_notes_capped_and_sorted_recent_first(tmp_path):

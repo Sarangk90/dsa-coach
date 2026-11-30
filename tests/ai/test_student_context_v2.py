@@ -201,50 +201,15 @@ async def _fake_slice_progress(_db, _user_id):
 
 
 @pytest.mark.asyncio
-async def test_build_student_context_omits_computed_lines_when_v2_disabled(
+async def test_build_student_context_always_includes_today_and_adaptive_guidance(
     monkeypatch,
 ):
-    monkeypatch.delenv("COACH_PROMPT_V2", raising=False)
-    monkeypatch.setattr(
-        student_context_mod, "_compute_slice_progress", _fake_slice_progress
-    )
-    context = await student_context_mod.build_student_context(_FakeDB(), "u1")
-    assert "SCAFFOLDING:" not in context
-    assert "INTERVIEW MODE:" not in context
-
-
-@pytest.mark.asyncio
-async def test_build_student_context_always_includes_today_line(monkeypatch):
-    monkeypatch.delenv("COACH_PROMPT_V2", raising=False)
-    monkeypatch.setattr(
-        student_context_mod, "_compute_slice_progress", _fake_slice_progress
-    )
-    context = await student_context_mod.build_student_context(_FakeDB(), "u1")
-    assert "Today: " in context
-
-
-@pytest.mark.asyncio
-async def test_build_student_context_includes_today_line_when_v2_enabled(
-    monkeypatch,
-):
-    monkeypatch.setenv("COACH_PROMPT_V2", "1")
-    monkeypatch.setattr(
-        student_context_mod, "_compute_slice_progress", _fake_slice_progress
-    )
-    context = await student_context_mod.build_student_context(_FakeDB(), "u1")
-    assert "Today: " in context
-
-
-@pytest.mark.asyncio
-async def test_build_student_context_injects_computed_lines_when_v2_enabled(
-    monkeypatch,
-):
-    monkeypatch.setenv("COACH_PROMPT_V2", "1")
     monkeypatch.setattr(
         student_context_mod, "_compute_slice_progress", _fake_slice_progress
     )
     context = await student_context_mod.build_student_context(
         _FakeDB(interview_date="2026-03-01", current_pattern="graphs"), "u1"
     )
+    assert "Today: " in context
     assert "SCAFFOLDING: PROFICIENT" in context
     assert "INTERVIEW MODE:" in context

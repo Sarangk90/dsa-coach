@@ -19,26 +19,25 @@ from dsa_coach.web.data import (
     get_dashboard_data,
     normalize_tab,
 )
-from dsa_coach.web.matrix_tooltips import (
-    TOOLTIP_CSS,
-    event_cell_tooltip_html,
-    pattern_tooltip_html,
+from dsa_coach.web.matrix_view import (
+    _PALETTE_DARK as _PALETTE_DARK,
+)
+from dsa_coach.web.matrix_view import (
+    _PALETTE_LIGHT as _PALETTE_LIGHT,
+)
+from dsa_coach.web.matrix_view import (
+    _matrix_colgroup as _matrix_colgroup,
+)
+from dsa_coach.web.matrix_view import (
+    build_matrix_html,
+    fmt_short_date,
+    palette_for_theme,
 )
 from dsa_coach.web.notes import load_notes_index, render_pattern_note
 
 _NOTES_DIR = Path(__file__).resolve().parents[2] / "notes" / "Patterns"
 
-# Page configuration
-st.set_page_config(
-    page_title="Google L6 DSA Dashboard",
-    page_icon="🎯",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
-# Compact CSS to reduce padding and margins
-st.markdown(
-    """
+_DASHBOARD_CSS = """
 <style>
     /* Hide Streamlit header bar (Deploy button etc.) and pull content to top */
     [data-testid="stHeader"] { display: none !important; }
@@ -69,9 +68,18 @@ st.markdown(
     /* Reduce expander padding */
     [data-testid="stExpander"] { margin-bottom: 0.3rem; }
 </style>
-""",
-    unsafe_allow_html=True,
-)
+"""
+
+
+def configure_page() -> None:
+    """Apply Streamlit page config and compact CSS (called at runtime, not import)."""
+    st.set_page_config(
+        page_title="Google L6 DSA Dashboard",
+        page_icon="🎯",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
+    st.markdown(_DASHBOARD_CSS, unsafe_allow_html=True)
 
 
 _CARD_HEIGHT = 480
@@ -363,262 +371,15 @@ def _render_solve_row(problem: dict, key_prefix: str) -> None:
                 st.rerun()
 
 
-_CELL_GLYPH = {
-    "first": "🟩",
-    "review_pass": "🟦",
-    "review_fail": "🟧",
-}
-_STATUS_DOT = {
-    "overdue": "🔴",
-    "due_today": "🟠",
-    "ok": "🟢",
-    "todo": "⬜",
-}
-
-
-def _fmt_short_date(iso: str | None) -> str:
-    """Format an ISO date as 'Mon DD', or an em dash when absent."""
-    if not iso:
-        return "—"
-    try:
-        return date.fromisoformat(iso).strftime("%b %d")
-    except ValueError:
-        return iso
-
-
-# Light-theme palette (kept as the historical default). The dark variant below
-# mirrors every key so the HTML matrix stays readable on both Streamlit themes.
-_PALETTE_LIGHT = {
-    "solve": "#2a7a43",  # green  — first solves
-    "review": "#2563a8",  # blue   — review events
-    "planned": "#b07820",  # amber  — scheduled (◌)
-    "muted": "#ccc",  # zero / empty marker
-    "sep": "#aaa",  # the "/" between solve and review counts
-    "dim": "#888",  # secondary labels
-    "dim_date": "#666",  # solved-date text
-    "tag_fg": "#555",  # slice tag text
-    "totals_bg": "#f6f6f6",
-    "today_bg": "#fffbee",
-    "future_bg": "#f4f4ff",
-    "pat_bg": "#eef2f8",
-    "tag_bg": "#e8e8e8",
-    "border": "#eee",
-    "border_strong": "#ddd",
-}
-
-# Dark-theme palette. Backgrounds use translucent white so they tint the active
-# Streamlit dark background instead of painting opaque light blocks; accent text
-# is brightened so green/blue/amber stay legible on a dark surface.
-_PALETTE_DARK = {
-    "solve": "#5fcf80",
-    "review": "#6db3f2",
-    "planned": "#e0a44a",
-    "muted": "#5a5f6a",
-    "sep": "#6b7280",
-    "dim": "#9aa0aa",
-    "dim_date": "#9aa0aa",
-    "tag_fg": "#cfd3da",
-    "totals_bg": "rgba(255,255,255,0.04)",
-    "today_bg": "rgba(255,210,60,0.14)",
-    "future_bg": "rgba(110,140,255,0.12)",
-    "pat_bg": "rgba(255,255,255,0.07)",
-    "tag_bg": "rgba(255,255,255,0.10)",
-    "border": "rgba(255,255,255,0.10)",
-    "border_strong": "rgba(255,255,255,0.20)",
-}
-
-
 def _matrix_palette() -> dict[str, str]:
-    """Return the colour palette matching the active Streamlit theme.
-
-    Falls back to the light palette when the theme is unknown (e.g. outside a
-    running script context), preserving the original appearance.
-    """
+    """Return the colour palette matching the active Streamlit theme."""
     theme = getattr(getattr(st, "context", None), "theme", None)
     theme_type = getattr(theme, "type", None)
-    return _PALETTE_DARK if theme_type == "dark" else _PALETTE_LIGHT
-
-
-def _column_bg(d: str, today_key: str, pal: dict[str, str]) -> str:
-    """Return the column background tint for a given day.
-
-    Today and future columns get distinct tints so the whole column reads as a
-    vertical stripe; past days stay untinted. Returns a ``background:...;`` CSS
-    fragment (or an empty string for past days).
-    """
-    if d == today_key:
-        return f"background:{pal['today_bg']};"
-    if d > today_key:
-        return f"background:{pal['future_bg']};"
-    return ""
-
-
-def _totals_cell_html(d: str, stats: dict, today_key: str, pal: dict[str, str]) -> str:
-    """HTML for one day column in the totals row.
-
-    Past/today: green solve count / blue italic review count.
-    Future:     amber italic ◌N for planned reviews (or muted dot).
-
-    The today/future column tint takes precedence over the neutral totals
-    background so the highlighted column stays continuous through this row.
-    """
-    s = stats[d]
-    if d <= today_key:
-        parts = []
-        if s["solves"]:
-            parts.append(
-                f'<span style="color:{pal["solve"]};font-weight:bold">{s["solves"]}</span>'
-            )
-        if s["reviews"]:
-            parts.append(
-                f'<span style="color:{pal["review"]};font-style:italic">{s["reviews"]}</span>'
-            )
-        inner = (
-            f' <span style="color:{pal["sep"]}">/</span> '.join(parts)
-            if parts
-            else f'<span style="color:{pal["muted"]}">·</span>'
-        )
-    else:
-        if s["planned"]:
-            inner = f'<span style="color:{pal["planned"]};font-style:italic">◌{s["planned"]}</span>'
-        else:
-            inner = f'<span style="color:{pal["muted"]}">·</span>'
-    col_bg = _column_bg(d, today_key, pal) or f"background:{pal['totals_bg']};"
-    return (
-        f'<td style="text-align:center;font-size:0.8rem;padding:3px 4px;'
-        f'{col_bg}">{inner}</td>'
-    )
-
-
-def _matrix_colgroup(days: list[str]) -> str:
-    """Shared ``<colgroup>`` so the header and every pattern table align.
-
-    Under ``table-layout:fixed`` these widths are authoritative, so giving each
-    separate table the same colgroup keeps the day-columns lined up vertically.
-    The Problem column has no explicit width, so it flexes to fill the rest.
-    """
-    day_cols = '<col style="width:32px">' * len(days)
-    return (
-        "<colgroup>"
-        '<col style="width:22px">'  # status dot
-        '<col style="width:200px">'  # problem name (fixed; wraps via word-break)
-        '<col style="width:46px">'  # solved date
-        '<col style="width:46px">'  # due date
-        f"{day_cols}</colgroup>"
-    )
-
-
-def _pattern_summary_html(pat: dict, pal: dict[str, str]) -> str:
-    """Clickable ``<summary>`` bar: pattern name + done/total coverage badge.
-
-    Mirrors the old colspan section-header row, but as the disclosure control of
-    a ``<details>`` block so the whole pattern can be collapsed with one click.
-    """
-    done = pat.get("done", 0)
-    total = pat.get("total", 0)
-    ratio = done / total if total else 0.0
-    if total and done == total:
-        count_color = pal["solve"]
-    elif done == 0:
-        count_color = pal["dim"]
-    else:
-        count_color = pal["planned"]
-    filled = round(ratio * 5)
-    bar = "█" * filled + "░" * (5 - filled)
-    count_html = (
-        f'<span style="font-weight:600;color:{count_color};font-size:0.74rem;'
-        f'font-family:monospace;margin-left:8px">{bar} {done}/{total}</span>'
-    )
-    tooltip = pattern_tooltip_html(pat)
-    trigger_open = '<span class="dsa-tt">' if tooltip else ""
-    trigger_close = "</span>" if tooltip else ""
-    return (
-        f'<summary style="background:{pal["pat_bg"]};padding:4px 8px;cursor:pointer;'
-        f"font-weight:bold;font-size:0.84rem;border-bottom:1px solid {pal['border']};"
-        'list-style-position:inside;user-select:none">'
-        f"{trigger_open}{pat['pattern_name']}{count_html}{tooltip}{trigger_close}"
-        "</summary>"
-    )
-
-
-def _problem_row_html(
-    prob: dict,
-    days: list[str],
-    today_key: str,
-    pal: dict[str, str],
-    td: str,
-    day_w: str,
-    date_w: str,
-) -> str:
-    """Render one problem as a ``<tr>`` (status, name, dates, per-day cells)."""
-    dot = _STATUS_DOT.get(prob["status"], "⬜")
-    slice_num = prob.get("slice", 0)
-    slice_tag = (
-        f' <span style="display:inline;font-size:0.68rem;font-weight:600;'
-        f"background:{pal['tag_bg']};padding:1px 3px;border-radius:2px;"
-        f'font-family:monospace;color:{pal["tag_fg"]}">S{slice_num}</span>'
-        if slice_num
-        else ""
-    )
-    solved = _fmt_short_date(prob.get("first_solved"))
-    next_rev = _fmt_short_date(prob.get("next_review_date"))
-    next_rev_key = prob.get("next_review_date")
-    lc_url = prob.get("leetcode_url", "")
-    if lc_url:
-        name_html = (
-            f'<a href="{lc_url}" target="_blank" rel="noopener noreferrer" '
-            f'style="color:inherit;text-decoration:none;" '
-            f"onmouseover=\"this.style.textDecoration='underline'\" "
-            f"onmouseout=\"this.style.textDecoration='none'\">"
-            f"{prob['name']}</a>"
-        )
-    else:
-        name_html = prob["name"]
-
-    day_tds: list[str] = []
-    for d in days:
-        col_bg = _column_bg(d, today_key, pal)
-        if d in prob["cells"]:
-            glyph = _CELL_GLYPH.get(prob["cells"][d], "")
-            event = prob.get("cell_events", {}).get(d)
-            cell_inner = (
-                f'<span class="dsa-tt">{glyph}'
-                f"{event_cell_tooltip_html(event, prob.get('mistakes', []))}</span>"
-                if event
-                else glyph
-            )
-            day_tds.append(
-                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.88rem">{cell_inner}</td>'
-            )
-        elif next_rev_key and d == next_rev_key:
-            day_tds.append(
-                f'<td style="{td}{day_w}{col_bg}text-align:center;font-size:0.9rem;color:{pal["planned"]}">◌</td>'
-            )
-        else:
-            day_tds.append(f'<td style="{td}{day_w}{col_bg}"></td>')
-
-    return (
-        "<tr>"
-        f'<td style="{td}text-align:center">{dot}</td>'
-        f'<td style="{td}font-size:0.8rem;word-break:break-word">{name_html}{slice_tag}</td>'
-        f'<td style="{td}{date_w}text-align:center;font-size:0.74rem;color:{pal["dim_date"]}">{solved}</td>'
-        f'<td style="{td}{date_w}text-align:center;font-size:0.74rem;color:{pal["review"]}">{next_rev}</td>'
-        + "".join(day_tds)
-        + "</tr>"
-    )
+    return palette_for_theme(theme_type)
 
 
 def render_practice_matrix(data: dict):
-    """Render the problem × day grid, one collapsible block per pattern.
-
-    - Each pattern is a ``<details open>`` block whose ``<summary>`` header can
-      be clicked to collapse/expand it (handy for hiding patterns you're not
-      focusing on). All blocks share a ``<colgroup>`` so columns stay aligned.
-    - **Next Review** column: spaced-rep due date per problem (blue text).
-    - **◌** in the exact future day column where the next review lands (amber).
-    - **Totals row** (below headers): per-day velocity split by colour —
-        🟢 green = new solves, 🔵 blue italic = reviews, amber ◌N = planned.
-    """
+    """Render the problem × day grid, one collapsible block per pattern."""
     matrix = data.get("matrix", {"days": [], "patterns": []})
     days = matrix["days"]
     patterns = matrix["patterns"]
@@ -628,105 +389,11 @@ def render_practice_matrix(data: dict):
 
     today_key = date.today().isoformat()
     pal = _matrix_palette()
+    markup = build_matrix_html(days, patterns, today_key=today_key, pal=pal)
 
-    # --- Per-day breakdown: solves, reviews, planned ---
-    daily_stats: dict[str, dict[str, int]] = {
-        d: {"solves": 0, "reviews": 0, "planned": 0} for d in days
-    }
-    for pat in patterns:
-        for prob in pat["problems"]:
-            for d, event in prob["cells"].items():
-                if d in daily_stats:
-                    if event == "first":
-                        daily_stats[d]["solves"] += 1
-                    else:
-                        daily_stats[d]["reviews"] += 1
-            nrd = prob.get("next_review_date")
-            if nrd and nrd in daily_stats:
-                daily_stats[nrd]["planned"] += 1
-
-    # Shared CSS snippets
-    _TD = f"padding:2px 4px;border-bottom:1px solid {pal['border']};vertical-align:middle;"  # noqa: N806
-    _TH = f"padding:3px 4px;border-bottom:2px solid {pal['border_strong']};text-align:center;font-size:0.76rem;white-space:nowrap;"  # noqa: N806
-    _DAY_W = "width:32px;"  # noqa: N806
-    _DATE_W = "width:46px;"  # noqa: N806
-
-    colgroup = _matrix_colgroup(days)
-    table_open = (
-        '<table style="border-collapse:collapse;width:100%;'
-        'table-layout:fixed;font-family:inherit">'
-    )
-
-    # ── Header table (day labels + daily totals) — stays visible above the
-    #    collapsible pattern blocks and shares their colgroup for alignment. ──
-    header_ths = [
-        f'<th style="{_TH}width:22px"></th>',
-        f'<th style="{_TH}text-align:left">Problem</th>',
-        f'<th style="{_TH}">Solved</th>',
-        f'<th style="{_TH}">Due</th>',
-    ]
-    for d in days:
-        dd = d[8:10]
-        bg = _column_bg(d, today_key, pal)
-        if d == today_key:
-            label = f"<b>{dd}</b>"
-        elif d > today_key:
-            label = f"<i>{dd}</i>"
-        else:
-            label = dd
-        header_ths.append(f'<th style="{_TH}{_DAY_W}{bg}">{label}</th>')
-    header_row = "<tr>" + "".join(header_ths) + "</tr>"
-
-    totals_tds = [
-        f'<td style="{_TD}"></td>',
-        f'<td style="{_TD}font-size:0.76rem;color:{pal["dim"]};font-style:italic">Daily totals</td>',
-        f'<td style="{_TD}"></td>',
-        f'<td style="{_TD}font-size:0.72rem;text-align:center;color:{pal["dim"]}">'
-        f'<b style="color:{pal["solve"]}">S</b> / <i style="color:{pal["review"]}">R</i></td>',
-    ]
-    for d in days:
-        totals_tds.append(_totals_cell_html(d, daily_stats, today_key, pal))
-    totals_row = (
-        f'<tr style="border-bottom:2px solid {pal["border_strong"]}">'
-        + "".join(totals_tds)
-        + "</tr>"
-    )
-    header_table = (
-        table_open + colgroup + "<thead>" + header_row + totals_row + "</thead></table>"
-    )
-
-    # ── One collapsible <details> per pattern (expanded by default) ──────────
-    pattern_blocks: list[str] = []
-    for pat in patterns:
-        rows = "".join(
-            _problem_row_html(prob, days, today_key, pal, _TD, _DAY_W, _DATE_W)
-            for prob in pat["problems"]
-        )
-        pattern_blocks.append(
-            '<details open style="margin:0">'
-            + _pattern_summary_html(pat, pal)
-            + table_open
-            + colgroup
-            + "<tbody>"
-            + rows
-            + "</tbody></table>"
-            + "</details>"
-        )
-
-    # Min width keeps columns from crushing; the wrapper scrolls horizontally
-    # as one unit so the header and every pattern table stay aligned. Matches
-    # the fixed colgroup widths: 22 (status) + 200 (problem) + 46 + 46 + 32/day.
-    min_w = 314 + 32 * len(days)
-    matrix_html = (
-        '<div style="overflow-x:auto;margin-top:0.5rem">'
-        f'<div style="min-width:{min_w}px">'
-        + header_table
-        + "".join(pattern_blocks)
-        + "</div></div>"
-    )
-    st.markdown(TOOLTIP_CSS + matrix_html, unsafe_allow_html=True)
+    st.markdown(markup, unsafe_allow_html=True)
     st.caption(
-        f"Columns: {_fmt_short_date(days[0])} → {_fmt_short_date(days[-1])} "
+        f"Columns: {fmt_short_date(days[0])} → {fmt_short_date(days[-1])} "
         f"(shaded bold = today · shaded italic = future 7 days). "
         f"Click a pattern header to collapse/expand it. "
         f"Totals row: "
@@ -782,6 +449,7 @@ def render_matrix_header(data: dict) -> None:
         )
         if picked and (current is None or picked.isoformat() != current):
             db.set_interview_date("default", picked.isoformat())
+            st.rerun()
 
 
 def render_matrix_tab(data: dict):
@@ -819,6 +487,8 @@ def main():
     server-controllable selection), so we use ``st.segmented_control`` and
     render the matching view ourselves.
     """
+    configure_page()
+
     if "active_tab" not in st.session_state:
         st.session_state.active_tab = normalize_tab(
             st.query_params.get("tab"), _TAB_LABELS
@@ -866,66 +536,6 @@ def main():
         render_command_center(data)
 
 
-def render_compact_stats(data: dict):
-    """Render compact stats row at the top."""
-    cols = st.columns(6)
-
-    # Foundation
-    with cols[0]:
-        st.metric("Foundation", f"{data['foundation']['completed']} done")
-
-    # Slice progress
-    total = data["total_slice_problems"]
-    done = data["total_slice_completed"]
-    pct = int(done / total * 100) if total > 0 else 0
-    with cols[1]:
-        st.metric("Slices", f"{done}/{total}", delta=f"{pct}%")
-
-    # Readiness status
-    with cols[2]:
-        if data["slices"][0]["completed"] == data["slices"][0]["total"]:
-            readiness = (
-                "85%"
-                if data["slices"][1]["completed"] == data["slices"][1]["total"]
-                else "70%"
-            )
-        else:
-            readiness = f"{pct}%"
-        st.metric("Readiness", readiness)
-
-    # Velocity
-    with cols[3]:
-        st.metric("Pace", f"{data['velocity']['avg_per_week']}/wk")
-
-    # Due reviews
-    with cols[4]:
-        due_count = len(data["due_reviews"])
-        st.metric("Due", due_count, delta="⚠️" if due_count > 5 else None)
-
-    # Streak
-    with cols[5]:
-        st.metric("Streak", f"{data['streak']}d")
-
-
-def render_slice_progress_compact(data: dict):
-    """Render compact slice progress as single row."""
-    cols = st.columns(3)
-    slice_colors = ["🟢", "🔵", "🟣"]
-
-    for i, (col, slice_data) in enumerate(zip(cols, data["slices"], strict=True)):
-        with col:
-            pct = (
-                slice_data["completed"] / slice_data["total"]
-                if slice_data["total"] > 0
-                else 0
-            )
-            label = f"{slice_colors[i]} S{slice_data['slice']}: {slice_data['name']}"
-            st.progress(
-                pct,
-                text=f"{label} — {slice_data['completed']}/{slice_data['total']} ({slice_data['readiness_pct']}% ready)",
-            )
-
-
 def render_pattern_table_compact(data: dict):
     """Render compact pattern progress table."""
     st.markdown("**Patterns**")
@@ -959,24 +569,6 @@ def render_pattern_table_compact(data: dict):
         st.caption(f"⚠️ Gaps: {', '.join(p['pattern_name'] for p in critical_gaps)}")
 
 
-def render_due_reviews_compact(data: dict):
-    """Render compact due reviews."""
-    st.markdown("**Due Reviews**")
-
-    due = data["due_reviews"]
-    if not due:
-        st.success("None due!")
-        return
-
-    # Show as compact list
-    for review in due[:6]:
-        name = review["quest_id"].replace("_", " ").title()[:25]
-        st.caption(f"• {name} ({review['days_since']}d)")
-
-    if len(due) > 6:
-        st.caption(f"...+{len(due) - 6} more")
-
-
 def render_activity_compact(data: dict):
     """Render compact activity heatmap."""
     st.markdown("**Activity (6 weeks)**")
@@ -986,12 +578,12 @@ def render_activity_compact(data: dict):
         st.info("No data yet")
         return
 
-    # Build heatmap
-    calendar_weeks: dict[int, dict[str, int]] = {}
+    # Build heatmap keyed by (iso_year, iso_week) so year boundaries sort in order
+    calendar_weeks: dict[tuple[int, int], dict[str, int]] = {}
     for entry in calendar_data:
-        week = entry["iso_week"]
-        if week not in calendar_weeks:
-            calendar_weeks[week] = {
+        week_key = (entry.get("iso_year", 0), entry["iso_week"])
+        if week_key not in calendar_weeks:
+            calendar_weeks[week_key] = {
                 "Mon": 0,
                 "Tue": 0,
                 "Wed": 0,
@@ -1000,14 +592,12 @@ def render_activity_compact(data: dict):
                 "Sat": 0,
                 "Sun": 0,
             }
-        calendar_weeks[week][entry["weekday"]] = entry["count"]
+        calendar_weeks[week_key][entry["weekday"]] = entry["count"]
 
-    week_labels = [f"W{w}" for w in sorted(calendar_weeks.keys())]
+    sorted_keys = sorted(calendar_weeks.keys())
+    week_labels = [f"W{week}" for _, week in sorted_keys]
     days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    z_data = [
-        [calendar_weeks[w].get(day, 0) for w in sorted(calendar_weeks.keys())]
-        for day in days
-    ]
+    z_data = [[calendar_weeks[k].get(day, 0) for k in sorted_keys] for day in days]
 
     # Anchor the scale at 0 so empty days render light (not a misleading solid
     # green block when there has been no recent activity).
@@ -1029,7 +619,7 @@ def render_activity_compact(data: dict):
                 [1, "#216e39"],
             ],
             showscale=False,
-            hovertemplate="%{y} W%{x}: %{z}<extra></extra>",
+            hovertemplate="%{y} %{x}: %{z}<extra></extra>",
         )
     )
     fig.update_layout(
@@ -1050,69 +640,6 @@ def render_activity_compact(data: dict):
         best = data["velocity"]["power_day"]
         suffix = f" | Best day: {best}" if best else ""
         st.caption(f"Est. {weeks_est} weeks @ current pace{suffix}")
-
-
-def render_problem_table(data: dict):
-    """Render the filterable problem table with inline filters."""
-    problems = data["problems"]
-
-    # Inline filters
-    col1, col2, col3, col4 = st.columns([1, 1, 1, 2])
-    with col1:
-        slice_filter = st.selectbox(
-            "Slice",
-            ["All", "S1", "S2", "S3", "Foundation"],
-            key="slice_f",
-            label_visibility="collapsed",
-        )
-    with col2:
-        pattern_ids = ["All"] + list({p["pattern_id"] for p in data["patterns"]})
-        pattern_filter = st.selectbox(
-            "Pattern", pattern_ids, key="pattern_f", label_visibility="collapsed"
-        )
-    with col3:
-        status_filter = st.selectbox(
-            "Status",
-            ["All", "Done", "Todo"],
-            key="status_f",
-            label_visibility="collapsed",
-        )
-
-    # Apply filters
-    if slice_filter == "S1":
-        problems = [p for p in problems if p["slice"] == 1]
-    elif slice_filter == "S2":
-        problems = [p for p in problems if p["slice"] == 2]
-    elif slice_filter == "S3":
-        problems = [p for p in problems if p["slice"] == 3]
-    elif slice_filter == "Foundation":
-        problems = [p for p in problems if p["slice"] == 0]
-
-    if pattern_filter != "All":
-        problems = [p for p in problems if p["pattern_id"] == pattern_filter]
-
-    if status_filter != "All":
-        problems = [p for p in problems if p["status"] == status_filter]
-
-    # Compact table
-    table_data = []
-    for i, p in enumerate(problems, 1):
-        icon = "✅" if p["status"] == "Done" else "⬜"
-        table_data.append(
-            {
-                "#": i,
-                "Problem": p["problem_name"],
-                "Pattern": p["pattern_name"][:12],
-                "S": p["slice"] if p["slice"] > 0 else "-",
-                "D": p["difficulty"][0].upper(),
-                "": icon,
-            }
-        )
-
-    if table_data:
-        st.dataframe(table_data, use_container_width=True, hide_index=True, height=300)
-    else:
-        st.info("No problems match filters")
 
 
 if __name__ == "__main__":

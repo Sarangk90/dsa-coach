@@ -15,7 +15,9 @@ from .models import ConceptUnderstanding
 class LearningMixin:
     """Mixin providing concept understanding, mistakes, daily logs, milestones, and teaching history operations."""
 
-    conn: aiosqlite.Connection
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        raise NotImplementedError
 
     # ==================== Concept Understanding Operations ====================
 
@@ -40,6 +42,19 @@ class LearningMixin:
         async with self.conn.execute(
             "SELECT * FROM concept_understanding WHERE user_id = ? AND pattern_id = ?",
             (user_id, pattern_id),
+        ) as cursor:
+            async for row in cursor:
+                concepts.append(self._row_to_concept_understanding(row))
+        return concepts
+
+    async def get_all_concepts(
+        self, user_id: str = "default"
+    ) -> list[ConceptUnderstanding]:
+        """Get all concept understanding records for a user in a single query."""
+        concepts = []
+        async with self.conn.execute(
+            "SELECT * FROM concept_understanding WHERE user_id = ?",
+            (user_id,),
         ) as cursor:
             async for row in cursor:
                 concepts.append(self._row_to_concept_understanding(row))
@@ -99,28 +114,39 @@ class LearningMixin:
         description: str,
         lesson_learned: str | None = None,
     ) -> str:
-        """Add a mistake, incrementing recurrence if same type exists for pattern."""
-        # Check for existing mistake of same type for this pattern
+        """Add a mistake, incrementing recurrence if same (quest_id, mistake_type) exists.
+
+        Matches the ``idx_mistakes_unique`` schema constraint on
+        ``(user_id, quest_id, mistake_type)`` so different problems in the same
+        pattern each keep their own description and lesson learned, while
+        ``get_recurring_mistake_types`` aggregates recurrence across the pattern.
+        """
+        now = datetime.now().isoformat()
         async with self.conn.execute(
             """
-            SELECT id, recurrence_count FROM mistakes
-            WHERE user_id = ? AND pattern_id = ? AND mistake_type = ?
-            ORDER BY logged_at DESC LIMIT 1
+            SELECT id FROM mistakes
+            WHERE user_id = ? AND quest_id = ? AND mistake_type = ?
+            LIMIT 1
             """,
-            (user_id, pattern_id, mistake_type),
+            (user_id, quest_id, mistake_type),
         ) as cursor:
             row = await cursor.fetchone()
 
         if row:
-            # Increment recurrence count
             await self.conn.execute(
-                "UPDATE mistakes SET recurrence_count = recurrence_count + 1 WHERE id = ?",
-                (row["id"],),
+                """
+                UPDATE mistakes
+                SET recurrence_count = recurrence_count + 1,
+                    description = ?,
+                    lesson_learned = COALESCE(?, lesson_learned),
+                    logged_at = ?
+                WHERE id = ?
+                """,
+                (description, lesson_learned, now, row["id"]),
             )
             await self.conn.commit()
             return str(row["id"])
 
-        # Create new mistake
         mistake_id = str(uuid.uuid4())
         await self.conn.execute(
             """
@@ -135,7 +161,7 @@ class LearningMixin:
                 mistake_type,
                 description,
                 lesson_learned,
-                datetime.now().isoformat(),
+                now,
             ),
         )
         await self.conn.commit()
@@ -177,19 +203,36 @@ class LearningMixin:
             (user_id, pattern_id),
         ) as cursor:
             async for row in cursor:
-                mistakes.append(
-                    {
-                        "id": row["id"],
-                        "quest_id": row["quest_id"],
-                        "pattern_id": row["pattern_id"],
-                        "mistake_type": row["mistake_type"],
-                        "description": row["description"],
-                        "lesson_learned": row["lesson_learned"],
-                        "logged_at": row["logged_at"],
-                        "recurrence_count": row["recurrence_count"],
-                    }
-                )
+                mistakes.append(self._row_to_mistake_dict(row))
         return mistakes
+
+    async def get_all_mistakes(self, user_id: str = "default") -> list[dict]:
+        """Get all mistakes for a user in a single query, ordered by recurrence desc."""
+        mistakes = []
+        async with self.conn.execute(
+            """
+            SELECT * FROM mistakes WHERE user_id = ?
+            ORDER BY recurrence_count DESC, logged_at DESC
+            """,
+            (user_id,),
+        ) as cursor:
+            async for row in cursor:
+                mistakes.append(self._row_to_mistake_dict(row))
+        return mistakes
+
+    @staticmethod
+    def _row_to_mistake_dict(row: aiosqlite.Row) -> dict:
+        """Convert a mistakes row to the standard dict shape."""
+        return {
+            "id": row["id"],
+            "quest_id": row["quest_id"],
+            "pattern_id": row["pattern_id"],
+            "mistake_type": row["mistake_type"],
+            "description": row["description"],
+            "lesson_learned": row["lesson_learned"],
+            "logged_at": row["logged_at"],
+            "recurrence_count": row["recurrence_count"],
+        }
 
     async def get_recurring_mistake_types(self, user_id: str) -> list[dict]:
         """Get mistake types that occur 2+ times."""
@@ -306,11 +349,12 @@ class LearningMixin:
         pattern_id: str | None = None,
         quest_id: str | None = None,
     ) -> str:
-        """Add a milestone achievement."""
+        """Add a milestone achievement (idempotent on duplicate milestone)."""
         milestone_id = str(uuid.uuid4())
-        await self.conn.execute(
+        cursor = await self.conn.execute(
             """
-            INSERT INTO milestones (id, user_id, milestone_type, pattern_id, quest_id, description, achieved_at)
+            INSERT OR IGNORE INTO milestones
+                (id, user_id, milestone_type, pattern_id, quest_id, description, achieved_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
@@ -324,6 +368,20 @@ class LearningMixin:
             ),
         )
         await self.conn.commit()
+        if cursor.rowcount == 0:
+            async with self.conn.execute(
+                """
+                SELECT id FROM milestones
+                WHERE user_id = ?
+                  AND milestone_type = ?
+                  AND COALESCE(pattern_id, '') = COALESCE(?, '')
+                  AND COALESCE(quest_id, '') = COALESCE(?, '')
+                """,
+                (user_id, milestone_type, pattern_id, quest_id),
+            ) as existing:
+                row = await existing.fetchone()
+                if row:
+                    return str(row["id"])
         return milestone_id
 
     async def get_recent_milestones(self, user_id: str, days: int = 7) -> list[dict]:

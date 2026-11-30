@@ -79,54 +79,33 @@ async def test_apply_workflow_hook_ignores_failed_or_empty_results():
 
 
 @pytest.mark.asyncio
-async def test_post_tool_hook_updates_workflow_and_persists_metadata():
+async def test_persist_workflow_state_preserves_existing_metadata_and_targets_active_session():
+    """Workflow persistence must merge metadata (preserving active_curriculum_mode)
+    and update the active session rather than clobbering a different latest session."""
     db = FakeDB()
+    db.session = SimpleNamespace(id="latest", metadata={"should_stay_untouched": True})
     agent = SDKCoachAgent(db=db)
 
-    hook = await agent._create_post_tool_hook()
+    active: Any = SimpleNamespace(
+        id="resumed", metadata={"active_curriculum_mode": "neetcode_150"}
+    )
+    agent.session._current_session = active  # noqa: SLF001
 
-    await hook(
-        {
-            "tool_name": "start_quest",
-            "tool_response": {"content": {"quest_id": "q2", "pattern_id": "trees"}},
-        },
-        "t1",
-        cast(Any, None),  # HookContext is not used in implementation
+    await agent._apply_workflow_hook(
+        "start_quest",
+        ToolResult(success=True, data={"quest_id": "q9", "pattern_id": "graphs"}),
     )
 
-    assert agent.workflow.state.mode == SessionMode.PRACTICING
-    assert agent.workflow.state.current_quest == "q2"
-    assert db.updated_sessions
-    assert db.updated_sessions[-1]["mode"] == SessionMode.PRACTICING.value
+    assert active.metadata["active_curriculum_mode"] == "neetcode_150"
+    assert active.metadata["mode"] == SessionMode.PRACTICING.value
+    assert active.metadata["current_quest"] == "q9"
+    # Latest session was untouched because active session was targeted.
+    assert db.session.metadata == {"should_stay_untouched": True}
 
-
-@pytest.mark.asyncio
-async def test_post_tool_hook_handles_json_string_and_bad_json():
-    db = FakeDB()
-    agent = SDKCoachAgent(db=db)
-    hook = await agent._create_post_tool_hook()
-
-    await hook(
-        {
-            "tool_name": "diagnose_understanding",
-            "tool_response": {
-                "content": '{"pattern_id":"graphs"}',
-            },
-        },
-        "t2",
-        cast(Any, None),
-    )
-    assert agent.workflow.state.mode == SessionMode.LEARNING
-    assert agent.workflow.state.current_pattern == "graphs"
-
-    # Bad JSON should not crash or alter state unexpectedly.
-    await hook(
-        {
-            "tool_name": "start_quest",
-            "tool_response": {"content": "{bad json"},
-        },
-        "t3",
-        cast(Any, None),
-    )
-    # State remains whatever was last valid transition.
-    assert agent.workflow.state.mode == SessionMode.LEARNING
+    # sync_workflow_from_session restores workflow state from the resumed session.
+    agent.workflow.complete_quest()
+    assert agent.workflow.state.mode == SessionMode.GREETING
+    agent.sync_workflow_from_session()
+    restored_mode = cast(SessionMode, agent.workflow.state.mode)
+    assert restored_mode == SessionMode.PRACTICING
+    assert agent.workflow.state.current_quest == "q9"

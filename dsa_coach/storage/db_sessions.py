@@ -14,7 +14,9 @@ from .models import Message, Session
 class SessionMixin:
     """Mixin providing session and message CRUD operations."""
 
-    conn: aiosqlite.Connection
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        raise NotImplementedError
 
     async def create_session(
         self,
@@ -216,13 +218,20 @@ class SessionMixin:
         self, session_id: str, limit: int | None = None
     ) -> list[Message]:
         """Get messages for a session, ordered by creation time."""
-        query = "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at"
-        if limit:
-            query += f" DESC LIMIT {limit}"
-            query = f"SELECT * FROM ({query}) ORDER BY created_at"
+        params: list[object] = [session_id]
+        if limit is not None:
+            query = (
+                "SELECT * FROM ("
+                "SELECT * FROM messages WHERE session_id = ? "
+                "ORDER BY created_at DESC LIMIT ?"
+                ") ORDER BY created_at"
+            )
+            params.append(limit)
+        else:
+            query = "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at"
 
         messages = []
-        async with self.conn.execute(query, (session_id,)) as cursor:
+        async with self.conn.execute(query, params) as cursor:
             async for row in cursor:
                 # Handle thinking columns (may not exist in older DBs)
                 thinking = None

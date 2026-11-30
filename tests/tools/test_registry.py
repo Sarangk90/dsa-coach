@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 import pytest
 
@@ -125,5 +126,36 @@ async def test_registry_conversion_formats_respect_category_filter():
 
         assert all(t["name"] != name for t in anthropic_consolidated)
         assert all(t["function"]["name"] != name for t in openai_consolidated)
+    finally:
+        _TOOL_REGISTRY.pop(name, None)
+
+
+def test_tool_schema_omits_user_id_extracts_param_docs_and_literal_enum():
+    """Runtime-injected user_id must not leak into tool schemas; Literal emits enum;
+    :param ...: docstrings populate parameter descriptions."""
+    name = f"test_schema_rich_{uuid.uuid4().hex[:8]}"
+
+    @tool(name=name, description="rich schema tool", category="test")
+    async def rich_tool(
+        db,
+        action: Literal["create", "read"],
+        user_id: str = "default",
+    ):
+        """
+        Rich tool.
+
+        :param action: Which operation to perform
+        """
+        return {"action": action, "user_id": user_id}
+
+    try:
+        registered = ToolRegistry().get_tool(name)
+        assert registered is not None
+        props = registered.parameters_schema["properties"]
+        assert "db" not in props
+        assert "user_id" not in props
+        assert props["action"]["type"] == "string"
+        assert props["action"]["enum"] == ["create", "read"]
+        assert props["action"]["description"] == "Which operation to perform"
     finally:
         _TOOL_REGISTRY.pop(name, None)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
+
 from dsa_coach.storage.models import PatternProgress, QuestCompletion
 from dsa_coach.storage.sync import SyncDatabase
 
@@ -186,3 +188,16 @@ def test_sync_database_record_solve_and_review_result(tmp_path):
         # An unresolved quest id has nothing to solve or review.
         assert db.record_solve("u1", "not_a_real_quest") is None
         assert db.record_review_result("u1", "not_a_real_quest") is None
+
+
+@pytest.mark.asyncio
+async def test_sync_database_works_inside_running_event_loop(tmp_path):
+    """SyncDatabase must not crash with RuntimeError when entered from a thread
+    that already has a running asyncio loop (e.g. async web server / Tornado)."""
+    db_path = tmp_path / "sync_in_async.db"
+
+    with SyncDatabase(db_path) as db:
+        profile = db.get_or_create_profile("u_async")
+        assert profile.id == "u_async"
+        assert db.get_all_mistakes("u_async") == []
+        assert db.get_all_concepts("u_async") == []

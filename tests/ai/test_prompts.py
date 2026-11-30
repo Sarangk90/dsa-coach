@@ -196,8 +196,6 @@ def test_context_usage_guidance_lives_in_static_system_prompt():
     assert "HOW TO USE THIS STUDENT CONTEXT" in prompts.COACH_AGENT_SYSTEM_PROMPT
     assert "<context_usage>" in prompts.COACH_AGENT_SYSTEM_PROMPT
     assert "</context_usage>" in prompts.COACH_AGENT_SYSTEM_PROMPT
-    # Spot-check a couple of the sub-sections survived the move intact.
-    assert "<scaffolding_guide>" in prompts.COACH_AGENT_SYSTEM_PROMPT
     assert "<red_flag_recovery>" in prompts.COACH_AGENT_SYSTEM_PROMPT
 
 
@@ -212,17 +210,6 @@ def test_system_prompt_has_tool_call_discipline_guardrail():
     lowered = prompts.COACH_AGENT_SYSTEM_PROMPT.lower()
     assert "never tell the student" in lowered
     assert "call the tool first" in lowered
-
-
-def test_interview_timeline_slice_focus_guidance_preserved_after_dedup():
-    """The deleted <google_l6_prep> mini-table carried slice-focus guidance
-    ("Slice 1 + 2", "Slice 1 only") not present in <interview_timeline>. That
-    guidance must survive the merge, not just the mini-table's deletion."""
-    assert "Slice 1 + 2" in prompts.COACH_AGENT_SYSTEM_PROMPT
-    assert "Slice 1 only" in prompts.COACH_AGENT_SYSTEM_PROMPT
-    # The duplicate mini-table itself is gone; only one timeline table remains.
-    assert "Interview Timeline Adjustments" not in prompts.COACH_AGENT_SYSTEM_PROMPT
-    assert prompts.COACH_AGENT_SYSTEM_PROMPT.count("<interview_timeline>") == 1
 
 
 def test_get_agent_system_prompt_prioritizes_student_context_then_dashboard():
@@ -305,3 +292,35 @@ def test_get_agent_system_blocks_content_matches_flat_prompt():
     flat = prompts.get_agent_system_prompt(**kwargs)
 
     assert "\n\n".join(b["text"] for b in blocks) == flat
+
+
+def test_format_activity_reads_db_get_weekly_activity_keys():
+    """Regression: db.get_weekly_activity returns 'time_mins' and 'patterns'."""
+    formatted = prompts._format_activity(  # noqa: SLF001
+        {
+            "sessions": 3,
+            "problems_solved": 5,
+            "time_mins": 95,
+            "patterns": ["graphs", "sliding_window"],
+        }
+    )
+    assert "Problems: 5" in formatted
+    assert "Time: 1h 35m" in formatted
+    assert "Graphs, Sliding Window" in formatted
+
+
+def test_fallback_dashboard_context_reads_member_since_key():
+    """Regression: get_dashboard returns profile['member_since'], not 'created_at'."""
+    prompt = prompts.get_agent_system_prompt(
+        dashboard_state={
+            "profile": {
+                "name": "Ada",
+                "quests_completed": 4,
+                "member_since": "2026-03-15T09:00:00",
+            },
+            "current_quest": None,
+            "alerts": [],
+        },
+        student_context=None,
+    )
+    assert "Member Since: 2026-03-15" in prompt

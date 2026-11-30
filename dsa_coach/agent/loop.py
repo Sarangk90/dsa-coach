@@ -16,12 +16,10 @@ from ..storage.migrations import check_migration_needed, migrate_from_json
 from .sdk_agent import SDKCoachAgent
 from .terminal import TerminalUI, format_time_ago
 
-# Exit commands
+# Exit & navigation commands
 EXIT_COMMANDS = {"quit", "exit", "bye", "q"}
 HELP_COMMANDS = {"help", "?", "h"}
-STATUS_COMMANDS = {"status", "progress", "me"}
 DASHBOARD_COMMANDS = {"dashboard", "dash", "d"}
-PATTERN_COMMANDS = {"patterns", "list"}
 RESUME_COMMANDS = {"resume", "/resume"}
 
 
@@ -111,7 +109,7 @@ async def run_agent_loop(db_path: Path | None = None) -> None:
                     continue
 
                 # Handle /resume command
-                if command.lstrip("/") == "resume":
+                if command in RESUME_COMMANDS:
                     # Get current session ID to exclude from list
                     current_session_id = None
                     if agent.session.session:
@@ -143,7 +141,9 @@ async def run_agent_loop(db_path: Path | None = None) -> None:
                         ui.render_error("Failed to resume session.")
                         continue
 
-                    # CRITICAL: Refresh agent context after resume
+                    # Restore workflow state & refresh agent context after resume
+                    if hasattr(agent, "sync_workflow_from_session"):
+                        agent.sync_workflow_from_session()
                     await agent._refresh_student_context()
                     await agent._refresh_dashboard()
 
@@ -208,7 +208,10 @@ async def run_agent_loop(db_path: Path | None = None) -> None:
 
     finally:
         if agent:
-            await agent._mcp.close()
+            if hasattr(agent, "close"):
+                await agent.close()
+            else:
+                await agent._mcp.close()
         await db.close()
         flush_tracing()  # No-op unless Langfuse tracing is configured
 

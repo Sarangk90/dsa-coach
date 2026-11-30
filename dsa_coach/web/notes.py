@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import streamlit as st  # noqa: F401
+import streamlit as st
 
 # ── callout style map ─────────────────────────────────────────────────────────
 _CALLOUT_STYLES: dict[str, tuple[str, str, str]] = {

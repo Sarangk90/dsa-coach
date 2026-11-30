@@ -6,11 +6,10 @@ needed by the Streamlit dashboard.
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import date, timedelta
 
+from dsa_coach.curriculum import get_curriculum_data
 from dsa_coach.domain.readiness import (
     classify_review_urgency,
     compute_readiness,
@@ -18,6 +17,9 @@ from dsa_coach.domain.readiness import (
 )
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.storage.sync import SyncDatabase
+from dsa_coach.web.matrix_data import (
+    get_practice_matrix,
+)
 
 # Dashboard viewing lens: maps a human label to the curriculum mode it filters
 # to. ``None`` means the full union (fast_track + neetcode_150). The dashboard
@@ -31,10 +33,8 @@ CURRICULUM_SOURCE_MODES: dict[str, str | None] = {
 
 
 def load_quests_json() -> dict:
-    """Load quests.json data."""
-    quests_path = Path(__file__).parent.parent.parent / "quests.json"
-    with quests_path.open() as f:
-        return json.load(f)
+    """Load quests.json data via the cached curriculum loader."""
+    return get_curriculum_data()
 
 
 def load_slice_problem_ids() -> dict[str, set[str]]:
@@ -135,12 +135,19 @@ def _source_quest_ids(source: str | None) -> set[str] | None:
     return {p["problem_id"] for p in load_all_problems(source)}
 
 
-def get_foundation_progress(db: SyncDatabase, user_id: str = "default") -> dict:
+def get_foundation_progress(
+    db: SyncDatabase,
+    user_id: str = "default",
+    *,
+    completions: list[QuestCompletion] | None = None,
+) -> dict:
     """Get progress on foundation (non-slice) problems.
 
     Foundation problems are those completed that don't have slice tags.
     """
-    completed = db.get_completed_quests(user_id)
+    completed = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
     slice_ids = set()
     for s in load_slice_problem_ids().values():
         slice_ids.update(s)
@@ -157,9 +164,17 @@ def get_foundation_progress(db: SyncDatabase, user_id: str = "default") -> dict:
     }
 
 
-def get_slice_progress(db: SyncDatabase, user_id: str = "default") -> list[dict]:
+def get_slice_progress(
+    db: SyncDatabase,
+    user_id: str = "default",
+    *,
+    completions: list[QuestCompletion] | None = None,
+) -> list[dict]:
     """Calculate progress for each slice (1, 2, 3)."""
-    completed_ids = {c.quest_id for c in db.get_completed_quests(user_id)}
+    completed = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
+    completed_ids = {c.quest_id for c in completed}
     slices_map = load_slice_problem_ids()
     all_problems = load_all_problems()
 
@@ -197,7 +212,11 @@ def get_slice_progress(db: SyncDatabase, user_id: str = "default") -> list[dict]
 
 
 def get_pattern_progress_data(
-    db: SyncDatabase, user_id: str = "default", source: str | None = None
+    db: SyncDatabase,
+    user_id: str = "default",
+    source: str | None = None,
+    *,
+    completions: list[QuestCompletion] | None = None,
 ) -> list[dict]:
     """Get pattern progress with progress score and problem counts.
 
@@ -206,7 +225,10 @@ def get_pattern_progress_data(
     """
     patterns = db.get_all_pattern_progress(user_id)
     all_problems = load_all_problems(source)
-    completed_ids = {c.quest_id for c in db.get_completed_quests(user_id)}
+    comp_rows = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
+    completed_ids = {c.quest_id for c in comp_rows}
 
     # Count problems per pattern
     pattern_totals: dict[str, int] = defaultdict(int)
@@ -268,19 +290,25 @@ def get_pattern_progress_data(
 
 
 def get_velocity_metrics(
-    db: SyncDatabase, user_id: str = "default", source: str | None = None
+    db: SyncDatabase,
+    user_id: str = "default",
+    source: str | None = None,
+    *,
+    completions: list[QuestCompletion] | None = None,
 ) -> dict:
     """Calculate velocity metrics from completion timestamps.
 
     ``source`` scopes the counts to a single curriculum lens so the activity
     heatmap and pace reflect the same set as the rest of the dashboard.
     """
-    completions = db.get_completed_quests(user_id)
+    comp_rows = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
     visible = _source_quest_ids(source)
     if visible is not None:
-        completions = [c for c in completions if c.quest_id in visible]
+        comp_rows = [c for c in comp_rows if c.quest_id in visible]
 
-    if not completions:
+    if not comp_rows:
         return {
             "weekly": {},
             "daily": {},
@@ -297,7 +325,7 @@ def get_velocity_metrics(
     # Group by date for calendar
     by_date: dict[date, int] = defaultdict(int)
 
-    for c in completions:
+    for c in comp_rows:
         dt = c.completed_at
         iso = dt.isocalendar()
         weekly[(iso.year, iso.week)] += 1
@@ -318,8 +346,8 @@ def get_velocity_metrics(
     # Format weekly data for display
     weekly_display = {}
     for (year, week), count in sorted(weekly.items(), reverse=True)[:8]:
-        # Get the Monday of that week for display
-        week_start = datetime.strptime(f"{year}-W{week:02d}-1", "%Y-W%W-%w").date()
+        # Get the Monday of that ISO week for display
+        week_start = date.fromisocalendar(year, week, 1)
         week_label = f"Week of {week_start.strftime('%b %d')}"
         weekly_display[week_label] = count
 
@@ -328,12 +356,14 @@ def get_velocity_metrics(
     today = date.today()
     for i in range(41, -1, -1):
         d = today - timedelta(days=i)
+        iso = d.isocalendar()
         calendar_data.append(
             {
                 "date": d,
                 "count": by_date.get(d, 0),
                 "weekday": d.strftime("%a"),
-                "iso_week": d.isocalendar().week,
+                "iso_year": iso.year,
+                "iso_week": iso.week,
             }
         )
 
@@ -349,17 +379,23 @@ def get_velocity_metrics(
 
 
 def calculate_streak(
-    db: SyncDatabase, user_id: str = "default", source: str | None = None
+    db: SyncDatabase,
+    user_id: str = "default",
+    source: str | None = None,
+    *,
+    completions: list[QuestCompletion] | None = None,
 ) -> int:
     """Calculate current streak in consecutive days (optionally one ``source``)."""
-    completions = db.get_completed_quests(user_id)
+    comp_rows = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
     visible = _source_quest_ids(source)
     if visible is not None:
-        completions = [c for c in completions if c.quest_id in visible]
-    if not completions:
+        comp_rows = [c for c in comp_rows if c.quest_id in visible]
+    if not comp_rows:
         return 0
 
-    dates = sorted({c.completed_at.date() for c in completions}, reverse=True)
+    dates = sorted({c.completed_at.date() for c in comp_rows}, reverse=True)
 
     # Check if there's activity today or yesterday
     today = date.today()
@@ -377,14 +413,20 @@ def calculate_streak(
 
 
 def get_all_problems_with_status(
-    db: SyncDatabase, user_id: str = "default", source: str | None = None
+    db: SyncDatabase,
+    user_id: str = "default",
+    source: str | None = None,
+    *,
+    completions: list[QuestCompletion] | None = None,
 ) -> list[dict]:
     """Get all problems with their completion status (optionally one ``source``)."""
     all_problems = load_all_problems(source)
-    completions = db.get_completed_quests(user_id)
+    comp_rows = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
 
     # Build lookup for completion data
-    completion_map: dict[str, QuestCompletion] = {c.quest_id: c for c in completions}
+    completion_map: dict[str, QuestCompletion] = {c.quest_id: c for c in comp_rows}
 
     for p in all_problems:
         completion = completion_map.get(p["problem_id"])
@@ -438,7 +480,11 @@ def get_countdown(db: SyncDatabase, user_id: str = "default") -> dict | None:
 
 
 def get_review_queue(
-    db: SyncDatabase, user_id: str = "default", source: str | None = None
+    db: SyncDatabase,
+    user_id: str = "default",
+    source: str | None = None,
+    *,
+    completions: list[QuestCompletion] | None = None,
 ) -> dict[str, list[dict]]:
     """All completed problems bucketed by review urgency.
 
@@ -447,8 +493,11 @@ def get_review_queue(
     """
     today = date.today()
     visible = _source_quest_ids(source)
+    comp_rows = (
+        completions if completions is not None else db.get_completed_quests(user_id)
+    )
     buckets: dict[str, list[dict]] = {"overdue": [], "due_today": [], "upcoming": []}
-    for c in db.get_completed_quests(user_id):
+    for c in comp_rows:
         if visible is not None and c.quest_id not in visible:
             continue
         due = review_due_date(c.completed_at, c.last_reviewed, c.next_review_in)
@@ -468,177 +517,6 @@ def get_review_queue(
     return buckets
 
 
-_MAX_CONCEPT_NOTES = 6
-
-
-def _trim_mistake(m: dict) -> dict:
-    """Keep only the fields the hover tooltip needs from a raw ``mistakes`` row."""
-    return {
-        "mistake_type": m["mistake_type"],
-        "description": m["description"],
-        "lesson_learned": m.get("lesson_learned"),
-        "recurrence_count": m["recurrence_count"],
-    }
-
-
-def _pattern_mistakes(db: SyncDatabase, user_id: str, pattern_id: str) -> dict:
-    """One pattern's mistakes: a recurrence-ordered flat list plus a per-quest grouping.
-
-    Calls ``get_pattern_mistakes`` exactly once for ``pattern_id``. Callers looping over
-    multiple problems in the same pattern must cache the result themselves (see
-    ``get_practice_matrix``) so this stays "once per pattern", not "once per problem".
-    """
-    raw = db.get_pattern_mistakes(user_id, pattern_id)
-    flat = [_trim_mistake(m) for m in raw]
-    by_quest: dict[str, list[dict]] = defaultdict(list)
-    for m, trimmed in zip(raw, flat, strict=True):
-        by_quest[m["quest_id"]].append(trimmed)
-    return {"flat": flat, "by_quest": by_quest}
-
-
-def _recent_concept_notes(
-    db: SyncDatabase, user_id: str, pattern_id: str, cap: int = _MAX_CONCEPT_NOTES
-) -> tuple[list[dict], int]:
-    """Concepts with a non-empty note for one pattern, most-recently-taught first.
-
-    Capped at ``cap`` entries: some patterns accumulate many near-duplicate concept
-    names (real example: ``trees`` has 21 noted rows for ~8-10 genuinely distinct
-    concepts), so showing everything would be unreadable. Returns ``(shown, total)`` so
-    the caller can render a "+N more" hint.
-    """
-    noted = [c for c in db.get_pattern_concepts(user_id, pattern_id) if c.notes]
-    noted.sort(
-        key=lambda c: c.taught_at or c.diagnosed_at or datetime.min, reverse=True
-    )
-    shown = [
-        {"concept": c.concept, "notes": c.notes, "understood": c.understood}
-        for c in noted[:cap]
-    ]
-    return shown, len(noted)
-
-
-def get_practice_matrix(
-    db: SyncDatabase,
-    window_days: int = 21,
-    future_days: int = 7,
-    interview_date: str | None = None,
-    user_id: str = "default",
-    source: str | None = None,
-) -> dict:
-    """Build a problem x day matrix from practice_events.
-
-    Rows = every curriculum problem (done or not) for the selected ``source``
-    lens, grouped by pattern. Cells (only within the window) describe the day's
-    event; the row status dot is the current review state, from the same
-    classifier as the review queue. The past window starts from the first day
-    with any activity (trimmed). The future window extends to ``interview_date``
-    when set, otherwise ``future_days`` days ahead.
-
-    Each problem row also carries ``cell_events`` (the raw per-day event facts behind
-    each ``cells`` marker: event type, pass/fail, hints used, time spent) and
-    ``mistakes`` (mistakes logged for that exact ``quest_id``) for an event-cell hover.
-    Each pattern also carries pattern-wide ``mistakes``, ``concept_notes`` +
-    ``concept_notes_total``, and ``struggling_concepts`` for a pattern-header hover.
-    See docs/superpowers/specs/2026-07-06-matrix-mistake-hover-design.md.
-    """
-    problems = load_all_problems(source)
-    events = db.get_practice_events(user_id)
-    completions = {c.quest_id: c for c in db.get_completed_quests(user_id)}
-
-    struggling_by_pattern: dict[str, list[dict]] = defaultdict(list)
-    for c in db.get_struggling_concepts(user_id):
-        struggling_by_pattern[c["pattern_id"]].append(c)
-
-    today = date.today()
-    if interview_date:
-        interview = date.fromisoformat(interview_date)
-        future_days = max(0, (interview - today).days)
-    past = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
-    future = [today + timedelta(days=i + 1) for i in range(future_days)]
-    days = past + future
-    day_keys = [d.isoformat() for d in days]
-    day_key_set = set(day_keys)
-
-    cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
-    cell_events_by_quest: dict[str, dict[str, dict]] = defaultdict(dict)
-    for e in events:
-        d = e.event_date.date().isoformat()
-        if d not in day_key_set:
-            continue
-        if e.event_type == "solve":
-            marker = "first"
-        else:
-            marker = "review_pass" if e.success else "review_fail"
-        cells_by_quest[e.quest_id][d] = marker
-        cell_events_by_quest[e.quest_id][d] = {
-            "event_type": e.event_type,
-            "success": e.success,
-            "time_minutes": e.time_minutes,
-            "hints_used": e.hints_used,
-        }
-
-    # Trim leading empty past-day columns: find the earliest day that has any
-    # event and drop everything before it, keeping at least today + future days.
-    today_key = today.isoformat()
-    event_days = {d for quest_cells in cells_by_quest.values() for d in quest_cells}
-    past_event_days = [d for d in day_keys if d <= today_key and d in event_days]
-    if past_event_days:
-        first_active = min(past_event_days)
-        day_keys = [d for d in day_keys if d >= first_active]
-
-    mistake_cache: dict[str, dict] = {}
-    by_pattern: dict[str, list[dict]] = defaultdict(list)
-    for p in problems:
-        qid = p["problem_id"]
-        pid = p["pattern_id"]
-        if pid not in mistake_cache:
-            mistake_cache[pid] = _pattern_mistakes(db, user_id, pid)
-        comp = completions.get(qid)
-        if comp:
-            due = review_due_date(
-                comp.completed_at, comp.last_reviewed, comp.next_review_in
-            )
-            urgency = classify_review_urgency(due, today)
-            status = "ok" if urgency == "upcoming" else urgency
-            first_solved = comp.completed_at.date().isoformat()
-            next_review_date = due.isoformat()
-        else:
-            status = "todo"
-            first_solved = None
-            next_review_date = None
-        by_pattern[pid].append(
-            {
-                "name": p["problem_name"],
-                "slice": p["slice"],
-                "status": status,
-                "first_solved": first_solved,
-                "next_review_date": next_review_date,
-                "leetcode_url": p.get("leetcode_url") or "",
-                "cells": cells_by_quest.get(qid, {}),
-                "cell_events": cell_events_by_quest.get(qid, {}),
-                "mistakes": mistake_cache[pid]["by_quest"].get(qid, []),
-            }
-        )
-
-    patterns_out = []
-    for pid, probs in by_pattern.items():
-        concept_notes, concept_notes_total = _recent_concept_notes(db, user_id, pid)
-        patterns_out.append(
-            {
-                "pattern": pid,
-                "pattern_name": pid.replace("_", " ").title(),
-                "problems": probs,
-                "done": sum(1 for p in probs if p["status"] != "todo"),
-                "total": len(probs),
-                "mistakes": mistake_cache[pid]["flat"],
-                "concept_notes": concept_notes,
-                "concept_notes_total": concept_notes_total,
-                "struggling_concepts": struggling_by_pattern.get(pid, []),
-            }
-        )
-    return {"days": day_keys, "patterns": patterns_out}
-
-
 def get_dashboard_data(user_id: str = "default", source: str | None = None) -> dict:
     """Main aggregator function that returns all dashboard data.
 
@@ -649,13 +527,20 @@ def get_dashboard_data(user_id: str = "default", source: str | None = None) -> d
     unaffected — slices are a fast_track-only construct.
     """
     with SyncDatabase() as db:
-        foundation = get_foundation_progress(db, user_id)
-        slices = get_slice_progress(db, user_id)
-        patterns = get_pattern_progress_data(db, user_id, source)
-        velocity = get_velocity_metrics(db, user_id, source)
-        problems = get_all_problems_with_status(db, user_id, source)
+        # Fetch completions once and share across all derived views.
+        completions = db.get_completed_quests(user_id)
+
+        foundation = get_foundation_progress(db, user_id, completions=completions)
+        slices = get_slice_progress(db, user_id, completions=completions)
+        patterns = get_pattern_progress_data(
+            db, user_id, source, completions=completions
+        )
+        velocity = get_velocity_metrics(db, user_id, source, completions=completions)
+        problems = get_all_problems_with_status(
+            db, user_id, source, completions=completions
+        )
         due_reviews = get_due_reviews_data(db, user_id, source)
-        streak = calculate_streak(db, user_id, source)
+        streak = calculate_streak(db, user_id, source, completions=completions)
 
         # Calculate totals for Google L6 slices
         total_slice_problems = sum(s["total"] for s in slices)
@@ -663,7 +548,7 @@ def get_dashboard_data(user_id: str = "default", source: str | None = None) -> d
 
         # Command Center derived data
         countdown = get_countdown(db, user_id)
-        review_queue = get_review_queue(db, user_id, source)
+        review_queue = get_review_queue(db, user_id, source, completions=completions)
         solved_total = sum(1 for p in problems if p["status"] == "Done")
         total_problems = len(problems)
         readiness_estimate = compute_readiness(
@@ -671,7 +556,11 @@ def get_dashboard_data(user_id: str = "default", source: str | None = None) -> d
         )
         interview_iso = countdown["interview_date"] if countdown else None
         matrix = get_practice_matrix(
-            db, interview_date=interview_iso, user_id=user_id, source=source
+            db,
+            interview_date=interview_iso,
+            user_id=user_id,
+            source=source,
+            completions_list=completions,
         )
 
         return {

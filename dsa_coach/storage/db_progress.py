@@ -19,7 +19,9 @@ from .models import PatternProgress
 class ProgressMixin:
     """Mixin providing pattern progress and derived stats operations."""
 
-    conn: aiosqlite.Connection
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        raise NotImplementedError
 
     async def get_pattern_progress(
         self, user_id: str, pattern_id: str

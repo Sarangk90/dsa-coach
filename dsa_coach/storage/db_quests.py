@@ -13,7 +13,9 @@ from .models import PracticeEvent, QuestCompletion
 class QuestMixin:
     """Mixin providing quest completion CRUD operations."""
 
-    conn: aiosqlite.Connection
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        raise NotImplementedError
 
     async def get_quest_completion(
         self, user_id: str, quest_id: str

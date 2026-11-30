@@ -12,6 +12,7 @@ hardcoded 22/19/13 table could.
 
 from __future__ import annotations
 
+from ..constants import SLICE_READINESS
 from ..curriculum import get_curriculum_data
 from ..storage.db import Database
 from .registry import ToolResult, tool
@@ -34,12 +35,6 @@ _REFERENCE_DOCS = [
         "contains": "Learning path, dependency graph, study schedule",
     },
 ]
-
-_SLICE_READINESS = {
-    "slice-1": "70%",
-    "slice-2": "85%",
-    "slice-3": "93%",
-}
 
 _SLICE_GOALS = {
     "slice-1": "Foundation - DP, advanced graphs, trees",
@@ -87,7 +82,7 @@ async def get_curriculum_overview(db: Database, user_id: str = "default") -> Too
         {
             "slice": slice_tag,
             "problem_count": counts[slice_tag],
-            "interview_readiness": _SLICE_READINESS[slice_tag],
+            "interview_readiness": SLICE_READINESS[slice_tag],
             "goal": _SLICE_GOALS[slice_tag],
         }
         for slice_tag in ("slice-1", "slice-2", "slice-3")

@@ -1,13 +1,7 @@
-"""SDK-integrated CoachAgent using claude-agent-sdk.
+"""Core AI coaching agent for DSA Coach.
 
-This module provides a new agent implementation that uses the Claude Agent SDK
-for more robust tool orchestration, hooks, and session management.
-
-The SDKCoachAgent wraps the consolidated tools and provides:
-- Native SDK tool registration
-- PostToolUse hooks for deterministic follow-ups
-- Workflow state management
-- Better context handling
+Handles tool orchestration loop, extended thinking with signature replay,
+workflow state management, and optional MCP Obsidian integration.
 """
 
 from __future__ import annotations
@@ -16,12 +10,6 @@ import contextlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
-
-from claude_agent_sdk import (
-    ClaudeSDKClient,
-    HookContext,
-)
 
 from ..ai.client import PREFERRED_PROVIDER, TokenUsage
 from ..ai.prompts import build_student_context, get_agent_system_blocks
@@ -35,7 +23,7 @@ from .workflows import SessionMode, WorkflowManager, WorkflowState
 
 @dataclass
 class SDKAgentResponse:
-    """Response from the SDK agent to the user."""
+    """Response from the coaching agent to the user."""
 
     content: str
     tool_calls_made: list[dict] = field(default_factory=list)
@@ -47,13 +35,10 @@ class SDKAgentResponse:
 
 
 class SDKCoachAgent:
-    """
-    AI-powered DSA coaching agent using Claude Agent SDK.
+    """AI-powered DSA coaching agent.
 
-    This agent uses the consolidated tools and provides:
-    - Workflow state management via WorkflowManager
-    - PostToolUse hooks for deterministic actions
-    - Native SDK tool orchestration
+    Orchestrates consolidated workflow tools, workflow state transitions,
+    extended thinking replay, and optional MCP tools.
     """
 
     def __init__(
@@ -61,10 +46,12 @@ class SDKCoachAgent:
         db: Database,
         user_id: str = "default",
         max_tool_iterations: int = 5,
+        allow_browser: bool = True,
     ):
         self.db = db
         self.user_id = user_id
         self.max_tool_iterations = max_tool_iterations
+        self.allow_browser = allow_browser
 
         self.tools = ToolRegistry()
         self.session = SessionManager(db, user_id)
@@ -73,7 +60,6 @@ class SDKCoachAgent:
         self._dashboard_state: dict | None = None
         self._student_context: str | None = None
         self._token_usage: TokenUsage | None = None
-        self._sdk_client: ClaudeSDKClient | None = None
         self._mcp: MCPObsidianClient = MCPObsidianClient()
 
     async def initialize(self) -> None:
@@ -88,26 +74,73 @@ class SDKCoachAgent:
         # Connect MCP Obsidian (gracefully degrades if unavailable)
         await self._mcp.connect()
 
-        # Restore workflow state from session metadata if available
-        db_session = await self.db.get_latest_session(self.user_id)
-        if db_session and db_session.metadata:
+        # Restore workflow state from active session metadata if available
+        self.sync_workflow_from_session()
+
+    def sync_workflow_from_session(self) -> None:
+        """Restore workflow state from the currently active session's metadata."""
+        active = getattr(self.session, "session", None)
+        if active and active.metadata:
             with contextlib.suppress(Exception):
-                self.workflow.state = WorkflowState.from_dict(db_session.metadata)
+                self.workflow.state = WorkflowState.from_dict(active.metadata)
+        else:
+            self.workflow.state = WorkflowState()
+
+    async def close(self) -> None:
+        """Clean up external agent resources (e.g., MCP connections)."""
+        await self._mcp.close()
+
+    async def refresh_student_context(self) -> None:
+        """Refresh the comprehensive student context for system prompt."""
+        await self._refresh_student_context()
+
+    def _active_session_id(self) -> str | None:
+        """Return the active session ID if a session is loaded."""
+        active = getattr(self.session, "session", None)
+        return active.id if active else None
 
     async def _refresh_student_context(self) -> None:
         """Refresh the comprehensive student context for system prompt."""
         try:
-            self._student_context = await build_student_context(self.db, self.user_id)
+            self._student_context = await build_student_context(
+                self.db, self.user_id, session_id=self._active_session_id()
+            )
         except Exception:
             self._student_context = None
+
+    async def refresh_dashboard(self) -> None:
+        """Refresh the dashboard state for context."""
+        await self._refresh_dashboard()
 
     async def _refresh_dashboard(self) -> None:
         """Refresh the dashboard state for context."""
         from ..tools.consolidated import get_dashboard
 
-        result = await get_dashboard(self.db, self.user_id)
+        result = await get_dashboard(
+            self.db, self.user_id, session_id=self._active_session_id()
+        )
         if result.success:
             self._dashboard_state = result.data
+
+    async def _persist_workflow_state(self) -> None:
+        """Merge current workflow state into the active session's metadata.
+
+        Targets ``self.session.session`` when active (so resumed older sessions
+        update themselves rather than clobbering a newer session) and merges
+        instead of replacing so unrelated metadata keys such as
+        ``active_curriculum_mode`` are preserved.
+        """
+        try:
+            target = getattr(self.session, "session", None)
+            if target is None:
+                target = await self.db.get_latest_session(self.user_id)
+            if target:
+                merged = dict(target.metadata or {})
+                merged.update(self.workflow.state.to_dict())
+                target.metadata = merged
+                await self.db.update_session(target)
+        except Exception:
+            pass  # Don't fail on state persistence
 
     def get_system_prompt(self) -> list[dict]:
         """Get the system prompt as cache_control-tagged blocks with student context.
@@ -123,70 +156,10 @@ class SDKCoachAgent:
         )
 
     def get_tools_for_llm(self) -> list[dict]:
-        """Get tool definitions for the SDK agent (local + MCP)."""
+        """Get tool definitions for the agent (local + MCP)."""
         tools = self.tools.to_anthropic_tools()
         tools.extend(self._mcp.get_tools_for_llm())
         return tools
-
-    async def _create_post_tool_hook(
-        self,
-    ) -> Callable[[dict, str | None, HookContext], Any]:
-        """Create a PostToolUse hook for deterministic follow-ups."""
-
-        async def post_tool_hook(
-            input_data: dict[str, Any],
-            tool_use_id: str | None,
-            context: HookContext,
-        ) -> dict[str, Any]:
-            """Hook that runs after each tool completes."""
-            tool_name = input_data.get("tool_name", "")
-            tool_response = input_data.get("tool_response", {})
-
-            # Update workflow state based on tool
-            if tool_name == "start_quest":
-                data = tool_response.get("content", {})
-                if isinstance(data, str):
-                    try:
-                        data = json.loads(data)
-                    except json.JSONDecodeError:
-                        data = {}
-
-                if data.get("quest_id"):
-                    self.workflow.start_quest(
-                        quest_id=data.get("quest_id", ""),
-                        pattern_id=data.get("pattern_id", ""),
-                        progress=0,  # Will be updated from DB
-                    )
-
-            elif tool_name == "complete_quest":
-                self.workflow.complete_quest()
-
-            elif tool_name == "diagnose_understanding":
-                data = tool_response.get("content", {})
-                if isinstance(data, str):
-                    try:
-                        data = json.loads(data)
-                    except json.JSONDecodeError:
-                        data = {}
-
-                if data.get("pattern_id"):
-                    self.workflow.start_learning(
-                        pattern_id=data.get("pattern_id", ""),
-                        progress=0,
-                    )
-
-            # Persist workflow state to session
-            try:
-                db_session = await self.db.get_latest_session(self.user_id)
-                if db_session:
-                    db_session.metadata = self.workflow.state.to_dict()
-                    await self.db.update_session(db_session)
-            except Exception:
-                pass  # Don't fail on state persistence
-
-            return {}
-
-        return post_tool_hook
 
     async def run(
         self,
@@ -405,7 +378,13 @@ class SDKCoachAgent:
                     )
                 continue
 
-            kwargs = {**tc.arguments, "db": self.db, "user_id": self.user_id}
+            kwargs = {
+                **tc.arguments,
+                "db": self.db,
+                "user_id": self.user_id,
+                "session_id": self._active_session_id(),
+                "allow_browser": self.allow_browser,
+            }
 
             try:
                 result = await self.tools.execute(tc.name, **kwargs)
@@ -483,13 +462,7 @@ class SDKCoachAgent:
                 self.workflow.start_review()
 
         # Persist workflow state
-        try:
-            db_session = await self.db.get_latest_session(self.user_id)
-            if db_session:
-                db_session.metadata = self.workflow.state.to_dict()
-                await self.db.update_session(db_session)
-        except Exception:
-            pass
+        await self._persist_workflow_state()
 
     async def get_greeting(self) -> str:
         """Get a contextual greeting for a new session."""

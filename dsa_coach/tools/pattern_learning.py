@@ -21,6 +21,7 @@ from .quest_helpers import (
     _get_pattern_from_curriculum,
     _normalize_pattern_id,
     _resolve_canonical_quest_id,
+    _resolve_session,
 )
 from .registry import ToolResult, tool
 
@@ -268,6 +269,7 @@ async def record_learning(
     lesson_learned: str | None = None,
     milestone_type: str | None = None,
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Unified learning record.
@@ -297,7 +299,7 @@ async def record_learning(
 
         if not quest_id:
             # Try to get from current session
-            session = await db.get_latest_session(user_id)
+            session = await _resolve_session(db, user_id, session_id)
             quest_id = session.current_quest if session else "unknown"
         elif quest_id != "unknown":
             quest_id = _resolve_canonical_quest_id(quest_id)
@@ -502,9 +504,8 @@ async def get_teaching_context(
         elif h["explanation_count"] >= 2:
             needs_retry.append(entry)
 
-    # Get recent mistakes for this pattern
-    recent_mistakes = await db.get_recent_mistakes(user_id, limit=10)
-    pattern_mistakes = [m for m in recent_mistakes if m.get("pattern_id") == pattern_id]
+    # Get mistakes for this pattern directly from DB
+    pattern_mistakes = await db.get_pattern_mistakes(user_id, pattern_id)
 
     # Get recurring mistake types
     recurring = await db.get_recurring_mistake_types(user_id)

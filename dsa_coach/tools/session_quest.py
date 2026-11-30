@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import webbrowser
 
 from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
 from ..services.progress_recorder import record_solve
+from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .quest_helpers import (
     SELECTABLE_CURRICULUM_MODES,
@@ -20,10 +22,16 @@ from .quest_helpers import (
     _normalize_pattern_id,
     _normalize_quest_id,
     _recommend_next_quest,
+    _resolve_session,
     _set_active_mode,
     should_create_note,
 )
 from .registry import ToolResult, tool
+
+
+def _is_headless() -> bool:
+    """Return True when COACH_HEADLESS is enabled (e.g. web/API backend)."""
+    return os.getenv("COACH_HEADLESS", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @tool(
@@ -34,6 +42,7 @@ from .registry import ToolResult, tool
 async def get_dashboard(
     db: Database,
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Comprehensive dashboard for session start.
@@ -49,7 +58,7 @@ async def get_dashboard(
     profile = await db.get_or_create_profile(user_id)
 
     # Get session state
-    session = await db.get_latest_session(user_id)
+    session = await _resolve_session(db, user_id, session_id)
     current_quest = None
     if session and session.current_quest:
         quest = _find_quest(session.current_quest)
@@ -83,7 +92,7 @@ async def get_dashboard(
     # Get total quests completed (derived from quest_completions - source of truth)
     total_quests_completed = await db.get_total_quests_completed(user_id)
 
-    active_mode = await _get_active_mode(db, user_id)
+    active_mode = await _get_active_mode(db, user_id, session_id=session_id)
 
     return ToolResult(
         success=True,
@@ -124,6 +133,8 @@ async def start_quest(
     mode: str | None = None,
     open_browser: bool = True,
     user_id: str = "default",
+    session_id: str | None = None,
+    allow_browser: bool = True,
 ) -> ToolResult:
     """
     Smart quest assignment.
@@ -142,7 +153,7 @@ async def start_quest(
     log = ToolLogger("start_quest")
     log.start(quest_id=quest_id, pattern_id=pattern_id)
 
-    active_mode = mode or await _get_active_mode(db, user_id)
+    active_mode = mode or await _get_active_mode(db, user_id, session_id=session_id)
 
     # Determine which quest to assign
     if quest_id:
@@ -198,7 +209,7 @@ async def start_quest(
         quest_id = quest["id"]
 
     # Update session with current quest
-    session = await db.get_latest_session(user_id)
+    session = await _resolve_session(db, user_id, session_id)
     if session:
         session.current_quest = quest_id
         session.current_pattern = quest.get("pattern")
@@ -212,39 +223,12 @@ async def start_quest(
         )
 
     # Create solution file
-    solutions_dir = _get_solutions_dir()
-    pattern = quest.get("pattern", "unknown")
-    target_dir = solutions_dir / pattern
-    target_dir.mkdir(parents=True, exist_ok=True)
+    solution_file, _ = ensure_quest_solution_file(
+        quest, quest_id, solutions_dir=_get_solutions_dir()
+    )
 
-    solution_file = target_dir / f"{quest_id}.py"
-    if not solution_file.exists():
-        template = quest.get(
-            "template",
-            f"# Solution for {quest.get('title', quest_id)}\n\n# Your code here\n",
-        )
-        header = f'''"""
-{quest.get("title", quest_id)}
-{"=" * len(quest.get("title", quest_id))}
-
-Difficulty: {quest.get("difficulty", "medium").upper()}
-Pattern: {quest.get("pattern", "unknown")}
-Link: {quest.get("link", "")}
-
-DIVE Protocol:
-1. Decode: Understand the problem completely
-2. Identify: Recognize the pattern
-3. Visualize: Draw examples and edge cases
-4. Execute: Write clean code
-5. Evaluate: Test with examples
-"""
-
-{template}
-'''
-        solution_file.write_text(header)
-
-    # Open in browser if requested
-    if open_browser and quest.get("link"):
+    # Open in browser if requested and runtime is interactive (not headless/web backend)
+    if open_browser and allow_browser and not _is_headless() and quest.get("link"):
         with contextlib.suppress(Exception):
             webbrowser.open(quest["link"])
 
@@ -276,6 +260,7 @@ async def complete_quest(
     time_minutes: int | None = None,
     hints_used: int = 0,
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Complete current quest with INTERNAL hooks.
@@ -303,7 +288,7 @@ async def complete_quest(
     log.start(success=success, time_minutes=time_minutes, hints_used=hints_used)
 
     # Get current quest from session
-    session = await db.get_latest_session(user_id)
+    session = await _resolve_session(db, user_id, session_id)
 
     if not session or not session.current_quest:
         error_msg = "No quest currently assigned. Use start_quest first."
@@ -313,7 +298,7 @@ async def complete_quest(
             error=error_msg,
         )
 
-    active_mode = await _get_active_mode(db, user_id)
+    active_mode = await _get_active_mode(db, user_id, session_id=session.id)
     outcome = await record_solve(
         db,
         user_id,
@@ -383,11 +368,14 @@ async def complete_quest(
     # ============================================
     note_suggestion = None
     if outcome.pattern_progress >= NOTE_SUGGESTION_THRESHOLD:
+        session_messages = len(await db.get_messages(session.id))
+        start_progress = int((session.metadata or {}).get("start_progress", 0))
+        progress_gain = max(0, outcome.pattern_progress - start_progress)
         should_create, reason = should_create_note(
             outcome.pattern_id,
             outcome.pattern_progress,
-            session_messages=0,
-            progress_gain=0,
+            session_messages=session_messages,
+            progress_gain=progress_gain,
         )
         if should_create:
             note_suggestion = {
@@ -433,6 +421,7 @@ async def get_hint(
     db: Database,
     level: str = "auto",
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Get a hint for the current quest.
@@ -441,7 +430,7 @@ async def get_hint(
     :return: Hint text and metadata
     """
     # Get current quest
-    session = await db.get_latest_session(user_id)
+    session = await _resolve_session(db, user_id, session_id)
     if not session or not session.current_quest:
         return ToolResult(
             success=False,
@@ -507,6 +496,7 @@ async def set_curriculum_mode(
     db: Database,
     mode: str,
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Set the user's active curriculum track.
@@ -523,7 +513,7 @@ async def set_curriculum_mode(
             ),
         )
 
-    await _set_active_mode(db, mode, user_id)
+    await _set_active_mode(db, mode, user_id, session_id=session_id)
     return ToolResult(
         success=True,
         data={"active_mode": mode},

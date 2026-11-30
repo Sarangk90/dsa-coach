@@ -216,6 +216,27 @@ class TestVelocityMetrics:
 
         assert result["power_day"] == "Thu"
 
+    def test_handles_iso_week_53_and_includes_iso_year(self):
+        """Regression: ISO week 53 (e.g. 2026-12-31) must parse via fromisocalendar,
+        not non-ISO %Y-W%W-%w strptime."""
+        from dsa_coach.web.data import get_velocity_metrics
+
+        mock_db = MagicMock()
+        mock_db.get_completed_quests.return_value = [
+            QuestCompletion(
+                id="t1",
+                quest_id="q1",
+                pattern_id="p1",
+                completed_at=datetime(2026, 12, 31, 10, 0),
+            )
+        ]
+
+        result = get_velocity_metrics(mock_db)
+
+        assert "Week of Dec 28" in result["weekly"]
+        assert result["calendar_data"]
+        assert "iso_year" in result["calendar_data"][0]
+
 
 class TestEstimateCompletionWeeks:
     """Tests for estimate_completion_weeks function."""

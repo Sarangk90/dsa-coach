@@ -17,19 +17,16 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS, MASTERY_THRESHOLD
-from ..curriculum import get_pattern_name
+from ..curriculum import (
+    DEFAULT_CURRICULUM_MODE,
+    count_total_quests_for_pattern,
+    find_quest,
+    get_pattern_name,
+    resolve_canonical_quest_id,
+)
 from ..domain.review_scheduling import next_review_interval
 from ..storage.db import Database
 from ..storage.models import PatternProgress, QuestCompletion
-
-# NOTE: `dsa_coach.tools.quest_helpers` is imported lazily inside each function
-# below (not at module level). `dsa_coach/tools/__init__.py` eagerly imports
-# every tool module, and those tool modules import from this service module -
-# a top-level import here would deadlock that cycle whenever something other
-# than `dsa_coach.tools` is the first to import this module (e.g. the
-# dashboard, via `dsa_coach.storage.sync`). Mirrors
-# `quest_helpers.DEFAULT_CURRICULUM_MODE`'s value without importing it.
-_DEFAULT_CURRICULUM_MODE = "fast_track"
 
 
 @dataclass
@@ -73,7 +70,7 @@ async def record_solve(
     success: bool = True,
     time_minutes: int | None = None,
     hints_used: int = 0,
-    mode: str = _DEFAULT_CURRICULUM_MODE,
+    mode: str = DEFAULT_CURRICULUM_MODE,
 ) -> SolveOutcome | None:
     """Record a first-time solve of ``quest_id``.
 
@@ -93,17 +90,11 @@ async def record_solve(
     A ``pattern_mastered`` milestone is awarded the moment derived progress
     crosses ``MASTERY_THRESHOLD`` (and the pattern wasn't already mastered).
     """
-    from ..tools.quest_helpers import (  # noqa: PLC0415 - see module docstring
-        _count_total_quests_for_pattern,
-        _find_quest,
-        _resolve_canonical_quest_id,
-    )
-
-    quest = _find_quest(quest_id, mode)
+    quest = find_quest(quest_id, mode)
     if not quest:
         return None
 
-    canonical_quest_id = _resolve_canonical_quest_id(quest_id, mode)
+    canonical_quest_id = resolve_canonical_quest_id(quest_id, mode)
     pattern_id = quest.get("pattern", "unknown")
     title = quest.get("title", canonical_quest_id)
 
@@ -154,7 +145,7 @@ async def record_solve(
     # the denominator (prevents stale quests_total drift). Fall back to any
     # stored value only when the pattern isn't in the curriculum.
     pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-    curriculum_total = _count_total_quests_for_pattern(pattern_id, mode)
+    curriculum_total = count_total_quests_for_pattern(pattern_id, mode)
     if curriculum_total > 0:
         quests_total = curriculum_total
     elif pattern_progress and pattern_progress.quests_total > 0:
@@ -255,12 +246,7 @@ async def record_review_result(
     rejecting negative values) before calling this - the service assumes a
     caller-validated input.
     """
-    from ..tools.quest_helpers import (  # noqa: PLC0415 - see module docstring
-        _count_total_quests_for_pattern,
-        _resolve_canonical_quest_id,
-    )
-
-    canonical_quest_id = _resolve_canonical_quest_id(quest_id)
+    canonical_quest_id = resolve_canonical_quest_id(quest_id)
 
     completion = await db.get_quest_completion(user_id, canonical_quest_id)
     if not completion:
@@ -298,7 +284,7 @@ async def record_review_result(
     )
 
     pattern_progress = await db.get_pattern_progress(user_id, completion.pattern_id)
-    curriculum_total = _count_total_quests_for_pattern(completion.pattern_id)
+    curriculum_total = count_total_quests_for_pattern(completion.pattern_id)
     quests_total = (
         curriculum_total
         if curriculum_total > 0

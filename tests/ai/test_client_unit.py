@@ -290,7 +290,7 @@ async def test_call_anthropic_with_tools_sends_adaptive_thinking(monkeypatch):
     calls: list[dict] = []
 
     class FakeMessages:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
                 content=[SimpleNamespace(type="text", text="hello")],
@@ -302,7 +302,13 @@ async def test_call_anthropic_with_tools_sends_adaptive_thinking(monkeypatch):
         def __init__(self, *args, **kwargs):
             self.messages = FakeMessages()
 
-    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
 
     response = await client.call_anthropic_with_tools(
         messages=[{"role": "user", "content": "hi"}],
@@ -324,7 +330,7 @@ async def test_call_anthropic_with_tools_disables_thinking_when_requested(monkey
     calls: list[dict] = []
 
     class FakeMessages:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
                 content=[SimpleNamespace(type="text", text="hello")],
@@ -336,7 +342,13 @@ async def test_call_anthropic_with_tools_disables_thinking_when_requested(monkey
         def __init__(self, *args, **kwargs):
             self.messages = FakeMessages()
 
-    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
 
     await client.call_anthropic_with_tools(
         messages=[{"role": "user", "content": "hi"}],
@@ -362,7 +374,7 @@ async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
     calls: list[dict] = []
 
     class FakeMessages:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
                 content=[SimpleNamespace(type="text", text="hello")],
@@ -374,7 +386,13 @@ async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
         def __init__(self, *args, **kwargs):
             self.messages = FakeMessages()
 
-    monkeypatch.setattr(client.anthropic, "Anthropic", FakeClient)
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
 
     system_blocks = [
         {"type": "text", "text": "static", "cache_control": {"type": "ephemeral"}},
@@ -391,10 +409,10 @@ async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
 
 
 def _make_fake_openai(monkeypatch, calls: list[dict]) -> None:
-    """Route openai.OpenAI() to a fake capturing chat.completions.create kwargs."""
+    """Route openai.AsyncOpenAI() to a fake capturing chat.completions.create kwargs."""
 
     class FakeCompletions:
-        def create(self, **kwargs):
+        async def create(self, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
                 choices=[
@@ -413,7 +431,13 @@ def _make_fake_openai(monkeypatch, calls: list[dict]) -> None:
         def __init__(self, *args, **kwargs):
             self.chat = FakeChat()
 
-    monkeypatch.setattr(client.openai, "OpenAI", FakeClient)
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+    monkeypatch.setattr(client.openai, "AsyncOpenAI", FakeClient)
 
 
 OPENAI_TEST_TOOLS = [
@@ -635,3 +659,46 @@ def test_format_tool_result_helpers():
         {"role": "tool", "tool_call_id": "x1", "content": "ok"},
         {"role": "tool", "tool_call_id": "x2", "content": "boom"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_call_openai_with_tools_passes_configured_base_url(monkeypatch):
+    """Regression: call_openai_with_tools must honor OPENAI_BASE_URL like call_openai."""
+    captured: dict = {}
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="ok", tool_calls=None),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+            )
+
+    class FakeOpenAI:
+        def __init__(self, *, api_key=None, base_url=None):
+            captured["api_key"] = api_key
+            captured["base_url"] = base_url
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(client, "OPENAI_BASE_URL", "https://proxy.example.com/v1")
+    monkeypatch.setattr(client, "openai", SimpleNamespace(AsyncOpenAI=FakeOpenAI))
+
+    resp = await client.call_openai_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[],
+    )
+
+    assert resp.content == "ok"
+    assert captured["base_url"] == "https://proxy.example.com/v1"

@@ -8,6 +8,7 @@ from typing import Literal
 from ..curriculum import get_pattern_name, get_problem_name
 from ..domain.review_scheduling import anchor_relative_interval
 from ..services.progress_recorder import record_review_result
+from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .quest_helpers import (
     _find_quest,
@@ -345,50 +346,21 @@ async def manage_solution(
         )
 
     if action == "create":
-        target_dir = solutions_dir / pattern
-        target_dir.mkdir(parents=True, exist_ok=True)
-
-        if solution_file.exists():
-            return ToolResult(
-                success=True,
-                data={
-                    "path": str(solution_file),
-                    "existed": True,
-                },
-                message=f"Solution file already exists: {solution_file}",
-            )
-
-        template = quest.get(
-            "template",
-            f"# Solution for {quest.get('title', quest_id)}\n\n# Your code here\n",
+        solution_file, existed = ensure_quest_solution_file(
+            quest, quest_id, solutions_dir=solutions_dir
         )
-        header = f'''"""
-{quest.get("title", quest_id)}
-{"=" * len(quest.get("title", quest_id))}
-
-Difficulty: {quest.get("difficulty", "medium").upper()}
-Pattern: {quest.get("pattern", "unknown")}
-Link: {quest.get("link", "")}
-
-DIVE Protocol:
-1. Decode: Understand the problem completely
-2. Identify: Recognize the pattern
-3. Visualize: Draw examples and edge cases
-4. Execute: Write clean code
-5. Evaluate: Test with examples
-"""
-
-{template}
-'''
-        solution_file.write_text(header)
-
+        msg = (
+            f"Solution file already exists: {solution_file}"
+            if existed
+            else f"Created solution file: {solution_file}"
+        )
         return ToolResult(
             success=True,
             data={
                 "path": str(solution_file),
-                "existed": False,
+                "existed": existed,
             },
-            message=f"Created solution file: {solution_file}",
+            message=msg,
         )
 
     return ToolResult(

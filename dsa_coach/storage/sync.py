@@ -10,6 +10,7 @@ Usage:
 """
 
 import asyncio
+import threading
 from pathlib import Path
 
 from ..services.progress_recorder import (
@@ -30,32 +31,79 @@ from .models import (
 )
 
 
+def _has_running_loop() -> bool:
+    """Return True if the calling thread currently has a running asyncio loop."""
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 class SyncDatabase:
     """Synchronous wrapper around async Database.
 
-    Wraps all async methods with asyncio.run() for use in sync contexts.
-    Use as a context manager to ensure proper connection handling.
+    Reuses a single event loop for the lifetime of the context manager so the
+    underlying ``aiosqlite`` connection stays bound to one loop instead of
+    creating and tearing down a fresh loop on every query. If entered from a
+    thread that already has a running event loop (e.g. FastAPI/Tornado), runs
+    the loop on a dedicated daemon worker thread so calls remain safe.
     """
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
         self._db = Database(db_path)
         self._connected = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+
+    def _start_loop(self) -> None:
+        self._loop = asyncio.new_event_loop()
+        if _has_running_loop():
+            loop = self._loop
+            self._thread = threading.Thread(
+                target=loop.run_forever,
+                name="dsa-coach-sync-db",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def _stop_loop(self) -> None:
+        if self._loop is None:
+            return
+        if self._thread is not None:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(timeout=5)
+            self._thread = None
+        self._loop.close()
+        self._loop = None
 
     def __enter__(self) -> "SyncDatabase":
         """Connect to database on context entry."""
-        asyncio.run(self._db.connect())
-        self._connected = True
+        self._start_loop()
+        try:
+            self._run(self._db.connect())
+            self._connected = True
+        except Exception:
+            self._stop_loop()
+            raise
         return self
 
     def __exit__(self, _exc_type, _exc_val, _exc_tb) -> None:
-        """Close database on context exit."""
-        if self._connected:
-            asyncio.run(self._db.close())
-            self._connected = False
+        """Close database and dedicated event loop on context exit."""
+        try:
+            if self._connected:
+                self._run(self._db.close())
+                self._connected = False
+        finally:
+            self._stop_loop()
 
     def _run(self, coro):
-        """Run an async coroutine synchronously."""
-        return asyncio.run(coro)
+        """Run an async coroutine synchronously on this instance's event loop."""
+        if self._loop is None:
+            return asyncio.run(coro)
+        if self._thread is not None:
+            return asyncio.run_coroutine_threadsafe(coro, self._loop).result()
+        return self._loop.run_until_complete(coro)
 
     # ==================== Profile Operations ====================
 
@@ -270,6 +318,10 @@ class SyncDatabase:
         """Get all concept understanding records for a pattern."""
         return self._run(self._db.get_pattern_concepts(user_id, pattern_id))
 
+    def get_all_concepts(self, user_id: str = "default") -> list[ConceptUnderstanding]:
+        """Get all concept understanding records for a user."""
+        return self._run(self._db.get_all_concepts(user_id))
+
     def upsert_concept_understanding(self, concept: ConceptUnderstanding) -> None:
         """Create or update concept understanding."""
         self._run(self._db.upsert_concept_understanding(concept))
@@ -299,6 +351,10 @@ class SyncDatabase:
     def get_pattern_mistakes(self, user_id: str, pattern_id: str) -> list[dict]:
         """Get all mistakes for a specific pattern."""
         return self._run(self._db.get_pattern_mistakes(user_id, pattern_id))
+
+    def get_all_mistakes(self, user_id: str = "default") -> list[dict]:
+        """Get all mistakes for a user."""
+        return self._run(self._db.get_all_mistakes(user_id))
 
     def get_recurring_mistake_types(self, user_id: str) -> list[dict]:
         """Get mistake types that occur 2+ times."""

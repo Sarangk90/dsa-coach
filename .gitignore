@@ -45,11 +45,11 @@ htmlcov/
 .superpowers/
 
 # Project specific - User data (never commit)
-progress.json
-coach.db
-solutions/
-conversations/
-notes/
+/progress.json
+/coach.db
+/solutions/
+/conversations/
+/notes/
 
 # Backup files (migration artifacts)
 *.bak
@@ -60,9 +60,9 @@ coach.db.bak-*
 coach.db.backup-*
 
 # Archive (research artifacts, backup files)
-archive/
+/archive/
 
 # OS
 .DS_Store
 Thumbs.db
-logs/
+/logs/

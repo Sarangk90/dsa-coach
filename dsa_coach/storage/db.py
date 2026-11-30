@@ -11,6 +11,10 @@ from pathlib import Path
 
 import aiosqlite
 
+from ..curriculum import (
+    count_total_quests_for_pattern,
+    resolve_canonical_quest_id,
+)
 from .db_learning import LearningMixin
 from .db_profiles import ProfileMixin
 from .db_progress import ProgressMixin
@@ -274,13 +278,11 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         canonical row already exists, the two are MERGED losslessly (never
         blindly deleted) so no completion history is lost.
         """
-        from ..tools.quest_helpers import _resolve_canonical_quest_id
-
         async with self.conn.execute("SELECT * FROM quest_completions") as cursor:
             rows = [dict(r) async for r in cursor]
 
         for row in rows:
-            canonical = _resolve_canonical_quest_id(row["quest_id"])
+            canonical = resolve_canonical_quest_id(row["quest_id"])
             if canonical == row["quest_id"]:
                 continue
 
@@ -344,8 +346,6 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         quest_completions. ``mastered`` is sticky (never downgraded) so an
         earned mastery is not lost when the curriculum grows.
         """
-        from ..tools.quest_helpers import _count_total_quests_for_pattern
-
         async with self.conn.execute("SELECT * FROM pattern_progress") as cursor:
             rows = [dict(r) async for r in cursor]
 
@@ -353,7 +353,7 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             user_id = row["user_id"]
             pattern_id = row["pattern_id"]
 
-            curriculum_total = _count_total_quests_for_pattern(pattern_id)
+            curriculum_total = count_total_quests_for_pattern(pattern_id)
             total = (
                 curriculum_total if curriculum_total > 0 else (row["quests_total"] or 0)
             )

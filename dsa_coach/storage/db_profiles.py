@@ -12,7 +12,9 @@ from .models import UserProfile
 class ProfileMixin:
     """Mixin providing user profile CRUD operations."""
 
-    conn: aiosqlite.Connection
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        raise NotImplementedError
 
     async def get_or_create_profile(self, user_id: str = "default") -> UserProfile:
         """Get user profile, creating if it doesn't exist."""

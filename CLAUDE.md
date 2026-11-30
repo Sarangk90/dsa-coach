@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-DSA Coach is an adaptive CLI tool for mastering Data Structures, Algorithms, and System Design for Google L6 interviews. Features AI-powered mentorship (Claude Agent SDK), spaced repetition, progress-based learning (0-100), and a pattern-first curriculum (16 patterns, 85 problems across 3 slices).
+DSA Coach is an adaptive CLI tool for mastering Data Structures, Algorithms, and System Design for Google L6 interviews. Features AI-powered mentorship (Anthropic/OpenAI async tool-calling agent), spaced repetition, progress-based learning (0-100), and a pattern-first curriculum (16 patterns, 85 problems across 3 slices).
 
 ## Development Commands
 
@@ -87,20 +87,24 @@ User Input → prompt_toolkit → Agent Loop → SDKCoachAgent.run()
 
 - **`coach.py`** — Thin CLI entrypoint. Two modes: agent (default) or `dashboard`.
 - **`dsa_coach/constants.py`** — Named business-rule constants (thresholds, intervals, validation sets).
-- **`dsa_coach/curriculum.py`** — Canonical curriculum data access (cached). Single source for quest/pattern lookup from `quests.json`.
+- **`dsa_coach/curriculum.py`** — Canonical curriculum data access (cached). Single source for quest/pattern lookup, ID normalization, and canonicalization from `quests.json`.
+- **`dsa_coach/domain/`** — Pure domain logic (readiness estimation, spaced-repetition review scheduling).
+- **`dsa_coach/services/`** — Shared application services (`progress_recorder.py`: single source of truth for recording solves and reviews used by both agent tools and the dashboard).
+- **`dsa_coach/notes/`** — Three-pass LLM note generator for Obsidian pattern notes (`scripts/generate_pattern_notes.py`).
 - **`dsa_coach/agent/`** — AI agent system
-  - `sdk_agent.py`: `SDKCoachAgent` — sole agent implementation using Claude Agent SDK. Handles tool orchestration loop (up to 5 iterations), extended thinking with signature replay, workflow state persistence.
+  - `sdk_agent.py`: `SDKCoachAgent` — sole agent implementation. Handles tool orchestration loop (up to 5 iterations), extended thinking with signature replay, workflow state persistence.
   - `loop.py`: Main interactive loop. Special commands: `quit/exit`, `help`, `dashboard`, `/resume`. Uses `prompt_toolkit` for multiline input (Ctrl+J newline, Enter submit).
   - `session.py`: `SessionManager` — always starts fresh sessions. `/resume` explicitly restores previous sessions. Stores thinking + thinking_signature for extended thinking replay.
   - `workflows.py`: Session mode state machine (GREETING → PRACTICING/LEARNING/REVIEWING/SIMULATING). Mode-specific tool availability sets.
   - `terminal.py`: Rich terminal UI. Session timer, token usage tracking (with 75%+ warning), session picker for `/resume`, conversation history rendering.
-- **`dsa_coach/tools/`** — Agent-callable functions (14 tools, all async, `category="consolidated"`)
+- **`dsa_coach/tools/`** — Agent-callable functions (16 tools, all async, `category="consolidated"`)
   - `consolidated.py`: Re-export facade — imports all tools from the category modules below.
-  - `session_quest.py`: 4 tools — `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`.
+  - `session_quest.py`: 5 tools — `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`, `set_curriculum_mode`.
   - `pattern_learning.py`: 5 tools — `list_patterns`, `get_pattern_details`, `diagnose_understanding`, `record_learning`, `get_teaching_context`.
   - `progress_review.py`: 5 tools — `get_progress_summary`, `record_review`, `reschedule_review`, `manage_solution`, `review_code`.
-  - `quest_helpers.py`: Shared helpers — quest lookup, ID normalization, recommendation engine, `should_create_note()`.
-  - `registry.py`: `@tool` decorator, `ToolRegistry`, `ToolResult`. Auto-injects `db` and `user_id` params.
+  - `curriculum_overview.py`: 1 tool — `get_curriculum_overview`.
+  - `quest_helpers.py`: Session-aware quest recommendation and note-creation helpers (re-exports pure lookup helpers from `curriculum.py`).
+  - `registry.py`: `@tool` decorator, `ToolRegistry`, `ToolResult`. Auto-injects `db` and `user_id` params (omitted from LLM tool schemas).
 - **`dsa_coach/mcp/`** — MCP integration for Obsidian notes (`client.py`: spawns `mcp-obsidian` server, discovers tools, routes calls). Gracefully disabled when `OBSIDIAN_API_KEY` not set.
 - **`dsa_coach/storage/`** — Database module (mixin-based architecture)
   - `db.py`: `Database` class composed from 5 domain mixins + connection management + migrations.
@@ -112,20 +116,22 @@ User Input → prompt_toolkit → Agent Loop → SDKCoachAgent.run()
   - `schema.py`: SQL schema definition (`SCHEMA_SQL` constant).
   - `sync.py`: `SyncDatabase` sync wrapper, `models.py`: Pydantic models, `migrations.py`: JSON→SQLite migration.
 - **`dsa_coach/ai/`** — LLM provider and system prompts
-  - `client.py`: Anthropic `claude-sonnet-4-5` default, OpenAI `gpt-5.2`, extended thinking with configurable budget.
-  - `system_prompt.py`: Static `COACH_AGENT_SYSTEM_PROMPT` (~740 lines, 13 teaching pillars).
-  - `student_context.py`: `build_student_context()` + format helpers for dynamic context injection.
-  - `prompts.py`: Re-export facade + `get_agent_system_prompt()` composition function.
+  - `client.py`: Async (`AsyncAnthropic` / `AsyncOpenAI`) + sync LLM client (`claude-sonnet-5` default via `ANTHROPIC_MODEL`, `gpt-5.6-terra` via `OPENAI_MODEL`), adaptive extended thinking with configurable budget/effort.
+  - `formatting.py`: Pure Anthropic/OpenAI message & tool schema conversion and prompt-cache breakpoint helpers.
+  - `system_prompt.py`: Canonical `COACH_AGENT_SYSTEM_PROMPT` (13 teaching pillars, shrunk with dynamic scaffolding/interview mode and on-demand `get_curriculum_overview`).
+  - `student_context.py`: `build_student_context()` + format helpers (always includes today's date + computed scaffolding tier & interview mode).
+  - `prompts.py`: Re-export facade + `get_agent_system_prompt()` / `get_agent_system_blocks()` composition functions.
   - `tracing.py`: Optional Langfuse tracing (`traced_generation`, `traced_turn`) — no-ops unless `LANGFUSE_*` env vars are set.
-- **`dsa_coach/web/`** — Streamlit dashboard (uses `SyncDatabase`)
+- **`dsa_coach/web/`** — Streamlit dashboard (`dashboard.py`, `data.py`, `matrix_data.py`, `matrix_view.py`, `matrix_tooltips.py`, `actions.py`, `notes.py`; uses `SyncDatabase`)
 
-### Consolidated Tools (14 local + MCP)
+### Consolidated Tools (16 local + MCP)
 
-- **Session & Quest (4)**: `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`
+- **Session & Quest (5)**: `get_dashboard`, `start_quest`, `complete_quest`, `get_hint`, `set_curriculum_mode`
 - **Pattern (2)**: `list_patterns`, `get_pattern_details`
 - **Learning (3)**: `diagnose_understanding`, `record_learning`, `get_teaching_context`
 - **Progress (3)**: `get_progress_summary`, `record_review`, `reschedule_review`
 - **Code (2)**: `manage_solution`, `review_code`
+- **Curriculum (1)**: `get_curriculum_overview`
 - **Notes**: Provided by `mcp-obsidian` MCP server when `OBSIDIAN_API_KEY` is set
 
 ### Workflow State Machine
@@ -174,6 +180,7 @@ async def my_tool(db: Database, user_id: str = "default", my_param: str = "") ->
 - `LLM_PROVIDER`: "anthropic" (default) or "openai"
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
 - `COACH_WIDTH`: Terminal width (default: 88)
+- `COACH_HEADLESS`: Set to `1`/`true` to suppress `webbrowser.open()` side effects (for headless/web server backends)
 - `THINKING_BUDGET`: Toggles extended (adaptive) thinking on/off and sizes the `max_tokens` buffer (default: 10000, set to 0 to disable)
 - `THINKING_EFFORT`: Adaptive thinking depth (`low`/`medium`/`high`/`xhigh`/`max`, default: unset = API default "high")
 - `OBSIDIAN_API_KEY`: Obsidian Local REST API key (enables MCP note tools)

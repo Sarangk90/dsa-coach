@@ -189,3 +189,78 @@ async def test_get_all_pattern_progress(test_db):
 
     all_progress = await test_db.get_all_pattern_progress("default")
     assert len(all_progress) == 3
+
+
+@pytest.mark.asyncio
+async def test_get_messages_respects_limit_in_chronological_order(test_db):
+    """get_messages(limit=N) returns the N most recent messages in ascending order."""
+    session = await test_db.create_session()
+    for i in range(5):
+        await test_db.add_message(session.id, "user", f"msg-{i}")
+
+    messages = await test_db.get_messages(session.id, limit=2)
+    assert [m.content for m in messages] == ["msg-3", "msg-4"]
+
+
+@pytest.mark.asyncio
+async def test_add_milestone_is_idempotent_on_duplicate(test_db):
+    """Inserting the same milestone twice returns the original id without raising."""
+    first_id = await test_db.add_milestone(
+        user_id="default",
+        milestone_type="pattern_mastered",
+        description="Mastered Graphs!",
+        pattern_id="graphs",
+    )
+    second_id = await test_db.add_milestone(
+        user_id="default",
+        milestone_type="pattern_mastered",
+        description="Mastered Graphs!",
+        pattern_id="graphs",
+    )
+
+    assert second_id == first_id
+    recent = await test_db.get_recent_milestones("default", days=7)
+    assert len(recent) == 1
+
+
+@pytest.mark.asyncio
+async def test_add_mistake_dedups_per_quest_and_preserves_distinct_problems(test_db):
+    """Different problems with the same mistake_type in the same pattern each keep
+    their own mistake row, while repeating on the same quest increments recurrence."""
+    id_a = await test_db.add_mistake(
+        user_id="default",
+        quest_id="graphs_course_schedule",
+        pattern_id="graphs",
+        mistake_type="edge_case",
+        description="Missed disconnected cycle",
+        lesson_learned="Iterate all nodes",
+    )
+    id_a_repeat = await test_db.add_mistake(
+        user_id="default",
+        quest_id="graphs_course_schedule",
+        pattern_id="graphs",
+        mistake_type="edge_case",
+        description="Missed disconnected cycle again",
+    )
+    id_b = await test_db.add_mistake(
+        user_id="default",
+        quest_id="graphs_clone_graph",
+        pattern_id="graphs",
+        mistake_type="edge_case",
+        description="Missed None root",
+        lesson_learned="Guard empty input",
+    )
+
+    assert id_a_repeat == id_a
+    assert id_b != id_a
+
+    pattern_mistakes = await test_db.get_pattern_mistakes("default", "graphs")
+    by_quest = {m["quest_id"]: m for m in pattern_mistakes}
+    assert set(by_quest) == {"graphs_course_schedule", "graphs_clone_graph"}
+    assert by_quest["graphs_course_schedule"]["recurrence_count"] == 2
+    assert by_quest["graphs_course_schedule"]["lesson_learned"] == "Iterate all nodes"
+    assert by_quest["graphs_clone_graph"]["description"] == "Missed None root"
+
+    recurring = await test_db.get_recurring_mistake_types("default")
+    edge = next(r for r in recurring if r["type"] == "edge_case")
+    assert edge["count"] == 3

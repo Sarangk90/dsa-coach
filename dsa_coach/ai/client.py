@@ -10,6 +10,15 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from .formatting import (
+    ToolResult,
+    _convert_messages_to_openai,
+    _convert_tools_to_openai,
+    _flatten_system_blocks,
+    _with_single_cache_breakpoint,
+    format_tool_result_for_anthropic,
+    format_tool_result_for_openai,
+)
 from .tracing import traced_generation
 
 # Load environment variables
@@ -72,15 +81,6 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
-
-
-@dataclass
-class ToolResult:
-    """Result of executing a tool call."""
-
-    tool_use_id: str
-    content: str
-    is_error: bool = False
 
 
 @dataclass
@@ -369,59 +369,6 @@ def _build_thinking_kwargs(use_thinking: bool) -> dict[str, Any]:
     return kwargs
 
 
-def _with_single_cache_breakpoint(messages: list[dict]) -> list[dict]:
-    """Return a copy of `messages` with exactly one cache_control breakpoint.
-
-    Anthropic caches the conversation prefix up to a `cache_control` marker.
-    The tool-orchestration loop in SDKCoachAgent resends the same growing
-    `messages` list on every iteration (only appending, never rewriting), so
-    naively adding a fresh marker each call without removing the previous
-    one would accumulate breakpoints across iterations and exceed
-    Anthropic's 4-breakpoint-per-request limit (a 400 error) - in exactly the
-    deep tool-loop turns this is meant to speed up. This strips any stale
-    markers first, then marks only the last content block of the last
-    message, so a request always carries at most one message-side
-    breakpoint regardless of how many iterations already ran.
-
-    Returns a new list (messages/blocks are shallow-copied where modified);
-    the input is never mutated, so the caller's own history (e.g. the
-    session's in-memory message log) is unaffected.
-    """
-    if not messages:
-        return messages
-
-    cleaned: list[dict] = []
-    for msg in messages:
-        content = msg.get("content")
-        if isinstance(content, list):
-            new_content = [
-                {k: v for k, v in block.items() if k != "cache_control"}
-                if isinstance(block, dict)
-                else block
-                for block in content
-            ]
-            cleaned.append({**msg, "content": new_content})
-        else:
-            cleaned.append(dict(msg))
-
-    last_content = cleaned[-1].get("content")
-    if isinstance(last_content, list) and last_content:
-        last_block = last_content[-1]
-        if isinstance(last_block, dict):
-            last_content[-1] = {**last_block, "cache_control": {"type": "ephemeral"}}
-    elif isinstance(last_content, str):
-        cleaned[-1]["content"] = [
-            {
-                "type": "text",
-                "text": last_content,
-                "cache_control": {"type": "ephemeral"},
-            }
-        ]
-    # else: content missing/None/empty list - nothing sensible to mark.
-
-    return cleaned
-
-
 async def call_anthropic_with_tools(
     messages: list[dict],
     system: str | list[dict[str, Any]],
@@ -430,7 +377,7 @@ async def call_anthropic_with_tools(
     enable_thinking: bool | None = None,
 ) -> LLMResponse:
     """
-    Call Anthropic API with tool calling support and extended thinking.
+    Call Anthropic API asynchronously with tool calling support and extended thinking.
 
     Args:
         messages: List of message dicts (user/assistant only)
@@ -451,12 +398,7 @@ async def call_anthropic_with_tools(
             "Anthropic not available. Install anthropic and set ANTHROPIC_API_KEY."
         )
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-
     # Determine if thinking should be enabled for this call
-    # enable_thinking=None: use THINKING_BUDGET default
-    # enable_thinking=False: explicitly disable (for tool loop continuations)
-    # enable_thinking=True: explicitly enable
     use_thinking = THINKING_BUDGET > 0 if enable_thinking is None else enable_thinking
 
     # max_tokens is a hard cap on thinking + response combined; give thinking room to
@@ -467,10 +409,9 @@ async def call_anthropic_with_tools(
 
     # Cache the growing conversation history too: the tool-orchestration loop
     # resends the same messages prefix on every iteration, so this is at
-    # least as valuable as caching the system prompt (see _with_single_cache_breakpoint).
+    # least as valuable as caching the system prompt.
     cached_messages = _with_single_cache_breakpoint(messages)
 
-    # Build request kwargs
     kwargs: dict[str, Any] = {
         "model": ANTHROPIC_MODEL,
         "max_tokens": effective_max_tokens,
@@ -481,7 +422,6 @@ async def call_anthropic_with_tools(
     if tools:
         kwargs["tools"] = tools
 
-    # Add extended (adaptive) thinking config (Anthropic-specific)
     kwargs.update(_build_thinking_kwargs(use_thinking))
 
     with traced_generation(
@@ -495,19 +435,17 @@ async def call_anthropic_with_tools(
             "tool_count": len(tools) if tools else 0,
         },
     ) as generation:
-        response = client.messages.create(**kwargs)
+        async with anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) as client:
+            response = await client.messages.create(**kwargs)
 
-        # Extract token usage from response
         usage = response.usage
         input_tokens = usage.input_tokens if usage else 0
         output_tokens = usage.output_tokens if usage else 0
-        # Cache tokens are optional attributes (may not exist on older API versions)
         cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0 if usage else 0
         cache_creation = (
             getattr(usage, "cache_creation_input_tokens", 0) or 0 if usage else 0
         )
 
-        # Parse response (including thinking blocks)
         content = ""
         thinking_content = ""
         thinking_signature = ""
@@ -515,11 +453,8 @@ async def call_anthropic_with_tools(
 
         for block in response.content:
             if block.type == "thinking":
-                # Extended thinking block (Anthropic-specific)
                 thinking_content += getattr(block, "thinking", "")
-                thinking_signature = getattr(
-                    block, "signature", ""
-                )  # Required for replay
+                thinking_signature = getattr(block, "signature", "")
             elif block.type == "text":
                 content += block.text
             elif block.type == "tool_use":
@@ -568,7 +503,7 @@ async def call_openai_with_tools(
     max_tokens: int = 4096,
 ) -> LLMResponse:
     """
-    Call OpenAI API with tool calling support.
+    Call OpenAI API asynchronously with tool calling support.
 
     Args:
         messages: List of message dicts (including system)
@@ -583,9 +518,7 @@ async def call_openai_with_tools(
             "OpenAI not available. Install openai and set OPENAI_API_KEY."
         )
 
-    client = openai.OpenAI(api_key=OPENAI_API_KEY)
-
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "model": OPENAI_MODEL,
         "messages": messages,
         "max_completion_tokens": max_tokens,
@@ -604,17 +537,17 @@ async def call_openai_with_tools(
         input_data=messages,
         metadata={"tool_count": len(tools) if tools else 0},
     ) as generation:
-        response = client.chat.completions.create(**kwargs)
+        async with openai.AsyncOpenAI(
+            api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
+        ) as client:
+            response = await client.chat.completions.create(**kwargs)
 
-        # Extract token usage from response
         usage = response.usage
         input_tokens = usage.prompt_tokens if usage else 0
         output_tokens = usage.completion_tokens if usage else 0
-        # OpenAI doesn't have prompt caching like Anthropic
         cache_read = 0
         cache_creation = 0
 
-        # Parse response
         message = response.choices[0].message
         content = message.content or ""
         tool_calls = []
@@ -652,18 +585,6 @@ async def call_openai_with_tools(
     )
 
 
-def _flatten_system_blocks(system_prompt: str | list[dict[str, Any]]) -> str:
-    """Flatten Anthropic-style system content blocks into a plain string.
-
-    OpenAI's system message must be a plain string; it has no equivalent of
-    Anthropic's cache_control blocks, so callers on that path can't benefit
-    from prompt caching regardless - just join the block text.
-    """
-    if isinstance(system_prompt, str):
-        return system_prompt
-    return "\n\n".join(block.get("text", "") for block in system_prompt)
-
-
 async def get_ai_response_with_tools(
     messages: list[dict],
     system_prompt: str | list[dict[str, Any]],
@@ -699,13 +620,10 @@ async def get_ai_response_with_tools(
             enable_thinking=enable_thinking,
         )
     if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
-        # OpenAI needs system message in messages list
-        # Also convert any Anthropic-format messages to OpenAI format
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
             {"role": "system", "content": _flatten_system_blocks(system_prompt)}
         ] + converted_messages
-        # Convert tools to OpenAI format
         openai_tools = _convert_tools_to_openai(tools)
         return await call_openai_with_tools(
             messages=openai_messages,
@@ -723,7 +641,6 @@ async def get_ai_response_with_tools(
             enable_thinking=enable_thinking,
         )
     if OPENAI_AVAILABLE and OPENAI_API_KEY:
-        # Convert any Anthropic-format messages to OpenAI format
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
             {"role": "system", "content": _flatten_system_blocks(system_prompt)}
@@ -742,151 +659,36 @@ async def get_ai_response_with_tools(
     )
 
 
-def _convert_tools_to_openai(anthropic_tools: list[dict]) -> list[dict]:
-    """Convert Anthropic tool format to OpenAI function calling format."""
-    openai_tools = []
-    for tool in anthropic_tools:
-        openai_tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": tool["name"],
-                    "description": tool.get("description", ""),
-                    "parameters": tool.get(
-                        "input_schema", {"type": "object", "properties": {}}
-                    ),
-                },
-            }
-        )
-    return openai_tools
-
-
-def _convert_messages_to_openai(messages: list[dict]) -> list[dict]:
-    """Convert Anthropic-format messages to OpenAI format.
-
-    Handles:
-    - Assistant messages with tool_use blocks in content -> tool_calls array
-    - User messages with tool_result blocks in content -> separate tool messages
-    - Plain text messages are passed through unchanged
-    """
-    openai_messages = []
-
-    for msg in messages:
-        role = msg.get("role")
-        content = msg.get("content")
-
-        # Already has tool_calls (OpenAI format) - pass through
-        if "tool_calls" in msg:
-            openai_messages.append(msg)
-            continue
-
-        # Plain string content - pass through
-        if isinstance(content, str):
-            openai_messages.append(msg)
-            continue
-
-        # None content - pass through (can happen with tool call messages)
-        if content is None:
-            openai_messages.append(msg)
-            continue
-
-        # List content - need to convert
-        if isinstance(content, list):
-            if role == "assistant":
-                # Convert tool_use blocks to tool_calls
-                text_parts = []
-                tool_calls = []
-
-                for block in content:
-                    if isinstance(block, dict):
-                        if block.get("type") == "text":
-                            text_parts.append(block.get("text", ""))
-                        elif block.get("type") == "tool_use":
-                            tool_calls.append(
-                                {
-                                    "id": block.get("id"),
-                                    "type": "function",
-                                    "function": {
-                                        "name": block.get("name"),
-                                        "arguments": json.dumps(block.get("input", {})),
-                                    },
-                                }
-                            )
-
-                assistant_msg: dict[str, Any] = {"role": "assistant"}
-                if text_parts:
-                    assistant_msg["content"] = "\n".join(text_parts)
-                else:
-                    assistant_msg["content"] = None
-
-                if tool_calls:
-                    assistant_msg["tool_calls"] = tool_calls
-
-                openai_messages.append(assistant_msg)
-
-            elif role == "user":
-                # Check if this is a tool_result message
-                tool_results = []
-                text_parts = []
-
-                for block in content:
-                    if isinstance(block, dict):
-                        if block.get("type") == "tool_result":
-                            tool_results.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": block.get("tool_use_id"),
-                                    "content": block.get("content", ""),
-                                }
-                            )
-                        elif block.get("type") == "text":
-                            text_parts.append(block.get("text", ""))
-
-                # If we found tool results, add them as separate messages
-                if tool_results:
-                    openai_messages.extend(tool_results)
-                elif text_parts:
-                    # Regular user message with text blocks
-                    openai_messages.append(
-                        {
-                            "role": "user",
-                            "content": "\n".join(text_parts),
-                        }
-                    )
-            else:
-                # Unknown role with list content - try to extract text
-                openai_messages.append(msg)
-        else:
-            # Unknown content type - pass through
-            openai_messages.append(msg)
-
-    return openai_messages
-
-
-def format_tool_result_for_anthropic(tool_results: list[ToolResult]) -> list[dict]:
-    """Format tool results for Anthropic API."""
-    content = []
-    for result in tool_results:
-        content.append(
-            {
-                "type": "tool_result",
-                "tool_use_id": result.tool_use_id,
-                "content": result.content,
-                "is_error": result.is_error,
-            }
-        )
-    return content
-
-
-def format_tool_result_for_openai(tool_results: list[ToolResult]) -> list[dict]:
-    """Format tool results for OpenAI API."""
-    messages = []
-    for result in tool_results:
-        messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": result.tool_use_id,
-                "content": result.content,
-            }
-        )
-    return messages
+__all__ = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AVAILABLE",
+    "ANTHROPIC_MODEL",
+    "DEFAULT_MAX_TOKENS",
+    "LLMResponse",
+    "OPENAI_API_KEY",
+    "OPENAI_AVAILABLE",
+    "OPENAI_BASE_URL",
+    "OPENAI_MODEL",
+    "OPENAI_REASONING_EFFORT",
+    "PREFERRED_PROVIDER",
+    "THINKING_BUDGET",
+    "THINKING_EFFORT",
+    "TokenUsage",
+    "ToolCall",
+    "ToolResult",
+    "_build_thinking_kwargs",
+    "_convert_messages_to_openai",
+    "_convert_tools_to_openai",
+    "_flatten_system_blocks",
+    "_with_single_cache_breakpoint",
+    "call_anthropic",
+    "call_anthropic_with_tools",
+    "call_openai",
+    "call_openai_with_tools",
+    "check_ai_available",
+    "format_tool_result_for_anthropic",
+    "format_tool_result_for_openai",
+    "get_ai_response",
+    "get_ai_response_with_usage",
+    "get_ai_response_with_tools",
+]

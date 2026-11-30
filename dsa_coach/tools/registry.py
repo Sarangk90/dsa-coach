@@ -56,6 +56,32 @@ class RegisteredTool(BaseModel):
     parameters_schema: dict = Field(default_factory=dict)
 
 
+def _extract_param_descriptions(doc: str | None) -> dict[str, str]:
+    """Extract `:param name: description` entries from a Sphinx-style docstring."""
+    if not doc:
+        return {}
+    descriptions: dict[str, str] = {}
+    current_param: str | None = None
+    for raw_line in doc.splitlines():
+        line = raw_line.strip()
+        if line.startswith(":param "):
+            rest = line[len(":param ") :]
+            if ":" in rest:
+                name, desc = rest.split(":", 1)
+                current_param = name.strip()
+                descriptions[current_param] = desc.strip()
+                continue
+        elif line.startswith(":"):
+            current_param = None
+        elif current_param and line:
+            descriptions[current_param] = (
+                f"{descriptions[current_param]} {line}".strip()
+            )
+        elif not line:
+            current_param = None
+    return descriptions
+
+
 def tool(
     name: str | None = None,
     description: str | None = None,
@@ -77,39 +103,55 @@ def tool(
         # Build parameter schema from type hints
         hints = get_type_hints(func) if hasattr(func, "__annotations__") else {}
         sig = inspect.signature(func)
+        param_docs = _extract_param_descriptions(func.__doc__)
 
         properties = {}
         required = []
 
         for param_name, param in sig.parameters.items():
-            if param_name in ("self", "db", "ctx"):  # Skip context params
+            # Skip runtime-injected context parameters (not LLM-supplied arguments).
+            if param_name in (
+                "self",
+                "db",
+                "ctx",
+                "user_id",
+                "session_id",
+                "allow_browser",
+            ):
                 continue
 
             param_type = _unwrap_optional(hints.get(param_name, str))
 
             # Map Python types to JSON schema types
-            json_type = "string"
-            if param_type is int:
-                json_type = "integer"
-            elif param_type is float:
-                json_type = "number"
-            elif param_type is bool:
-                json_type = "boolean"
-            elif param_type is list:
-                json_type = "array"
-            elif param_type is dict:
-                json_type = "object"
+            prop: dict[str, Any] = {}
+            if typing.get_origin(param_type) is typing.Literal:
+                literal_vals = list(typing.get_args(param_type))
+                prop["type"] = "string"
+                if literal_vals:
+                    first = literal_vals[0]
+                    if isinstance(first, bool):
+                        prop["type"] = "boolean"
+                    elif isinstance(first, int):
+                        prop["type"] = "integer"
+                    elif isinstance(first, float):
+                        prop["type"] = "number"
+                    prop["enum"] = literal_vals
+            else:
+                json_type = "string"
+                if param_type is int:
+                    json_type = "integer"
+                elif param_type is float:
+                    json_type = "number"
+                elif param_type is bool:
+                    json_type = "boolean"
+                elif param_type is list:
+                    json_type = "array"
+                elif param_type is dict:
+                    json_type = "object"
+                prop["type"] = json_type
 
-            prop = {"type": json_type}
-
-            # Add description from docstring if available
-            if func.__doc__:
-                # Try to extract parameter description from docstring
-                doc_lines = func.__doc__.split("\n")
-                for line in doc_lines:
-                    if f":param {param_name}:" in line or "Args:" in line:
-                        # Simple extraction, could be improved
-                        pass
+            if param_name in param_docs and param_docs[param_name]:
+                prop["description"] = param_docs[param_name]
 
             properties[param_name] = prop
 

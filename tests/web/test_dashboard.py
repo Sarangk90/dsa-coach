@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 
 from dsa_coach.web import dashboard
 
@@ -91,6 +92,9 @@ class FakeStreamlit:
         self.text_input_returns: dict[str, str] = dict(text_input_returns or {})
         self.toast_messages: list[str] = []
         self.rerun_calls: int = 0
+
+    def set_page_config(self, **_kwargs):
+        pass
 
     def columns(self, spec):
         count = spec if isinstance(spec, int) else len(spec)
@@ -284,37 +288,6 @@ def _sample_dashboard_data() -> dict:
     }
 
 
-def test_render_problem_table_applies_filters(monkeypatch):
-    fake_st = FakeStreamlit(select_values=["S1", "All", "Done"])
-    monkeypatch.setattr(dashboard, "st", fake_st)
-
-    dashboard.render_problem_table(_sample_dashboard_data())
-
-    assert len(fake_st.dataframes) == 1
-    rows = fake_st.dataframes[0]
-    assert len(rows) == 1
-    assert rows[0]["Problem"] == "Two Sum"
-
-
-def test_render_problem_table_shows_info_when_no_matches(monkeypatch):
-    fake_st = FakeStreamlit(select_values=["S3", "All", "All"])
-    monkeypatch.setattr(dashboard, "st", fake_st)
-
-    dashboard.render_problem_table(_sample_dashboard_data())
-
-    assert fake_st.dataframes == []
-    assert fake_st.info_messages == ["No problems match filters"]
-
-
-def test_render_due_reviews_compact_shows_success_when_empty(monkeypatch):
-    fake_st = FakeStreamlit()
-    monkeypatch.setattr(dashboard, "st", fake_st)
-
-    dashboard.render_due_reviews_compact({"due_reviews": []})
-
-    assert fake_st.success_messages == ["None due!"]
-
-
 def test_render_activity_compact_shows_info_when_no_calendar_data(monkeypatch):
     fake_st = FakeStreamlit()
     monkeypatch.setattr(dashboard, "st", fake_st)
@@ -346,17 +319,6 @@ def test_render_activity_compact_all_zero_flags_no_recent_activity(monkeypatch):
     # A heatmap is still drawn, but it's clearly labelled as empty (not "all green").
     assert fake_st.plotly_calls
     assert "No problems solved in the last 6 weeks." in fake_st.caption_messages
-
-
-def test_render_compact_stats_sets_readiness_metric(monkeypatch):
-    fake_st = FakeStreamlit()
-    monkeypatch.setattr(dashboard, "st", fake_st)
-
-    dashboard.render_compact_stats(_sample_dashboard_data())
-
-    readiness_metrics = [m for m in fake_st.metric_calls if m[0] == "Readiness"]
-    assert readiness_metrics
-    assert readiness_metrics[0][1] == "85%"
 
 
 def test_render_command_center_shows_readiness_and_overdue(monkeypatch):
@@ -1258,3 +1220,78 @@ def test_render_matrix_tab_includes_log_a_solve(monkeypatch):
     dashboard.render_matrix_tab(_sample_dashboard_data())
 
     assert logged == ["matrix"]
+
+
+def test_render_activity_compact_orders_year_boundary_weeks_and_fixes_hover(
+    monkeypatch,
+):
+    """Regression: W52 of prior year must come before W1 of next year,
+    and hovertemplate must not double the 'W' prefix."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = {
+        "velocity": {
+            "calendar_data": [
+                {
+                    "date": "2025-12-29",
+                    "count": 2,
+                    "weekday": "Mon",
+                    "iso_year": 2025,
+                    "iso_week": 52,
+                },
+                {
+                    "date": "2026-01-01",
+                    "count": 1,
+                    "weekday": "Thu",
+                    "iso_year": 2026,
+                    "iso_week": 1,
+                },
+            ],
+            "avg_per_week": 1.5,
+            "power_day": "Mon",
+        },
+        "total_slice_problems": 10,
+        "total_slice_completed": 3,
+    }
+
+    dashboard.render_activity_compact(data)
+
+    assert fake_st.plotly_calls
+    fig: Any = fake_st.plotly_calls[0]
+    trace = fig.data[0]
+    assert list(trace.x) == ["W52", "W1"]
+    assert "W%{x}" not in trace.hovertemplate
+
+
+def test_practice_matrix_escapes_html_in_problem_and_pattern_names(monkeypatch):
+    """Problem and pattern names with < or > must be HTML-escaped in matrix markup."""
+    fake_st = FakeStreamlit()
+    monkeypatch.setattr(dashboard, "st", fake_st)
+
+    data = _sample_dashboard_data()
+    data["matrix"] = {
+        "days": ["2026-05-29"],
+        "patterns": [
+            {
+                "pattern": "binary_search",
+                "pattern_name": "Search <O(log n)>",
+                "done": 0,
+                "total": 1,
+                "problems": [
+                    {
+                        "name": "Find x < y",
+                        "status": "todo",
+                        "first_solved": None,
+                        "cells": {},
+                    }
+                ],
+            }
+        ],
+    }
+
+    dashboard.render_practice_matrix(data)
+
+    markup = "\n".join(fake_st.markdown_calls)
+    assert "Search &lt;O(log n)&gt;" in markup
+    assert "Find x &lt; y" in markup
