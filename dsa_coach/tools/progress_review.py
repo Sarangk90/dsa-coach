@@ -2,30 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
-from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS
 from ..curriculum import get_pattern_name, get_problem_name
-from ..domain.review_scheduling import anchor_relative_interval, next_review_interval
+from ..domain.review_scheduling import anchor_relative_interval
+from ..services.progress_recorder import record_review_result
 from ..storage.db import Database
-from ..storage.models import PatternProgress
 from .quest_helpers import (
-    _count_total_quests_for_pattern,
     _find_quest,
     _get_solutions_dir,
     _normalize_quest_id,
     _resolve_canonical_quest_id,
 )
 from .registry import ToolResult, tool
-
-
-async def _resolve_review_deadline(db: Database, user_id: str) -> date | None:
-    """Review deadline = interview_date - buffer; None when no interview date set."""
-    iso = await db.get_interview_date(user_id)
-    if not iso:
-        return None
-    return date.fromisoformat(iso) - timedelta(days=INTERVIEW_REVIEW_BUFFER_DAYS)
 
 
 @tool(
@@ -133,6 +123,12 @@ async def record_review(
     """
     Record a spaced repetition review.
 
+    Delegates the actual recording (schedule update, practice event, derived
+    stats) to ``dsa_coach.services.progress_recorder.record_review_result`` -
+    the same function the dashboard's review Pass/Fail buttons use, so the
+    two surfaces can never disagree about cadence or derived progress. This
+    tool keeps only the argument validation and ``ToolResult`` formatting.
+
     :param quest_id: The quest that was reviewed
     :param success: Whether the review was successful
     :param hints_used: Number of hints used during the review (0 = clean review)
@@ -148,87 +144,30 @@ async def record_review(
             error="next_review_in_days must be 0 or greater",
         )
 
-    quest_id = _resolve_canonical_quest_id(quest_id)
-
-    completion = await db.get_quest_completion(user_id, quest_id)
-    if not completion:
-        return ToolResult(
-            success=False,
-            error=f"Quest '{quest_id}' not found in completions",
-        )
-
-    completion.review_count += 1
-    completion.last_reviewed = datetime.now()
-
-    if next_review_in_days is not None:
-        # Explicit student request wins over the automatic cadence - even on
-        # a failed review, where the cadence would otherwise force 1 day.
-        completion.next_review_in = next_review_in_days
-    else:
-        # Interview-aware cadence: compressed + deadline-capped during the run-up,
-        # normal spaced repetition otherwise (incl. when no interview date is set).
-        deadline = await _resolve_review_deadline(db, user_id)
-        completion.next_review_in = next_review_interval(
-            review_count=completion.review_count,
-            success=success,
-            today=datetime.now().date(),
-            deadline=deadline,
-        )
-
-    await db.upsert_quest_completion(completion)
-
-    # Append-only practice event (matrix history).
-    await db.add_practice_event(
-        user_id=user_id,
-        quest_id=quest_id,
-        pattern_id=completion.pattern_id,
-        event_type="review",
+    outcome = await record_review_result(
+        db,
+        user_id,
+        quest_id,
         success=success,
         hints_used=hints_used,
+        next_review_in_days=next_review_in_days,
     )
-
-    pattern_progress = await db.get_pattern_progress(user_id, completion.pattern_id)
-    curriculum_total = _count_total_quests_for_pattern(completion.pattern_id)
-    quests_total = (
-        curriculum_total
-        if curriculum_total > 0
-        else (pattern_progress.quests_total if pattern_progress else 0)
-    )
-
-    derived_stats = await db.get_derived_pattern_stats(
-        user_id, completion.pattern_id, quests_total=quests_total
-    )
-
-    if not pattern_progress:
-        pattern_progress = PatternProgress(
-            id=f"{user_id}_{completion.pattern_id}",
-            user_id=user_id,
-            pattern_id=completion.pattern_id,
-            quests_total=quests_total,
+    if outcome is None:
+        canonical_quest_id = _resolve_canonical_quest_id(quest_id)
+        return ToolResult(
+            success=False,
+            error=f"Quest '{canonical_quest_id}' not found in completions",
         )
-
-    if quests_total > 0:
-        pattern_progress.quests_total = quests_total
-
-    pattern_progress.last_practiced = datetime.now()
-    pattern_progress.quests_completed = int(derived_stats["quests_completed"])
-    pattern_progress.progress = int(derived_stats["progress"])
-    if derived_stats["mastered"] and not pattern_progress.mastered:
-        pattern_progress.mastered = True
-
-    await db.upsert_pattern_progress(pattern_progress)
-
-    next_review_date = datetime.now() + timedelta(days=completion.next_review_in)
 
     return ToolResult(
         success=True,
         data={
-            "quest_id": quest_id,
-            "review_count": completion.review_count,
-            "next_review_in_days": completion.next_review_in,
-            "next_review_date": next_review_date.date().isoformat(),
+            "quest_id": outcome.quest_id,
+            "review_count": outcome.review_count,
+            "next_review_in_days": outcome.next_review_in_days,
+            "next_review_date": outcome.next_review_date,
         },
-        message=f"Review recorded. Next review in {completion.next_review_in} days.",
+        message=f"Review recorded. Next review in {outcome.next_review_in_days} days.",
     )
 
 

@@ -153,3 +153,36 @@ def test_sync_database_practice_events_roundtrip(tmp_path):
         assert len(events) == 1
         assert events[0].event_type == "solve"
         assert events[0].time_minutes == 15
+
+
+def test_sync_database_record_solve_and_review_result(tmp_path):
+    """The sync wrappers used by the dashboard delegate to the shared
+    progress-recording service, so a solve + review roundtrip through
+    SyncDatabase behaves exactly like the async path used by agent tools."""
+    db_path = tmp_path / "sync_progress.db"
+
+    with SyncDatabase(db_path) as db:
+        outcome = db.record_solve(
+            "u1", "arrays_hashing_two_sum", time_minutes=20, hints_used=0
+        )
+        assert outcome is not None
+        assert outcome.already_completed is False
+        assert outcome.pattern_id == "arrays_hashing"
+
+        completion = db.get_quest_completion("u1", "arrays_hashing_two_sum")
+        assert completion is not None
+        assert completion.time_minutes == 20
+
+        # Re-solving is a no-op, mirroring the async service's guard.
+        again = db.record_solve("u1", "arrays_hashing_two_sum")
+        assert again is not None
+        assert again.already_completed is True
+
+        review = db.record_review_result("u1", "arrays_hashing_two_sum", success=True)
+        assert review is not None
+        assert review.review_count == 1
+        assert review.next_review_in_days > 0
+
+        # An unresolved quest id has nothing to solve or review.
+        assert db.record_solve("u1", "not_a_real_quest") is None
+        assert db.record_review_result("u1", "not_a_real_quest") is None

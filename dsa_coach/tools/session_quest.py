@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import webbrowser
-from datetime import datetime
 
-from ..constants import MASTERY_THRESHOLD, NOTE_SUGGESTION_THRESHOLD
+from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
+from ..services.progress_recorder import record_solve
 from ..storage.db import Database
-from ..storage.models import PatternProgress, QuestCompletion
 from .quest_helpers import (
     SELECTABLE_CURRICULUM_MODES,
-    _count_total_quests_for_pattern,
     _find_quest,
     _find_similar_quests,
     _get_active_mode,
@@ -22,7 +20,6 @@ from .quest_helpers import (
     _normalize_pattern_id,
     _normalize_quest_id,
     _recommend_next_quest,
-    _resolve_canonical_quest_id,
     _set_active_mode,
     should_create_note,
 )
@@ -283,6 +280,15 @@ async def complete_quest(
     """
     Complete current quest with INTERNAL hooks.
 
+    The actual recording (completion record, practice event, derived stats,
+    daily log, mastery milestone) is delegated to
+    ``dsa_coach.services.progress_recorder.record_solve`` - the same function
+    the dashboard's "Log a solve" action uses, so the two surfaces can never
+    disagree about scheduling, derived progress, or milestones. This tool
+    keeps only the agent-specific concerns: resolving the quest from session
+    state, and the note-suggestion hook (mentorship text only the agent
+    delivers).
+
     Hooks (deterministic, always execute):
     1. log_session_activity - Always logs problems solved
     2. check_milestone - Awards milestone if progress >= 80
@@ -308,8 +314,16 @@ async def complete_quest(
         )
 
     active_mode = await _get_active_mode(db, user_id)
-    quest = _find_quest(session.current_quest, active_mode)
-    if not quest:
+    outcome = await record_solve(
+        db,
+        user_id,
+        session.current_quest,
+        success=success,
+        time_minutes=time_minutes,
+        hints_used=hints_used,
+        mode=active_mode,
+    )
+    if outcome is None:
         error_msg = f"Quest '{session.current_quest}' not found in curriculum"
         log.error(error_msg)
         return ToolResult(
@@ -317,18 +331,11 @@ async def complete_quest(
             error=error_msg,
         )
 
-    quest_id = _resolve_canonical_quest_id(session.current_quest, active_mode)
-    pattern_id = quest.get("pattern", "unknown")
-
-    # Check if this quest was already completed (re-completion check)
-    existing_completion = await db.get_quest_completion(user_id, quest_id)
-    is_new_completion = existing_completion is None
-
-    if not is_new_completion:
+    if outcome.already_completed:
         # Quest already completed - reject with clear message
         log.logger.info(
-            f"RE_COMPLETION_REJECTED | quest={quest_id} "
-            f"original_completion={existing_completion.completed_at.isoformat()}"
+            f"RE_COMPLETION_REJECTED | quest={outcome.quest_id} "
+            f"original_completion={outcome.completed_at.isoformat()}"
         )
         # Clear current quest since they're "done" with it
         session.current_quest = None
@@ -337,144 +344,60 @@ async def complete_quest(
         return ToolResult(
             success=True,  # Not an error, just already done
             data={
-                "quest_id": quest_id,
+                "quest_id": outcome.quest_id,
                 "already_completed": True,
-                "original_completion": existing_completion.completed_at.isoformat(),
+                "original_completion": outcome.completed_at.isoformat(),
                 "message": "This quest was already completed. Progress unchanged.",
             },
-            message=f"Quest '{quest.get('title', quest_id)}' was already completed on "
-            f"{existing_completion.completed_at.strftime('%Y-%m-%d')}. "
+            message=f"Quest '{outcome.title}' was already completed on "
+            f"{outcome.completed_at.strftime('%Y-%m-%d')}. "
             "No changes made to progress.",
         )
-
-    # NEW COMPLETION - Insert the quest completion record (SOURCE OF TRUTH)
-    # Counters (quests_completed, progress) are now DERIVED from this table
-    completion = QuestCompletion(
-        id=f"{user_id}_{quest_id}",
-        user_id=user_id,
-        quest_id=quest_id,
-        pattern_id=pattern_id,
-        completed_at=datetime.now(),
-        time_minutes=time_minutes,
-        hints_used=hints_used,
-        success=success,
-        last_reviewed=datetime.now(),
-        next_review_in=1,  # Review tomorrow
-    )
-    await db.upsert_quest_completion(completion)
-
-    # Append-only practice event (matrix history). Snapshot logic above is untouched.
-    await db.add_practice_event(
-        user_id=user_id,
-        quest_id=quest_id,
-        pattern_id=pattern_id,
-        event_type="solve",
-        success=success,
-        time_minutes=time_minutes,
-        hints_used=hints_used,
-    )
-
-    # Always prefer the live curriculum total so a grown curriculum refreshes
-    # the denominator (prevents stale quests_total drift). Fall back to any
-    # stored value only when the pattern isn't in the curriculum.
-    pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-    curriculum_total = _count_total_quests_for_pattern(pattern_id, active_mode)
-    if curriculum_total > 0:
-        quests_total = curriculum_total
-    elif pattern_progress and pattern_progress.quests_total > 0:
-        quests_total = pattern_progress.quests_total
-    else:
-        quests_total = 0
-
-    # Get derived stats from quest_completions (single source of truth)
-    # Pass quests_total for proper progress scaling
-    derived_stats = await db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=quests_total
-    )
-    derived_progress = derived_stats["progress"]
-    derived_quests_completed = derived_stats["quests_completed"]
-
-    # Update pattern_progress for non-derived fields (last_practiced, mastered, quests_total)
-    if not pattern_progress:
-        pattern_progress = PatternProgress(
-            id=f"{user_id}_{pattern_id}",
-            user_id=user_id,
-            pattern_id=pattern_id,
-            quests_total=quests_total,
-        )
-
-    # Refresh the denominator from the curriculum so it can't go stale.
-    if quests_total > 0:
-        pattern_progress.quests_total = quests_total
-
-    # Update timestamp (not a counter, still needed)
-    pattern_progress.last_practiced = datetime.now()
-    # Sync derived values into pattern_progress for fast reads.
-    pattern_progress.quests_completed = derived_quests_completed
-    pattern_progress.progress = derived_progress
-
-    await db.upsert_pattern_progress(pattern_progress)
 
     # Clear current quest
     session.current_quest = None
     await db.update_session(session)
 
     # ============================================
-    # HOOK 1: Log Session Activity (ALWAYS)
+    # HOOK 1: Log Session Activity (ALWAYS - the write itself happens inside
+    # record_solve; this just surfaces it in the tool logs)
     # ============================================
     log.hook_executed("log_session_activity", f"problems=1 time={time_minutes}m")
-    await db.upsert_daily_log(
-        user_id=user_id,
-        problems_delta=1,
-        time_delta_mins=time_minutes or 0,
-        hints_delta=hints_used,
-        pattern_worked=pattern_id,
-    )
 
     # ============================================
-    # HOOK 2: Check Milestone (CONDITIONAL)
+    # HOOK 2: Check Milestone (CONDITIONAL - awarding itself happens inside
+    # record_solve; this just surfaces the outcome in the tool logs)
     # ============================================
-    milestone_awarded = None
-    if derived_progress >= MASTERY_THRESHOLD and not pattern_progress.mastered:
-        pattern_progress.mastered = True
-        await db.upsert_pattern_progress(pattern_progress)
-
-        pattern_name = get_pattern_name(pattern_id)
-        milestone_id = await db.add_milestone(
-            user_id=user_id,
-            milestone_type="pattern_mastered",
-            description=f"Mastered {pattern_name}!",
-            pattern_id=pattern_id,
-        )
-        milestone_awarded = {
-            "type": "pattern_mastered",
-            "id": milestone_id,
-            "description": f"Mastered {pattern_name}!",
-        }
+    if outcome.milestone_awarded:
         log.hook_executed(
-            "check_milestone", f"AWARDED pattern_mastered for {pattern_id}"
+            "check_milestone", f"AWARDED pattern_mastered for {outcome.pattern_id}"
         )
     else:
-        log.hook_executed("check_milestone", f"skipped (progress={derived_progress})")
+        log.hook_executed(
+            "check_milestone", f"skipped (progress={outcome.pattern_progress})"
+        )
 
     # ============================================
-    # HOOK 3: Check Note Creation (CONDITIONAL)
+    # HOOK 3: Check Note Creation (CONDITIONAL, agent-only: produces
+    # mentorship text, so it stays here rather than in the shared service)
     # ============================================
     note_suggestion = None
-    if derived_progress >= NOTE_SUGGESTION_THRESHOLD:
+    if outcome.pattern_progress >= NOTE_SUGGESTION_THRESHOLD:
         should_create, reason = should_create_note(
-            pattern_id,
-            derived_progress,
+            outcome.pattern_id,
+            outcome.pattern_progress,
             session_messages=0,
             progress_gain=0,
         )
         if should_create:
             note_suggestion = {
-                "pattern_id": pattern_id,
+                "pattern_id": outcome.pattern_id,
                 "reason": reason,
                 "action": "Consider creating a pattern note to solidify learning",
             }
-            log.hook_executed("check_note_creation", f"suggested for {pattern_id}")
+            log.hook_executed(
+                "check_note_creation", f"suggested for {outcome.pattern_id}"
+            )
         else:
             log.hook_executed("check_note_creation", f"skipped: {reason}")
     else:
@@ -483,24 +406,21 @@ async def complete_quest(
             f"skipped (progress < {NOTE_SUGGESTION_THRESHOLD})",
         )
 
-    # Get total quests completed (derived from quest_completions table)
-    total_quests_completed = await db.get_total_quests_completed(user_id)
-
-    log.success(f"quest={quest_id} progress={derived_progress}%")
+    log.success(f"quest={outcome.quest_id} progress={outcome.pattern_progress}%")
     return ToolResult(
         success=True,
         data={
-            "quest_id": quest_id,
-            "title": quest.get("title", quest_id),
-            "pattern_id": pattern_id,
-            "pattern_progress": derived_progress,
-            "quests_completed": total_quests_completed,
+            "quest_id": outcome.quest_id,
+            "title": outcome.title,
+            "pattern_id": outcome.pattern_id,
+            "pattern_progress": outcome.pattern_progress,
+            "quests_completed": outcome.total_quests_completed,
             # Hook results
             "activity_logged": True,
-            "milestone_awarded": milestone_awarded,
+            "milestone_awarded": outcome.milestone_awarded,
             "note_suggestion": note_suggestion,
         },
-        message=f"Quest complete! Pattern progress: {derived_progress}%",
+        message=f"Quest complete! Pattern progress: {outcome.pattern_progress}%",
     )
 
 

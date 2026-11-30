@@ -12,6 +12,12 @@ Usage:
 import asyncio
 from pathlib import Path
 
+from ..services.progress_recorder import (
+    ReviewOutcome,
+    SolveOutcome,
+    record_review_result,
+    record_solve,
+)
 from .db import DEFAULT_DB_PATH, Database
 from .models import (
     ConceptUnderstanding,
@@ -163,6 +169,59 @@ class SyncDatabase:
     def upsert_quest_completion(self, completion: QuestCompletion) -> None:
         """Create or update quest completion."""
         self._run(self._db.upsert_quest_completion(completion))
+
+    def record_solve(
+        self,
+        user_id: str,
+        quest_id: str,
+        *,
+        success: bool = True,
+        time_minutes: int | None = None,
+        hints_used: int = 0,
+    ) -> SolveOutcome | None:
+        """Record a first-time solve (dashboard entry point).
+
+        Delegates to the same `record_solve` service the `complete_quest`
+        agent tool uses, so a solve marked from the dashboard behaves
+        identically (scheduling, derived stats, milestones). Returns `None`
+        when `quest_id` doesn't resolve to a curriculum problem.
+        """
+        return self._run(
+            record_solve(
+                self._db,
+                user_id,
+                quest_id,
+                success=success,
+                time_minutes=time_minutes,
+                hints_used=hints_used,
+            )
+        )
+
+    def record_review_result(
+        self,
+        user_id: str,
+        quest_id: str,
+        *,
+        success: bool = True,
+        hints_used: int = 0,
+        next_review_in_days: int | None = None,
+    ) -> ReviewOutcome | None:
+        """Record a spaced-repetition review result (dashboard entry point).
+
+        Delegates to the same `record_review_result` service the
+        `record_review` agent tool uses. Returns `None` when `quest_id` has
+        no completion record to review.
+        """
+        return self._run(
+            record_review_result(
+                self._db,
+                user_id,
+                quest_id,
+                success=success,
+                hints_used=hints_used,
+                next_review_in_days=next_review_in_days,
+            )
+        )
 
     def add_practice_event(
         self,
