@@ -64,6 +64,7 @@ export function App() {
   const [streamingTools, setStreamingTools] = useState<string[]>([]);
   const [finishing, setFinishing] = useState(false);
   const [runPassedForQuest, setRunPassedForQuest] = useState<string | null>(null);
+  const [learnerTurnsCount, setLearnerTurnsCount] = useState(0);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -71,6 +72,7 @@ export function App() {
   } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const notify = useCallback(
@@ -113,13 +115,24 @@ export function App() {
       quest_id?: string | null;
       blind_mode?: boolean;
     }) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setStreaming(false);
+      setStreamingText("");
+      setStreamingThinking("");
+      setStreamingTools([]);
+
       const created = await api.createSession(opts || { mode: "greeting" });
+      activeSessionIdRef.current = created.id;
       setActiveSession(created);
       setMessages([]);
       setVisualTrace(null);
       setRunPassedForQuest(null);
+      setLearnerTurnsCount(0);
       const b = await api.getBriefing(created.id);
-      setBriefing(b);
+      if (activeSessionIdRef.current === created.id) {
+        setBriefing(b);
+      }
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       return created;
     },
@@ -183,10 +196,20 @@ export function App() {
 
   const loadSession = useCallback(
     async (sessionId: string) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setStreaming(false);
+      setStreamingText("");
+      setStreamingThinking("");
+      setStreamingTools([]);
       try {
         const res = await api.getSessionMessages(sessionId);
+        activeSessionIdRef.current = res.session.id;
         setActiveSession(res.session);
         setMessages(res.messages);
+        const resumedUserTurns = res.messages.filter((m) => m.role === "user").length;
+        setLearnerTurnsCount(Math.max(0, resumedUserTurns - 1));
+        setRunPassedForQuest(null);
         if (res.visual_traces.length > 0) {
           setVisualTrace(res.visual_traces[res.visual_traces.length - 1].trace);
         } else {
@@ -194,7 +217,9 @@ export function App() {
         }
         if (res.messages.length === 0) {
           const b = await api.getBriefing(sessionId);
-          setBriefing(b);
+          if (activeSessionIdRef.current === sessionId) {
+            setBriefing(b);
+          }
         }
         if (res.session.current_quest) {
           setDrawerOpen(true);
@@ -208,9 +233,19 @@ export function App() {
   );
 
   const sendMessage = useCallback(
-    async (text: string, sessionOverride?: SessionDetail) => {
+    async (
+      text: string,
+      sessionOverride?: SessionDetail,
+      options?: { isKickoff?: boolean }
+    ) => {
       const targetSession = sessionOverride || activeSession;
       if (!targetSession) return;
+      const targetSessionId = targetSession.id;
+      activeSessionIdRef.current = targetSessionId;
+
+      if (!options?.isKickoff) {
+        setLearnerTurnsCount((c) => c + 1);
+      }
 
       const optimisticUser: ChatMessage = {
         id: `local-${Date.now()}`,
@@ -231,9 +266,10 @@ export function App() {
       let finalThinking = "";
 
       try {
-        await streamChatTurn(targetSession.id, text, {
+        await streamChatTurn(targetSessionId, text, {
           signal: controller.signal,
           onEvent: (ev) => {
+            if (activeSessionIdRef.current !== targetSessionId) return;
             if (ev.event === "thinking_delta") {
               const delta = String(ev.data.text || "");
               finalThinking += delta;
@@ -255,7 +291,7 @@ export function App() {
                 | undefined;
               if (wf) {
                 setActiveSession((prev) =>
-                  prev
+                  prev && prev.id === targetSessionId
                     ? {
                         ...prev,
                         mode: wf.mode || prev.mode,
@@ -284,6 +320,7 @@ export function App() {
           },
         });
 
+        if (activeSessionIdRef.current !== targetSessionId) return;
         if (finalContent || finalThinking) {
           setMessages((prev) => [
             ...prev,
@@ -298,6 +335,7 @@ export function App() {
         }
         invalidateProgress();
       } catch (err) {
+        if (activeSessionIdRef.current !== targetSessionId) return;
         if ((err as Error).name === "AbortError") {
           if (finalContent.trim()) {
             setMessages((prev) => [
@@ -316,11 +354,13 @@ export function App() {
           notify(err instanceof Error ? err.message : "Chat failed", "error");
         }
       } finally {
-        abortRef.current = null;
-        setStreaming(false);
-        setStreamingText("");
-        setStreamingThinking("");
-        setStreamingTools([]);
+        if (activeSessionIdRef.current === targetSessionId) {
+          abortRef.current = null;
+          setStreaming(false);
+          setStreamingText("");
+          setStreamingThinking("");
+          setStreamingTools([]);
+        }
       }
     },
     [activeSession, invalidateProgress, notify]
@@ -367,7 +407,7 @@ export function App() {
       setDrawerOpen(true);
       setDrawerTab("code");
     }
-    await sendMessage(action.prompt, updated);
+    await sendMessage(action.prompt, updated, { isKickoff: true });
   };
 
   const handleStartReview = async (item: ReviewItem, blind: boolean) => {
@@ -383,7 +423,7 @@ export function App() {
     const prompt = blind
       ? `Start a blind cold-recall review for "${item.title}" without naming its pattern. Ask me to state the pattern, core invariant, and complexity first.`
       : `Let's review "${item.title}". Ask me to recall the core invariant and edge cases.`;
-    await sendMessage(prompt, sess);
+    await sendMessage(prompt, sess, { isKickoff: true });
   };
 
   const handleStartQuest = async (
@@ -404,7 +444,7 @@ export function App() {
     const prompt = blind
       ? `I'm reviewing "${title}" in blind mode. Don't reveal the pattern — ask me how I'd recognize it from the constraints first.`
       : `Let's practice "${title}". Guide me Socratically starting with the brute-force baseline and what bottleneck we can eliminate.`;
-    await sendMessage(prompt, sess);
+    await sendMessage(prompt, sess, { isKickoff: true });
   };
 
   const handleLearnPattern = async (patternId: string, patternName: string) => {
@@ -416,7 +456,8 @@ export function App() {
     setView("coach");
     await sendMessage(
       `Teach me the "${patternName}" pattern from first principles. Start with a quick diagnostic question to gauge what I already know.`,
-      sess
+      sess,
+      { isKickoff: true }
     );
   };
 
@@ -497,9 +538,8 @@ export function App() {
     }
   };
 
-  const userTurnsCount = messages.filter((m) => m.role === "user").length;
   const canPassRecall =
-    userTurnsCount >= 1 ||
+    learnerTurnsCount >= 1 ||
     (activeSession?.current_quest !== null &&
       runPassedForQuest === activeSession?.current_quest);
 

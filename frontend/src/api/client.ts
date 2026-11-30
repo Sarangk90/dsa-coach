@@ -250,9 +250,9 @@ export const api = {
       `/api/solutions/${encodeURIComponent(questId)}?blind_mode=${blindMode ? "true" : "false"}`
     ),
 
-  saveSolution: (questId: string, content: string, etag: string) =>
+  saveSolution: (questId: string, content: string, etag: string, blindMode = false) =>
     apiFetch<{ quest_id: string; saved: boolean; etag: string }>(
-      `/api/solutions/${encodeURIComponent(questId)}`,
+      `/api/solutions/${encodeURIComponent(questId)}?blind_mode=${blindMode ? "true" : "false"}`,
       {
         method: "PUT",
         body: JSON.stringify({ content }),

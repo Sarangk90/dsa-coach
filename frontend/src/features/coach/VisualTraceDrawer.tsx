@@ -86,7 +86,7 @@ export function VisualTraceDrawer({ trace }: VisualTraceDrawerProps) {
             className="text-[0.7rem] font-semibold uppercase tracking-wider"
             style={{ color: "var(--accent)" }}
           >
-            {trace.kind.replace("_", " ")} trace
+            {(trace.kind || "array").replace("_", " ")} trace
           </span>
           <h3 className="text-[0.98rem] font-semibold leading-snug">{trace.title}</h3>
           {trace.subtitle && (

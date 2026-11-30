@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+from collections.abc import AsyncIterator
 from datetime import datetime
 
 import aiosqlite
@@ -25,6 +27,10 @@ class ProgressMixin:
 
     async def _commit_if_needed(self) -> None:
         await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        yield
 
     async def get_pattern_progress(
         self, user_id: str, pattern_id: str
@@ -55,37 +61,38 @@ class ProgressMixin:
     async def upsert_pattern_progress(self, progress: PatternProgress) -> None:
         """Create or update pattern progress."""
         progress.id = f"{progress.user_id}_{progress.pattern_id}"
-        await self.conn.execute(
-            """
-            INSERT INTO pattern_progress (id, user_id, pattern_id, progress, quests_completed, quests_total, concepts_understood, concepts_total, last_practiced, next_review, mastered)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, pattern_id) DO UPDATE SET
-                progress = excluded.progress,
-                quests_completed = excluded.quests_completed,
-                quests_total = excluded.quests_total,
-                concepts_understood = excluded.concepts_understood,
-                concepts_total = excluded.concepts_total,
-                last_practiced = excluded.last_practiced,
-                next_review = excluded.next_review,
-                mastered = excluded.mastered
-            """,
-            (
-                progress.id,
-                progress.user_id,
-                progress.pattern_id,
-                progress.progress,
-                progress.quests_completed,
-                progress.quests_total,
-                json.dumps(progress.concepts_understood),
-                progress.concepts_total,
-                progress.last_practiced.isoformat()
-                if progress.last_practiced
-                else None,
-                progress.next_review.isoformat() if progress.next_review else None,
-                1 if progress.mastered else 0,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO pattern_progress (id, user_id, pattern_id, progress, quests_completed, quests_total, concepts_understood, concepts_total, last_practiced, next_review, mastered)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, pattern_id) DO UPDATE SET
+                    progress = excluded.progress,
+                    quests_completed = excluded.quests_completed,
+                    quests_total = excluded.quests_total,
+                    concepts_understood = excluded.concepts_understood,
+                    concepts_total = excluded.concepts_total,
+                    last_practiced = excluded.last_practiced,
+                    next_review = excluded.next_review,
+                    mastered = excluded.mastered
+                """,
+                (
+                    progress.id,
+                    progress.user_id,
+                    progress.pattern_id,
+                    progress.progress,
+                    progress.quests_completed,
+                    progress.quests_total,
+                    json.dumps(progress.concepts_understood),
+                    progress.concepts_total,
+                    progress.last_practiced.isoformat()
+                    if progress.last_practiced
+                    else None,
+                    progress.next_review.isoformat() if progress.next_review else None,
+                    1 if progress.mastered else 0,
+                ),
+            )
+            await self._commit_if_needed()
 
     def _row_to_pattern_progress(self, row: aiosqlite.Row) -> PatternProgress:
         """Convert database row to PatternProgress model."""

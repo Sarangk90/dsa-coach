@@ -6,6 +6,7 @@ The Database class composes domain-specific mixins for a clean public API.
 
 import asyncio
 import contextlib
+import contextvars
 import shutil
 import uuid
 from collections.abc import AsyncIterator
@@ -34,6 +35,10 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 # v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
 SCHEMA_VERSION = 8
 
+_TX_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "dsa_coach_tx_depth", default=0
+)
+
 
 class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMixin):
     """Async SQLite database wrapper with WAL concurrency and atomic transactions."""
@@ -42,7 +47,6 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         self.db_path = Path(db_path)
         self._connection: aiosqlite.Connection | None = None
         self._tx_lock = asyncio.Lock()
-        self._tx_depth = 0
 
     async def connect(self) -> None:
         """Open database connection, configure SQLite pragmas, and ensure schema exists."""
@@ -61,33 +65,53 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
 
     async def _commit_if_needed(self) -> None:
         """Commit immediately unless inside an explicit ``transaction()`` block."""
-        if self._tx_depth == 0:
+        if _TX_DEPTH.get() == 0:
             await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        """Serialize standalone writes against active ``transaction()`` blocks.
+
+        When called inside an outer ``transaction()`` in the same task, this is
+        a zero-cost re-entrant pass-through. Otherwise it acquires ``_tx_lock``
+        so concurrent requests never slip writes into another task's transaction.
+        """
+        if _TX_DEPTH.get() > 0:
+            yield
+            return
+        async with self._tx_lock:
+            yield
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         """Run a multi-statement mutation inside an atomic ``BEGIN IMMEDIATE`` transaction.
 
-        Serialized per ``Database`` instance via ``_tx_lock`` so concurrent async
-        callers sharing one connection never collide on SQLite transaction state.
+        Re-entrant within the same asyncio Task via ContextVar, while strictly
+        serialized across concurrent tasks via ``_tx_lock``.
         """
+        depth = _TX_DEPTH.get()
+        if depth > 0:
+            token = _TX_DEPTH.set(depth + 1)
+            try:
+                yield
+            finally:
+                _TX_DEPTH.reset(token)
+            return
+
         async with self._tx_lock:
-            if self._tx_depth == 0:
-                if self.conn.in_transaction:
-                    await self.conn.commit()
-                await self.conn.execute("BEGIN IMMEDIATE")
-            self._tx_depth += 1
+            if self.conn.in_transaction:
+                await self.conn.commit()
+            await self.conn.execute("BEGIN IMMEDIATE")
+            token = _TX_DEPTH.set(1)
             try:
                 yield
             except BaseException:
-                self._tx_depth -= 1
-                if self._tx_depth == 0:
-                    await self.conn.rollback()
+                _TX_DEPTH.reset(token)
+                await self.conn.rollback()
                 raise
             else:
-                self._tx_depth -= 1
-                if self._tx_depth == 0:
-                    await self.conn.commit()
+                _TX_DEPTH.reset(token)
+                await self.conn.commit()
 
     async def close(self) -> None:
         """Close database connection."""

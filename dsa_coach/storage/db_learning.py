@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -21,6 +23,10 @@ class LearningMixin:
 
     async def _commit_if_needed(self) -> None:
         await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        yield
 
     # ==================== Concept Understanding Operations ====================
 
@@ -563,23 +569,24 @@ class LearningMixin:
             pitfall=pitfall.strip() if pitfall else None,
             created_at=datetime.now(),
         )
-        await self.conn.execute(
-            """
-            INSERT INTO pattern_takeaways
-                (id, user_id, pattern_id, session_id, takeaway, pitfall, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                record.id,
-                record.user_id,
-                record.pattern_id,
-                record.session_id,
-                record.takeaway,
-                record.pitfall,
-                record.created_at.isoformat(),
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO pattern_takeaways
+                    (id, user_id, pattern_id, session_id, takeaway, pitfall, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.user_id,
+                    record.pattern_id,
+                    record.session_id,
+                    record.takeaway,
+                    record.pitfall,
+                    record.created_at.isoformat(),
+                ),
+            )
+            await self._commit_if_needed()
         return record
 
     async def get_pattern_takeaways(
@@ -611,9 +618,10 @@ class LearningMixin:
 
     async def delete_pattern_takeaway(self, user_id: str, takeaway_id: str) -> bool:
         """Delete a takeaway by ID. Returns True if a row was deleted."""
-        cursor = await self.conn.execute(
-            "DELETE FROM pattern_takeaways WHERE user_id = ? AND id = ?",
-            (user_id, takeaway_id),
-        )
-        await self._commit_if_needed()
-        return cursor.rowcount > 0
+        async with self._write_guard():
+            cursor = await self.conn.execute(
+                "DELETE FROM pattern_takeaways WHERE user_id = ? AND id = ?",
+                (user_id, takeaway_id),
+            )
+            await self._commit_if_needed()
+            return cursor.rowcount > 0

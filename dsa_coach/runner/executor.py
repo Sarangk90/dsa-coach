@@ -261,20 +261,32 @@ async def _exec_subprocess(
     stderr_task = asyncio.create_task(_read_bounded(proc.stderr, MAX_OUTPUT_BYTES))
 
     timed_out = False
+    returncode = -9
     try:
-        returncode = await asyncio.wait_for(proc.wait(), timeout=timeout_seconds)
-    except TimeoutError:
-        timed_out = True
+        try:
+            returncode = await asyncio.wait_for(proc.wait(), timeout=timeout_seconds)
+        except TimeoutError:
+            timed_out = True
+            _kill_process_group(proc)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=1.0)
+            returncode = -9
+
+        # Ensure no surviving grandchildren remain in the process group even after normal exit.
         _kill_process_group(proc)
+        stdout_bytes = await stdout_task
+        stderr_bytes = await stderr_task
+    except BaseException:
+        _kill_process_group(proc)
+        for task in (stdout_task, stderr_task):
+            if not task.done():
+                task.cancel()
+        with contextlib.suppress(Exception):
+            await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
         with contextlib.suppress(Exception):
             await asyncio.wait_for(proc.wait(), timeout=1.0)
-        returncode = -9
+        raise
 
-    # Ensure no surviving grandchildren remain in the process group even after normal exit.
-    _kill_process_group(proc)
-
-    stdout_bytes = await stdout_task
-    stderr_bytes = await stderr_task
     duration_ms = int((time.monotonic() - started) * 1000)
 
     return (

@@ -451,6 +451,7 @@ class SDKCoachAgent:
         *,
         turn_id: str | None = None,
         config: LLMConfig | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Stream a coaching turn with incremental thinking/text deltas and tool events."""
         from ..ai.client import (
@@ -476,6 +477,16 @@ class SDKCoachAgent:
         all_tool_errors: list[dict[str, Any]] = []
         accumulated_text = ""
 
+        async def _persist_cancelled() -> None:
+            if accumulated_text.strip():
+                with contextlib.suppress(Exception):
+                    await self.session.add_assistant_message(
+                        accumulated_text + "\n\n_(Response stopped)_",
+                        turn_id=resolved_turn_id,
+                    )
+            with contextlib.suppress(Exception):
+                await self._set_turn_status(resolved_turn_id, "cancelled")
+
         with traced_turn(
             name="coach-turn-stream",
             user_id=self.user_id,
@@ -496,6 +507,9 @@ class SDKCoachAgent:
                         tools=self.get_tools_for_llm(),
                         config=config,
                     ):
+                        if cancel_event is not None and cancel_event.is_set():
+                            await _persist_cancelled()
+                            return
                         if chunk.type == "thinking_delta":
                             yield AgentStreamEvent(
                                 type="thinking_delta", data={"text": chunk.text}
@@ -508,6 +522,9 @@ class SDKCoachAgent:
                             )
                         elif chunk.type == "response_complete":
                             response = chunk.response
+                        if cancel_event is not None and cancel_event.is_set():
+                            await _persist_cancelled()
+                            return
 
                     if response is None:
                         raise RuntimeError("LLM stream ended without a final response")
@@ -867,13 +884,27 @@ class SDKCoachAgent:
         greeting_parts = []
 
         name = profile.get("name", "there")
+        blind_mode = bool(
+            (
+                getattr(self.session, "session", None)
+                and self.session.session.metadata.get("blind_mode")
+            )
+            or self.workflow.state.metadata.get("blind_mode")
+        )
+
         greeting_parts.append(f"Hey {name}! Ready to level up?")
 
         if current:
-            greeting_parts.append(
-                f"You were working on '{current['title']}' ({current['pattern_name']}). "
-                "Want to continue?"
-            )
+            if blind_mode:
+                greeting_parts.append(
+                    f"You were working on '{current['title']}' in Blind Mode. "
+                    "Want to continue?"
+                )
+            else:
+                greeting_parts.append(
+                    f"You were working on '{current['title']}' ({current['pattern_name']}). "
+                    "Want to continue?"
+                )
 
         for alert in alerts[:2]:
             if alert["type"] == "review":
@@ -881,7 +912,7 @@ class SDKCoachAgent:
 
         if not current and not alerts:
             weak_patterns = data.get("weak_patterns", [])
-            if weak_patterns:
+            if weak_patterns and not blind_mode:
                 weak = weak_patterns[0]
                 greeting_parts.append(
                     f"Based on your progress, I'd suggest focusing on {weak['pattern_name']} "
@@ -899,6 +930,14 @@ class SDKCoachAgent:
         due_reviews = await self.db.get_due_reviews(self.user_id)
         greeting = await self.get_greeting()
 
+        blind_mode = bool(
+            (
+                getattr(self.session, "session", None)
+                and self.session.session.metadata.get("blind_mode")
+            )
+            or self.workflow.state.metadata.get("blind_mode")
+        )
+
         suggested_actions: list[dict[str, Any]] = []
         if due_reviews:
             suggested_actions.append(
@@ -911,16 +950,36 @@ class SDKCoachAgent:
                 }
             )
 
-        current_quest = data.get("current_quest")
-        if current_quest:
+        raw_current_quest = data.get("current_quest")
+        current_quest_out: dict[str, Any] | None = None
+        if raw_current_quest:
+            resolved_qid = raw_current_quest.get("quest_id") or raw_current_quest.get(
+                "id"
+            )
+            current_quest_out = (
+                {
+                    "quest_id": resolved_qid,
+                    "title": raw_current_quest["title"],
+                    "pattern_id": None,
+                    "pattern_name": None,
+                }
+                if blind_mode
+                else {
+                    **raw_current_quest,
+                    "quest_id": resolved_qid,
+                }
+            )
             suggested_actions.append(
                 {
                     "id": "continue_quest",
-                    "label": f"Continue {current_quest['title']}",
+                    "label": f"Continue {raw_current_quest['title']}",
                     "mode": SessionMode.PRACTICING.value,
-                    "quest_id": current_quest.get("quest_id"),
-                    "pattern_id": current_quest.get("pattern_id"),
-                    "prompt": f"Let's continue working on {current_quest['title']}. Ask me a Socratic check-in question about my current approach.",
+                    "quest_id": resolved_qid,
+                    "pattern_id": (
+                        None if blind_mode else raw_current_quest.get("pattern_id")
+                    ),
+                    "blind_mode": blind_mode,
+                    "prompt": f"Let's continue working on {raw_current_quest['title']}. Ask me a Socratic check-in question about my current approach.",
                 }
             )
 
@@ -950,16 +1009,12 @@ class SDKCoachAgent:
         return {
             "greeting": greeting,
             "due_reviews_count": len(due_reviews),
-            "current_quest": current_quest,
-            "current_pattern": self.workflow.state.current_pattern,
+            "current_quest": current_quest_out,
+            "current_pattern": None
+            if blind_mode
+            else self.workflow.state.current_pattern,
             "mode": self.workflow.state.mode.value,
-            "blind_mode": bool(
-                (
-                    getattr(self.session, "session", None)
-                    and self.session.session.metadata.get("blind_mode")
-                )
-                or self.workflow.state.metadata.get("blind_mode")
-            ),
+            "blind_mode": blind_mode,
             "suggested_actions": suggested_actions[:4],
         }
 

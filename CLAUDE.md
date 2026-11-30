@@ -13,10 +13,15 @@ DSA Coach is an adaptive CLI tool for mastering Data Structures, Algorithms, and
 uv venv && source .venv/bin/activate && uv sync
 
 # Run the app
-python coach.py                    # Interactive AI coaching agent
-python coach.py dashboard          # Streamlit progress dashboard
+python coach.py                    # Interactive AI coaching agent (terminal CLI)
+python coach.py web                # Unified Socratic browser studio (FastAPI + React on 127.0.0.1:8000)
+python coach.py dashboard          # Legacy Streamlit progress dashboard
 python coach.py dashboard --daemon # Dashboard in background
 python coach.py dashboard --stop   # Stop background dashboard
+
+# Frontend build & Playwright functional E2E tests
+cd frontend && npm run build       # Type-check & build React studio to frontend/dist/
+cd frontend && npm run test:e2e    # Repeatable Playwright E2E suite (mocked LLM, isolated temp DB)
 
 # Testing
 pytest                             # All tests (skips integration + harness)

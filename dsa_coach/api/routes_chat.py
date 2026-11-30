@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -10,6 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 from dsa_coach.agent.sdk_agent import SDKCoachAgent
 from dsa_coach.agent.workflows import SessionMode
@@ -22,6 +24,7 @@ from dsa_coach.api.schemas import (
 from dsa_coach.api.state import AppState
 from dsa_coach.services.takeaway_service import extract_session_takeaways
 from dsa_coach.storage.models import Session
+from dsa_coach.tools.visual_trace import VisualTraceInput
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
@@ -138,14 +141,18 @@ async def get_session_messages(
             )
         elif msg.role == "tool_call":
             if msg.tool_name == "show_visual_trace" and msg.tool_args:
-                visual_traces.append(
-                    {
-                        "id": msg.id,
-                        "turn_id": msg.turn_id,
-                        "trace": msg.tool_args,
-                        "created_at": msg.created_at.isoformat(),
-                    }
-                )
+                with contextlib.suppress(ValidationError):
+                    normalized_trace = VisualTraceInput.model_validate(
+                        msg.tool_args
+                    ).model_dump(by_alias=True)
+                    visual_traces.append(
+                        {
+                            "id": msg.id,
+                            "turn_id": msg.turn_id,
+                            "trace": normalized_trace,
+                            "created_at": msg.created_at.isoformat(),
+                        }
+                    )
             messages.append(
                 {
                     "id": msg.id,
@@ -246,14 +253,24 @@ async def stream_chat_turn(
         lock = st.session_lock(session_id)
         async with lock:
             agent = await _load_agent_for_session(st, session_id)
+            cancel_event = asyncio.Event()
+            stream = agent.run_stream(
+                payload.message,
+                turn_id=turn_id,
+                config=llm_config,
+                cancel_event=cancel_event,
+            )
             try:
-                async for ev in agent.run_stream(
-                    payload.message, turn_id=turn_id, config=llm_config
-                ):
+                async for ev in stream:
                     if await request.is_disconnected():
-                        break
+                        cancel_event.set()
+                        continue
                     yield _format_sse(ev.type, ev.data)
             except asyncio.CancelledError:
+                cancel_event.set()
+                with contextlib.suppress(Exception):
+                    async for _ in stream:
+                        pass
                 raise
             except Exception as exc:
                 yield _format_sse("error", {"turn_id": turn_id, "message": str(exc)})

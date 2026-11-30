@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 
 import aiosqlite
@@ -19,6 +21,10 @@ class QuestMixin:
 
     async def _commit_if_needed(self) -> None:
         await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        yield
 
     async def get_quest_completion(
         self, user_id: str, quest_id: str
@@ -80,36 +86,37 @@ class QuestMixin:
     async def upsert_quest_completion(self, completion: QuestCompletion) -> None:
         """Create or update quest completion."""
         completion.id = f"{completion.user_id}_{completion.quest_id}"
-        await self.conn.execute(
-            """
-            INSERT INTO quest_completions (id, user_id, quest_id, pattern_id, completed_at, time_minutes, hints_used, success, review_count, last_reviewed, next_review_in)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, quest_id) DO UPDATE SET
-                completed_at = excluded.completed_at,
-                time_minutes = excluded.time_minutes,
-                hints_used = excluded.hints_used,
-                success = excluded.success,
-                review_count = excluded.review_count,
-                last_reviewed = excluded.last_reviewed,
-                next_review_in = excluded.next_review_in
-            """,
-            (
-                completion.id,
-                completion.user_id,
-                completion.quest_id,
-                completion.pattern_id,
-                completion.completed_at.isoformat(),
-                completion.time_minutes,
-                completion.hints_used,
-                1 if completion.success else 0,
-                completion.review_count,
-                completion.last_reviewed.isoformat()
-                if completion.last_reviewed
-                else None,
-                completion.next_review_in,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO quest_completions (id, user_id, quest_id, pattern_id, completed_at, time_minutes, hints_used, success, review_count, last_reviewed, next_review_in)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, quest_id) DO UPDATE SET
+                    completed_at = excluded.completed_at,
+                    time_minutes = excluded.time_minutes,
+                    hints_used = excluded.hints_used,
+                    success = excluded.success,
+                    review_count = excluded.review_count,
+                    last_reviewed = excluded.last_reviewed,
+                    next_review_in = excluded.next_review_in
+                """,
+                (
+                    completion.id,
+                    completion.user_id,
+                    completion.quest_id,
+                    completion.pattern_id,
+                    completion.completed_at.isoformat(),
+                    completion.time_minutes,
+                    completion.hints_used,
+                    1 if completion.success else 0,
+                    completion.review_count,
+                    completion.last_reviewed.isoformat()
+                    if completion.last_reviewed
+                    else None,
+                    completion.next_review_in,
+                ),
+            )
+            await self._commit_if_needed()
 
     async def add_practice_event(
         self,
@@ -126,27 +133,28 @@ class QuestMixin:
         """Append a solve/review event. Returns the new event id."""
         event_id = str(uuid.uuid4())
         when = event_date or datetime.now()
-        await self.conn.execute(
-            """
-            INSERT INTO practice_events
-                (id, user_id, quest_id, pattern_id, event_type, event_date,
-                 success, time_minutes, hints_used, assistance_tracked)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                event_id,
-                user_id,
-                quest_id,
-                pattern_id,
-                event_type,
-                when.isoformat(),
-                1 if success else 0,
-                time_minutes,
-                hints_used,
-                1 if assistance_tracked else 0,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO practice_events
+                    (id, user_id, quest_id, pattern_id, event_type, event_date,
+                     success, time_minutes, hints_used, assistance_tracked)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    user_id,
+                    quest_id,
+                    pattern_id,
+                    event_type,
+                    when.isoformat(),
+                    1 if success else 0,
+                    time_minutes,
+                    hints_used,
+                    1 if assistance_tracked else 0,
+                ),
+            )
+            await self._commit_if_needed()
         return event_id
 
     async def get_practice_events(

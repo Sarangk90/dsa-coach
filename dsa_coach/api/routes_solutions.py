@@ -134,6 +134,30 @@ async def get_solution(
     }
 
 
+def _restore_pattern_header_if_missing(original_disk: str, edited_content: str) -> str:
+    """Preserve the original `Pattern:` docstring line when saving from Blind Mode."""
+    if any(
+        line.lstrip().startswith("Pattern:") for line in edited_content.splitlines()
+    ):
+        return edited_content
+    pattern_line = next(
+        (
+            line
+            for line in original_disk.splitlines(keepends=True)
+            if line.lstrip().startswith("Pattern:")
+        ),
+        None,
+    )
+    if not pattern_line:
+        return edited_content
+    lines = edited_content.splitlines(keepends=True)
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("Difficulty:"):
+            lines.insert(idx + 1, pattern_line)
+            return "".join(lines)
+    return edited_content
+
+
 @router.put("/{quest_id}")
 async def save_solution(
     quest_id: str,
@@ -141,6 +165,7 @@ async def save_solution(
     request: Request,
     response: Response,
     if_match: str | None = Header(default=None, alias="If-Match"),
+    blind_mode: bool = Query(default=False),
 ) -> dict:
     st = _state(request)
     _quest, canonical, filepath = _resolve_safe_solution_path(
@@ -151,17 +176,27 @@ async def save_solution(
     current_etag = _compute_etag(current_content, filepath.stat().st_mtime_ns)
 
     if not if_match or if_match.strip() != current_etag:
+        conflict_content = (
+            _strip_pattern_header_for_blind_mode(current_content)
+            if blind_mode
+            else current_content
+        )
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "Solution file was modified externally. Resolve conflict before saving.",
                 "etag": current_etag,
-                "content": current_content,
+                "content": conflict_content,
             },
         )
 
-    _atomic_write_text(filepath, payload.content)
-    new_etag = _compute_etag(payload.content, filepath.stat().st_mtime_ns)
+    content_to_write = (
+        _restore_pattern_header_if_missing(current_content, payload.content)
+        if blind_mode
+        else payload.content
+    )
+    _atomic_write_text(filepath, content_to_write)
+    new_etag = _compute_etag(content_to_write, filepath.stat().st_mtime_ns)
     response.headers["ETag"] = new_etag
 
     return {"quest_id": canonical, "saved": True, "etag": new_etag}

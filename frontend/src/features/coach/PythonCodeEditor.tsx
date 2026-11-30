@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { EditorState, Compartment } from "@codemirror/state";
+import { Annotation, Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -24,6 +24,8 @@ interface PythonCodeEditorProps {
   theme: "light" | "dark";
   enableRemoteCompletions?: boolean;
 }
+
+const externalSyncAnnotation = Annotation.define<boolean>();
 
 const lightHighlight = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.definitionKeyword], color: "#1d4e73", fontWeight: "500" },
@@ -109,7 +111,12 @@ export function PythonCodeEditor({
           syntaxHighlighting(theme === "dark" ? darkHighlight : lightHighlight)
         ),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (
+            update.docChanged &&
+            !update.transactions.some((tr) =>
+              tr.annotation(externalSyncAnnotation)
+            )
+          ) {
             const next = update.state.doc.toString();
             lastPropValue.current = next;
             onChangeRef.current(next);
@@ -146,6 +153,7 @@ export function PythonCodeEditor({
     lastPropValue.current = value;
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: value },
+      annotations: externalSyncAnnotation.of(true),
     });
   }, [value]);
 

@@ -62,19 +62,34 @@ export function CodeDrawer({
 }: CodeDrawerProps) {
   const [solution, setSolution] = useState<SolutionResponse | null>(null);
   const [code, setCode] = useState("");
-  const [etag, setEtag] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "conflict">("idle");
   const [conflictDisk, setConflictDisk] = useState<{ etag: string; content: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<RunSolutionResponse | null>(null);
   const [hintsUsed, setHintsUsed] = useState(0);
+
   const saveTimerRef = useRef<number | null>(null);
+  const etagRef = useRef("");
+  const questIdRef = useRef<string | null>(questId);
+  const blindModeRef = useRef(blindMode);
+  const savingRef = useRef(false);
+  const pendingCodeRef = useRef<string | null>(null);
+
+  questIdRef.current = questId;
+  blindModeRef.current = blindMode;
 
   useEffect(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingCodeRef.current = null;
+
     if (!open || !questId) return;
     let cancelled = false;
     setLoading(true);
+    setSolution(null);
     setRunResult(null);
     setConflictDisk(null);
     api
@@ -83,7 +98,7 @@ export function CodeDrawer({
         if (cancelled) return;
         setSolution(res);
         setCode(res.content);
-        setEtag(res.etag);
+        etagRef.current = res.etag;
         setSaveState("idle");
       })
       .catch((err: Error) => {
@@ -94,24 +109,53 @@ export function CodeDrawer({
       });
     return () => {
       cancelled = true;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingCodeRef.current = null;
     };
   }, [open, questId, blindMode]);
 
-  const persistCode = async (nextCode: string, currentEtag: string) => {
-    if (!questId || !currentEtag) return;
+  const persistCode = async (nextCode: string, explicitEtag?: string) => {
+    const targetQuestId = questIdRef.current;
+    const activeEtag = explicitEtag ?? etagRef.current;
+    if (!targetQuestId || !activeEtag) return;
+
+    if (savingRef.current) {
+      pendingCodeRef.current = nextCode;
+      return;
+    }
+
+    savingRef.current = true;
     setSaveState("saving");
     try {
-      const saved = await api.saveSolution(questId, nextCode, currentEtag);
-      setEtag(saved.etag);
+      const saved = await api.saveSolution(
+        targetQuestId,
+        nextCode,
+        activeEtag,
+        blindModeRef.current
+      );
+      if (questIdRef.current !== targetQuestId) return;
+      etagRef.current = saved.etag;
       setSaveState("saved");
       setConflictDisk(null);
     } catch (err) {
+      if (questIdRef.current !== targetQuestId) return;
       if (err instanceof ConflictError) {
         setSaveState("conflict");
         setConflictDisk({ etag: err.etag, content: err.content });
+        pendingCodeRef.current = null;
       } else if (err instanceof Error) {
         setSaveState("idle");
         onNotify(err.message, "error");
+      }
+    } finally {
+      savingRef.current = false;
+      const queued = pendingCodeRef.current;
+      if (queued !== null && questIdRef.current === targetQuestId && etagRef.current) {
+        pendingCodeRef.current = null;
+        void persistCode(queued);
       }
     }
   };
@@ -120,9 +164,9 @@ export function CodeDrawer({
     setCode(nextCode);
     setSaveState("idle");
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    const activeEtag = etag;
     saveTimerRef.current = window.setTimeout(() => {
-      void persistCode(nextCode, activeEtag);
+      saveTimerRef.current = null;
+      void persistCode(nextCode);
     }, 650);
   };
 
@@ -281,7 +325,7 @@ export function CodeDrawer({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-[0.73rem] truncate" style={{ color: "var(--text-secondary)" }}>
-                {solution?.path_display || `solutions/${questId}.py`}
+                {solution?.path_display || (blindMode ? "solutions/problem.py" : "Loading solution…")}
               </span>
               {blindMode && (
                 <button
@@ -325,7 +369,7 @@ export function CodeDrawer({
                   type="button"
                   onClick={() => {
                     setCode(conflictDisk.content);
-                    setEtag(conflictDisk.etag);
+                    etagRef.current = conflictDisk.etag;
                     setConflictDisk(null);
                     setSaveState("idle");
                     onNotify("Reloaded disk version", "info");

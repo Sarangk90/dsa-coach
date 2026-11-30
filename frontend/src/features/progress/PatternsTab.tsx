@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -28,6 +28,14 @@ export function PatternsTab({
   const [expandedId, setExpandedId] = useState<string | null>(
     patterns[0]?.pattern_id || null
   );
+  const initializedRef = useRef(patterns.length > 0);
+
+  useEffect(() => {
+    if (!initializedRef.current && patterns.length > 0) {
+      initializedRef.current = true;
+      setExpandedId(patterns[0].pattern_id);
+    }
+  }, [patterns]);
   const [addingFor, setAddingFor] = useState<string | null>(null);
   const [takeawayText, setTakeawayText] = useState("");
   const [pitfallText, setPitfallText] = useState("");
@@ -253,6 +261,9 @@ export function PatternsTab({
                           )}
                           <button
                             type="button"
+                            aria-label={`${
+                              prob.mastery_state === "not_started" ? "Practice" : "Review"
+                            } ${prob.title}`}
                             onClick={() =>
                               onPracticeProblem(
                                 prob.problem_id,

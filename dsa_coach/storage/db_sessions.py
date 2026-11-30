@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any
 
@@ -24,6 +26,10 @@ class SessionMixin:
     async def _commit_if_needed(self) -> None:
         await self.conn.commit()
 
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        yield
+
     async def create_session(
         self,
         user_id: str = "default",
@@ -42,23 +48,24 @@ class SessionMixin:
             current_quest=current_quest,
             session_type=session_type,
         )
-        await self.conn.execute(
-            """
-            INSERT INTO sessions (id, user_id, created_at, updated_at, current_pattern, current_quest, session_type, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session.id,
-                session.user_id,
-                session.created_at.isoformat(),
-                session.updated_at.isoformat(),
-                session.current_pattern,
-                session.current_quest,
-                session.session_type,
-                json.dumps(session.metadata),
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO sessions (id, user_id, created_at, updated_at, current_pattern, current_quest, session_type, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session.id,
+                    session.user_id,
+                    session.created_at.isoformat(),
+                    session.updated_at.isoformat(),
+                    session.current_pattern,
+                    session.current_quest,
+                    session.session_type,
+                    json.dumps(session.metadata),
+                ),
+            )
+            await self._commit_if_needed()
         return session
 
     async def get_session(self, session_id: str) -> Session | None:
@@ -138,42 +145,44 @@ class SessionMixin:
     async def update_session(self, session: Session) -> None:
         """Update a session."""
         session.updated_at = datetime.now()
-        await self.conn.execute(
-            """
-            UPDATE sessions SET
-                updated_at = ?, current_pattern = ?, current_quest = ?,
-                session_type = ?, metadata = ?
-            WHERE id = ?
-            """,
-            (
-                session.updated_at.isoformat(),
-                session.current_pattern,
-                session.current_quest,
-                session.session_type,
-                json.dumps(session.metadata),
-                session.id,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                UPDATE sessions SET
+                    updated_at = ?, current_pattern = ?, current_quest = ?,
+                    session_type = ?, metadata = ?
+                WHERE id = ?
+                """,
+                (
+                    session.updated_at.isoformat(),
+                    session.current_pattern,
+                    session.current_quest,
+                    session.session_type,
+                    json.dumps(session.metadata),
+                    session.id,
+                ),
+            )
+            await self._commit_if_needed()
 
     async def update_session_metadata(
         self, session_id: str, patch: dict[str, Any]
     ) -> Session | None:
         """Merge ``patch`` into session metadata without touching focus columns."""
-        existing = await self.get_session(session_id)
-        if not existing:
-            return None
-        merged = dict(existing.metadata or {})
-        merged.update(patch)
-        now = datetime.now()
-        await self.conn.execute(
-            "UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(merged), now.isoformat(), session_id),
-        )
-        await self._commit_if_needed()
-        existing.metadata = merged
-        existing.updated_at = now
-        return existing
+        async with self._write_guard():
+            existing = await self.get_session(session_id)
+            if not existing:
+                return None
+            merged = dict(existing.metadata or {})
+            merged.update(patch)
+            now = datetime.now()
+            await self.conn.execute(
+                "UPDATE sessions SET metadata = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(merged), now.isoformat(), session_id),
+            )
+            await self._commit_if_needed()
+            existing.metadata = merged
+            existing.updated_at = now
+            return existing
 
     async def update_session_focus(
         self,
@@ -202,12 +211,13 @@ class SessionMixin:
         updates.append("updated_at = ?")
         params.append(now.isoformat())
         params.append(session_id)
-        await self.conn.execute(
-            f"UPDATE sessions SET {', '.join(updates)} WHERE id = ?",
-            params,
-        )
-        await self._commit_if_needed()
-        return await self.get_session(session_id)
+        async with self._write_guard():
+            await self.conn.execute(
+                f"UPDATE sessions SET {', '.join(updates)} WHERE id = ?",
+                params,
+            )
+            await self._commit_if_needed()
+            return await self.get_session(session_id)
 
     def _row_to_session(self, row: aiosqlite.Row) -> Session:
         """Convert a database row to a Session model."""
@@ -250,31 +260,32 @@ class SessionMixin:
             tool_use_id=tool_use_id,
             created_at=datetime.now(),
         )
-        await self.conn.execute(
-            """
-            INSERT INTO messages (
-                id, session_id, role, content, thinking, thinking_signature,
-                tool_name, tool_args, turn_id, tool_use_id, created_at
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO messages (
+                    id, session_id, role, content, thinking, thinking_signature,
+                    tool_name, tool_args, turn_id, tool_use_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    message.id,
+                    message.session_id,
+                    message.role,
+                    message.content,
+                    message.thinking,
+                    message.thinking_signature,
+                    message.tool_name,
+                    json.dumps(message.tool_args)
+                    if message.tool_args is not None
+                    else None,
+                    message.turn_id,
+                    message.tool_use_id,
+                    message.created_at.isoformat(),
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                message.id,
-                message.session_id,
-                message.role,
-                message.content,
-                message.thinking,
-                message.thinking_signature,
-                message.tool_name,
-                json.dumps(message.tool_args)
-                if message.tool_args is not None
-                else None,
-                message.turn_id,
-                message.tool_use_id,
-                message.created_at.isoformat(),
-            ),
-        )
-        await self._commit_if_needed()
+            await self._commit_if_needed()
         return message
 
     async def get_messages(

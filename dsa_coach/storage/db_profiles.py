@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import AsyncIterator
 from datetime import datetime
 
 import aiosqlite
@@ -18,6 +20,10 @@ class ProfileMixin:
 
     async def _commit_if_needed(self) -> None:
         await self.conn.commit()
+
+    @contextlib.asynccontextmanager
+    async def _write_guard(self) -> AsyncIterator[None]:
+        yield
 
     async def get_or_create_profile(self, user_id: str = "default") -> UserProfile:
         """Get user profile, creating if it doesn't exist."""
@@ -42,39 +48,41 @@ class ProfileMixin:
         # Create new profile
         now = datetime.now()
         profile = UserProfile(id=user_id, created_at=now, last_active=now)
-        await self.conn.execute(
-            """
-            INSERT INTO user_profiles (id, name, quests_completed, created_at, last_active)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                profile.id,
-                profile.name,
-                profile.quests_completed,
-                profile.created_at.isoformat(),
-                profile.last_active.isoformat(),
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO user_profiles (id, name, quests_completed, created_at, last_active)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    profile.id,
+                    profile.name,
+                    profile.quests_completed,
+                    profile.created_at.isoformat(),
+                    profile.last_active.isoformat(),
+                ),
+            )
+            await self._commit_if_needed()
         return profile
 
     async def update_profile(self, profile: UserProfile) -> None:
         """Update user profile."""
         profile.last_active = datetime.now()
-        await self.conn.execute(
-            """
-            UPDATE user_profiles SET
-                name = ?, quests_completed = ?, last_active = ?
-            WHERE id = ?
-            """,
-            (
-                profile.name,
-                profile.quests_completed,
-                profile.last_active.isoformat(),
-                profile.id,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                UPDATE user_profiles SET
+                    name = ?, quests_completed = ?, last_active = ?
+                WHERE id = ?
+                """,
+                (
+                    profile.name,
+                    profile.quests_completed,
+                    profile.last_active.isoformat(),
+                    profile.id,
+                ),
+            )
+            await self._commit_if_needed()
 
     async def get_interview_date(self, user_id: str = "default") -> str | None:
         """Return the stored interview date (ISO string) or None."""
@@ -89,8 +97,9 @@ class ProfileMixin:
     ) -> None:
         """Set/clear the interview date without touching other profile fields."""
         await self.get_or_create_profile(user_id)
-        await self.conn.execute(
-            "UPDATE user_profiles SET interview_date = ? WHERE id = ?",
-            (interview_date, user_id),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                "UPDATE user_profiles SET interview_date = ? WHERE id = ?",
+                (interview_date, user_id),
+            )
+            await self._commit_if_needed()

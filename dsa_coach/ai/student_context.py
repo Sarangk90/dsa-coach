@@ -112,8 +112,8 @@ def _format_mistakes(mistakes: list[dict]) -> str:
     return "\n".join(lines) if lines else "No recurring mistakes detected."
 
 
-def _format_due_reviews(reviews: list) -> str:
-    """Format spaced repetition queue."""
+def _format_due_reviews(reviews: list, *, blind_mode: bool = False) -> str:
+    """Format spaced repetition queue, masking pattern labels when ``blind_mode`` is active."""
     if not reviews:
         return "No reviews due - all caught up!"
 
@@ -123,8 +123,14 @@ def _format_due_reviews(reviews: list) -> str:
             r.quest_id if hasattr(r, "quest_id") else r.get("quest_id", "Unknown")
         )
         pattern = r.pattern_id if hasattr(r, "pattern_id") else r.get("pattern_id", "")
-        pattern_name = pattern.replace("_", " ").title()
-        lines.append(f"- {quest_id} ({pattern_name})")
+        if blind_mode:
+            display_title = quest_id
+            if pattern and display_title.startswith(f"{pattern}_"):
+                display_title = display_title[len(pattern) + 1 :]
+            lines.append(f"- {display_title.replace('_', ' ').title()} (blind)")
+        else:
+            pattern_name = pattern.replace("_", " ").title()
+            lines.append(f"- {quest_id} ({pattern_name})")
 
     return "\n".join(lines) if lines else "No reviews due."
 
@@ -376,6 +382,10 @@ async def build_student_context(
     # Compute Google L6 slice progress
     slice_counts = await _compute_slice_progress(db, user_id)
     current_slice = _get_current_slice(slice_counts)
+    blind_mode = bool(
+        current_session
+        and (getattr(current_session, "metadata", None) or {}).get("blind_mode", False)
+    )
 
     # Build the context string
     context = f"""
@@ -402,7 +412,7 @@ async def build_student_context(
 {_format_mistakes(recurring_mistakes)}
 
 ### Spaced Repetition Queue ({len(due_reviews)} due)
-{_format_due_reviews(due_reviews)}
+{_format_due_reviews(due_reviews, blind_mode=blind_mode)}
 
 ### Recent Wins (reference for encouragement)
 {_format_wins(recent_wins)}

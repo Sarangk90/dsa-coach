@@ -10,6 +10,15 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
+  webServer: {
+    command: "uv run python ../scripts/e2e_server.py",
+    url: "http://127.0.0.1:8765/api/bootstrap",
+    reuseExistingServer: !process.env.CI,
+    timeout: 30_000,
+    env: {
+      E2E_PORT: "8765",
+    },
+  },
   projects: [
     {
       name: "chromium",
