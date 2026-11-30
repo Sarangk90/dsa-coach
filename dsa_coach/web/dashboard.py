@@ -12,6 +12,7 @@ from pathlib import Path
 import plotly.graph_objects as go
 import streamlit as st
 
+from dsa_coach.web.actions import mark_reviewed, mark_solved
 from dsa_coach.web.data import (
     CURRICULUM_SOURCE_MODES,
     estimate_completion_weeks,
@@ -129,10 +130,12 @@ def render_command_center(data: dict):
             st.success("Nothing overdue or due today — nice.")
         for r in overdue:
             name = r["quest_id"].replace("_", " ").title()
-            st.caption(f"🔴 {name} · {r['pattern_id']} — {r['days_overdue']}d overdue")
+            label = f"🔴 {name} · {r['pattern_id']} — {r['days_overdue']}d overdue"
+            _render_review_row(r["quest_id"], label)
         for r in due_today:
             name = r["quest_id"].replace("_", " ").title()
-            st.caption(f"🟠 {name} · {r['pattern_id']} — due today")
+            label = f"🟠 {name} · {r['pattern_id']} — due today"
+            _render_review_row(r["quest_id"], label)
 
     # --- Card 2: slice coverage + what to work on next ---
     with col_prog, st.container(height=_CARD_HEIGHT, border=True):
@@ -165,8 +168,199 @@ def render_command_center(data: dict):
     with col_act, st.container(height=_CARD_HEIGHT, border=True):
         render_activity_compact(data)
 
+    render_log_solve(data, key_prefix="cc")
+
     with st.expander("All patterns", expanded=False):
         render_pattern_table_compact(data)
+
+
+def _render_review_row(quest_id: str, label: str) -> None:
+    """One review-queue row: status caption + inline Pass/Fail buttons.
+
+    Clicking either button records the review via `mark_reviewed` - the same
+    service `record_review` (the agent tool) uses - then reruns so the queue
+    reflects the write immediately (the page's data was fetched before this
+    click, so nothing updates without a rerun).
+    """
+    caption_col, pass_col, fail_col = st.columns([6, 1, 1])
+    with caption_col:
+        st.caption(label)
+    with pass_col:
+        if st.button("✅", key=f"rev_ok_{quest_id}", help="Mark review passed"):
+            outcome = mark_reviewed(quest_id, success=True)
+            if outcome:
+                st.toast(f"Review recorded — next in {outcome.next_review_in_days}d")
+                st.rerun()
+    with fail_col:
+        if st.button("❌", key=f"rev_no_{quest_id}", help="Mark review failed"):
+            outcome = mark_reviewed(quest_id, success=False)
+            if outcome:
+                st.toast(f"Recorded as a miss — next in {outcome.next_review_in_days}d")
+                st.rerun()
+
+
+def _review_queue_rows(queue: dict) -> list[dict]:
+    """Flatten every urgency bucket into one list, tagged with its urgency.
+
+    `review_queue`'s three buckets (overdue/due_today/upcoming) partition
+    *every* completed quest by review due date, so their union is "every
+    solved problem" - exactly what a proactive, not-just-due review list
+    needs.
+    """
+    rows = []
+    for urgency in ("overdue", "due_today", "upcoming"):
+        for r in queue.get(urgency, []):
+            rows.append({**r, "urgency": urgency})
+    return rows
+
+
+def _review_row_label(row: dict) -> str:
+    """Urgency-aware caption for one proactive-review row."""
+    name = row["quest_id"].replace("_", " ").title()
+    pattern = row["pattern_id"]
+    if row["urgency"] == "overdue":
+        return f"🔴 {name} · {pattern} — {row['days_overdue']}d overdue"
+    if row["urgency"] == "due_today":
+        return f"🟠 {name} · {pattern} — due today"
+    return f"🟢 {name} · {pattern} — due in {-row['days_overdue']}d"
+
+
+_REVIEW_LIST_HEIGHT = 320
+
+
+def render_review_list(data: dict, key_prefix: str) -> None:
+    """A Pass/Fail row for every solved problem - not only ones due for review.
+
+    The Command Center's review-queue card only surfaces overdue/due-today
+    items (the "must do" set). This lists every completed problem so one can
+    be reviewed proactively, ahead of its scheduled date. Reuses
+    `_render_review_row` (identical Pass/Fail buttons, identical
+    `mark_reviewed` call), so behavior matches the queue card exactly.
+
+    NOTE: the expander's `label` must stay constant across reruns.
+    `st.expander` has no `key` parameter in this Streamlit version, so its
+    open/closed UI state is tracked by its label text; a label that embeds a
+    live count (e.g. "Review a problem (89 solved)") changes every time a
+    review is logged, making Streamlit treat it as a new element and
+    force it back to collapsed. The count is shown as a caption inside
+    instead, where it can change freely.
+    """
+    queue = data.get("review_queue", {"overdue": [], "due_today": [], "upcoming": []})
+    rows = _review_queue_rows(queue)
+
+    with st.expander("🔁 Review a problem", expanded=False):
+        st.caption(f"{len(rows)} solved")
+        if not rows:
+            st.caption("Nothing solved yet — solve a problem first.")
+            return
+
+        query = (
+            st.text_input(
+                "Search",
+                key=f"{key_prefix}_review_search",
+                placeholder="Filter by problem or pattern name…",
+                label_visibility="collapsed",
+            )
+            .strip()
+            .lower()
+        )
+        visible = [
+            r
+            for r in rows
+            if not query
+            or query in r["quest_id"].replace("_", " ").lower()
+            or query in r["pattern_id"].replace("_", " ").lower()
+        ]
+
+        if not visible:
+            st.caption("No matches.")
+            return
+
+        with st.container(height=_REVIEW_LIST_HEIGHT, border=True):
+            for r in visible:
+                _render_review_row(r["quest_id"], _review_row_label(r))
+
+
+_SOLVE_LIST_HEIGHT = 320
+
+
+def render_log_solve(data: dict, key_prefix: str) -> None:
+    """A "mark solved" row for every problem not yet marked Done.
+
+    Lives in a collapsed expander next to the read-only view it affects
+    (Command Center and Practice Matrix each get their own, via
+    `key_prefix`, so widget keys never collide). Each Todo problem gets its
+    own row + button inside a scrollable, bounded list, so every remaining
+    problem is always reachable. A search box narrows the list for large
+    curricula (e.g. NeetCode 150's ~80 problems).
+
+    NOTE: the expander's `label` must stay constant across reruns - see the
+    identical note on `render_review_list` above.
+
+    Problems without a `problem_id` are skipped (real dashboard data always
+    carries one - see `get_all_problems_with_status` - this guards older
+    fixtures/callers rather than crashing on a missing key).
+    """
+    todo = [
+        p
+        for p in data.get("problems", [])
+        if p.get("status") == "Todo" and p.get("problem_id")
+    ]
+    with st.expander("✏️ Log a solve", expanded=False):
+        st.caption(f"{len(todo)} remaining")
+        if not todo:
+            st.caption("Nothing left to solve — every problem is marked Done.")
+            return
+
+        query = (
+            st.text_input(
+                "Search",
+                key=f"{key_prefix}_solve_search",
+                placeholder="Filter by problem or pattern name…",
+                label_visibility="collapsed",
+            )
+            .strip()
+            .lower()
+        )
+        visible = [
+            p
+            for p in todo
+            if not query
+            or query in p["problem_name"].lower()
+            or query in p["pattern_name"].lower()
+        ]
+
+        if not visible:
+            st.caption("No matches.")
+            return
+
+        with st.container(height=_SOLVE_LIST_HEIGHT, border=True):
+            for p in visible:
+                _render_solve_row(p, key_prefix)
+
+
+def _render_solve_row(problem: dict, key_prefix: str) -> None:
+    """One "log a solve" row: problem/pattern name + an inline Mark-solved button.
+
+    Clicking the button records the solve via `mark_solved` - the same
+    service `complete_quest` (the agent tool) uses - then reruns so the row
+    disappears (now Done) and every dependent view (matrix, streak,
+    readiness) reflects the write immediately.
+    """
+    quest_id = problem["problem_id"]
+    name_col, btn_col = st.columns([6, 1])
+    with name_col:
+        st.caption(f"{problem['problem_name']} · {problem['pattern_name']}")
+    with btn_col:
+        if st.button("✅", key=f"{key_prefix}_solve_{quest_id}", help="Mark solved"):
+            outcome = mark_solved(quest_id)
+            if outcome is None:
+                st.error(f"Couldn't find '{quest_id}' in the curriculum.")
+            else:
+                st.toast(f"✅ {outcome.title} marked solved!")
+                if outcome.milestone_awarded:
+                    st.toast(f"🏆 {outcome.milestone_awarded['description']}")
+                st.rerun()
 
 
 _CELL_GLYPH = {
@@ -593,6 +787,8 @@ def render_matrix_header(data: dict) -> None:
 def render_matrix_tab(data: dict):
     """Second tab: single-row header (metrics + controls) + matrix."""
     render_matrix_header(data)
+    render_log_solve(data, key_prefix="matrix")
+    render_review_list(data, key_prefix="matrix")
     render_practice_matrix(data)
 
 
