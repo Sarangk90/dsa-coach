@@ -35,6 +35,66 @@ class TestMCPObsidianClient:
         result = await client.connect()
         assert result is False
 
+    @patch.dict("os.environ", {"OBSIDIAN_API_KEY": "test-key"}, clear=False)
+    @patch("dsa_coach.mcp.client.stdio_client")
+    async def test_connect_pins_mcp_sdk_for_uvx(self, mock_stdio_client, tmp_path):
+        """mcp-obsidian 0.2.x is incompatible with mcp SDK 2.x (Server.list_tools
+        removed), so the uvx spawn must pin the SDK below 2."""
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(side_effect=OSError("spawn failed"))
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        mock_stdio_client.return_value = mock_cm
+
+        with patch("dsa_coach.mcp.client.LOG_DIR", tmp_path, create=True):
+            client = MCPObsidianClient()
+            await client.connect()
+
+        params = mock_stdio_client.call_args.args[0]
+        assert params.command == "uvx"
+        assert params.args == ["--with", "mcp<2", "mcp-obsidian"]
+
+    @patch.dict(
+        "os.environ",
+        {"OBSIDIAN_API_KEY": "test-key", "OBSIDIAN_MCP_COMMAND": "custom-mcp"},
+        clear=False,
+    )
+    @patch("dsa_coach.mcp.client.stdio_client")
+    async def test_connect_custom_command_skips_pin(self, mock_stdio_client, tmp_path):
+        """Custom OBSIDIAN_MCP_COMMAND keeps verbatim args (user takes control)."""
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(side_effect=OSError("spawn failed"))
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        mock_stdio_client.return_value = mock_cm
+
+        with patch("dsa_coach.mcp.client.LOG_DIR", tmp_path, create=True):
+            client = MCPObsidianClient()
+            await client.connect()
+
+        params = mock_stdio_client.call_args.args[0]
+        assert params.command == "custom-mcp"
+        assert params.args == ["mcp-obsidian"]
+
+    @patch.dict("os.environ", {"OBSIDIAN_API_KEY": "test-key"}, clear=False)
+    @patch("dsa_coach.mcp.client.stdio_client")
+    async def test_connect_routes_subprocess_stderr_to_log_file(
+        self, mock_stdio_client, tmp_path
+    ):
+        """Server stderr must not leak into the interactive terminal."""
+        import sys
+
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(side_effect=OSError("spawn failed"))
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        mock_stdio_client.return_value = mock_cm
+
+        with patch("dsa_coach.mcp.client.LOG_DIR", tmp_path, create=True):
+            client = MCPObsidianClient()
+            await client.connect()
+
+        errlog = mock_stdio_client.call_args.kwargs["errlog"]
+        assert errlog is not sys.stderr
+        assert errlog.name == str(tmp_path / "mcp_obsidian.log")
+
     def test_to_anthropic_format(self):
         mock_tool = MagicMock()
         mock_tool.name = "get_file_contents"

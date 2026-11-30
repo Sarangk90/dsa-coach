@@ -10,15 +10,43 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+from ..logging_config import LOG_DIR
 
 logger = logging.getLogger(__name__)
 
 # Prefix to distinguish MCP tools from local registry tools
 MCP_TOOL_PREFIX = "mcp_obsidian__"
+
+# mcp-obsidian 0.2.x calls Server.list_tools(), which was removed in mcp SDK 2.x.
+# Pin the server-side SDK below 2 until mcp-obsidian supports it.
+_MCP_SDK_CONSTRAINT = "mcp<2"
+_DEFAULT_COMMAND = "uvx"
+
+
+def _server_args(command: str) -> list[str]:
+    """Build spawn args for the MCP server.
+
+    When launching via uvx, constrain the resolved mcp SDK so an incompatible
+    major version is never installed for the server. A custom command keeps
+    verbatim args (the user takes full control of the environment).
+    """
+    if command == _DEFAULT_COMMAND:
+        return ["--with", _MCP_SDK_CONSTRAINT, "mcp-obsidian"]
+    return ["mcp-obsidian"]
+
+
+def _open_err_log() -> TextIO:
+    """Open the server's stderr log file, falling back to devnull."""
+    try:
+        return (LOG_DIR / "mcp_obsidian.log").open("a", encoding="utf-8")
+    except OSError:
+        return Path(os.devnull).open("w", encoding="utf-8")
 
 
 class MCPObsidianClient:
@@ -32,6 +60,7 @@ class MCPObsidianClient:
         self._read: Any = None
         self._write: Any = None
         self._session_cm: Any = None
+        self._errlog: TextIO | None = None
 
     async def connect(self) -> bool:
         """Connect to the mcp-obsidian server.
@@ -44,16 +73,19 @@ class MCPObsidianClient:
             logger.debug("OBSIDIAN_API_KEY not set, MCP notes disabled")
             return False
 
-        command = os.getenv("OBSIDIAN_MCP_COMMAND", "uvx").strip()
+        command = os.getenv("OBSIDIAN_MCP_COMMAND", _DEFAULT_COMMAND).strip()
 
         server_params = StdioServerParameters(
             command=command,
-            args=["mcp-obsidian"],
+            args=_server_args(command),
             env={**os.environ, "OBSIDIAN_API_KEY": api_key},
         )
 
         try:
-            self._cm = stdio_client(server_params)
+            # Route server stderr to a log file so a crashing server can't
+            # dump tracebacks into the interactive terminal.
+            self._errlog = _open_err_log()
+            self._cm = stdio_client(server_params, errlog=self._errlog)
             self._read, self._write = await self._cm.__aenter__()
 
             self._session_cm = ClientSession(self._read, self._write)
@@ -73,6 +105,10 @@ class MCPObsidianClient:
             return True
 
         except Exception:
+            logger.info(
+                "MCP Obsidian notes disabled (server failed to start; "
+                "see logs/mcp_obsidian.log)"
+            )
             logger.debug("MCP Obsidian connection failed", exc_info=True)
             await self.close()
             return False
@@ -120,6 +156,11 @@ class MCPObsidianClient:
             with contextlib.suppress(Exception):
                 await self._cm.__aexit__(None, None, None)
             self._cm = None
+
+        if self._errlog:
+            with contextlib.suppress(Exception):
+                self._errlog.close()
+            self._errlog = None
 
         self._tools = []
         self._tool_names = set()
