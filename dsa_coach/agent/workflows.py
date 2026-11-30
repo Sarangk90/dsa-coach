@@ -77,6 +77,7 @@ UNIVERSAL_TOOLS: set[str] = {
     "get_pattern_details",
     "set_curriculum_mode",
     "reschedule_review",
+    "show_visual_trace",
 }
 
 

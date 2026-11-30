@@ -29,6 +29,7 @@ from .session_quest import (
     set_curriculum_mode,
     start_quest,
 )
+from .visual_trace import show_visual_trace
 
 __all__ = [
     "get_dashboard",
@@ -47,4 +48,5 @@ __all__ = [
     "manage_solution",
     "review_code",
     "get_curriculum_overview",
+    "show_visual_trace",
 ]

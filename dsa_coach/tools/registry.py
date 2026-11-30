@@ -11,10 +11,37 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, get_type_hints
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 # Global registry of all tools
 _TOOL_REGISTRY: dict[str, "RegisteredTool"] = {}
+
+
+def _inline_json_schema_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    """Inline Pydantic ``$defs`` so Anthropic & OpenAI tool schemas stay self-contained."""
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return schema
+
+    def _resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node and isinstance(node["$ref"], str):
+                ref = node["$ref"]
+                if ref.startswith("#/$defs/"):
+                    key = ref[len("#/$defs/") :]
+                    if key in defs:
+                        merged = dict(_resolve(defs[key]))
+                        for k, v in node.items():
+                            if k != "$ref":
+                                merged[k] = _resolve(v)
+                        return merged
+            return {k: _resolve(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [_resolve(item) for item in node]
+        return node
+
+    resolved = _resolve(schema)
+    return resolved if isinstance(resolved, dict) else schema
 
 
 def _unwrap_optional(param_type: Any) -> Any:
@@ -54,6 +81,7 @@ class RegisteredTool(BaseModel):
     category: str
     func: Callable = Field(exclude=True)
     parameters_schema: dict = Field(default_factory=dict)
+    args_schema: type[BaseModel] | None = Field(default=None, exclude=True)
 
 
 def _extract_param_descriptions(doc: str | None) -> dict[str, str]:
@@ -86,84 +114,90 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     category: str = "general",
+    args_schema: type[BaseModel] | None = None,
 ) -> Callable:
     """
     Decorator to register a function as an agent tool.
 
-    Usage:
-        @tool(name="list_patterns", description="List all available patterns", category="patterns")
-        async def list_patterns() -> ToolResult:
-            ...
+    Supports both flat primitive type hints and nested Pydantic ``args_schema``
+    models (with automatic JSON Schema generation and runtime validation).
     """
 
     def decorator(func: Callable) -> Callable:
         tool_name = name or func.__name__
         tool_description = description or func.__doc__ or f"Tool: {tool_name}"
 
-        # Build parameter schema from type hints
-        hints = get_type_hints(func) if hasattr(func, "__annotations__") else {}
-        sig = inspect.signature(func)
-        param_docs = _extract_param_descriptions(func.__doc__)
+        if args_schema is not None:
+            parameters_schema = _inline_json_schema_refs(
+                args_schema.model_json_schema()
+            )
+        else:
+            # Build parameter schema from type hints
+            hints = get_type_hints(func) if hasattr(func, "__annotations__") else {}
+            sig = inspect.signature(func)
+            param_docs = _extract_param_descriptions(func.__doc__)
 
-        properties = {}
-        required = []
+            properties = {}
+            required = []
 
-        for param_name, param in sig.parameters.items():
-            # Skip runtime-injected context parameters (not LLM-supplied arguments).
-            if param_name in (
-                "self",
-                "db",
-                "ctx",
-                "user_id",
-                "session_id",
-                "allow_browser",
-            ):
-                continue
+            for param_name, param in sig.parameters.items():
+                # Skip runtime-injected context parameters (not LLM-supplied arguments).
+                if param_name in (
+                    "self",
+                    "db",
+                    "ctx",
+                    "user_id",
+                    "session_id",
+                    "allow_browser",
+                ):
+                    continue
 
-            param_type = _unwrap_optional(hints.get(param_name, str))
+                param_type = _unwrap_optional(hints.get(param_name, str))
 
-            # Map Python types to JSON schema types
-            prop: dict[str, Any] = {}
-            if typing.get_origin(param_type) is typing.Literal:
-                literal_vals = list(typing.get_args(param_type))
-                prop["type"] = "string"
-                if literal_vals:
-                    first = literal_vals[0]
-                    if isinstance(first, bool):
-                        prop["type"] = "boolean"
-                    elif isinstance(first, int):
-                        prop["type"] = "integer"
-                    elif isinstance(first, float):
-                        prop["type"] = "number"
-                    prop["enum"] = literal_vals
-            else:
-                json_type = "string"
-                if param_type is int:
-                    json_type = "integer"
-                elif param_type is float:
-                    json_type = "number"
-                elif param_type is bool:
-                    json_type = "boolean"
-                elif param_type is list:
-                    json_type = "array"
-                elif param_type is dict:
-                    json_type = "object"
-                prop["type"] = json_type
+                # Map Python types to JSON schema types
+                prop: dict[str, Any] = {}
+                if typing.get_origin(param_type) is typing.Literal:
+                    literal_vals = list(typing.get_args(param_type))
+                    prop["type"] = "string"
+                    if literal_vals:
+                        first = literal_vals[0]
+                        if isinstance(first, bool):
+                            prop["type"] = "boolean"
+                        elif isinstance(first, int):
+                            prop["type"] = "integer"
+                        elif isinstance(first, float):
+                            prop["type"] = "number"
+                        prop["enum"] = literal_vals
+                elif isinstance(param_type, type) and issubclass(param_type, BaseModel):
+                    prop = _inline_json_schema_refs(param_type.model_json_schema())
+                else:
+                    json_type = "string"
+                    if param_type is int:
+                        json_type = "integer"
+                    elif param_type is float:
+                        json_type = "number"
+                    elif param_type is bool:
+                        json_type = "boolean"
+                    elif param_type is list or typing.get_origin(param_type) is list:
+                        json_type = "array"
+                    elif param_type is dict or typing.get_origin(param_type) is dict:
+                        json_type = "object"
+                    prop["type"] = json_type
 
-            if param_name in param_docs and param_docs[param_name]:
-                prop["description"] = param_docs[param_name]
+                if param_name in param_docs and param_docs[param_name]:
+                    prop["description"] = param_docs[param_name]
 
-            properties[param_name] = prop
+                properties[param_name] = prop
 
-            # Check if parameter is required (no default value)
-            if param.default == inspect.Parameter.empty:
-                required.append(param_name)
+                # Check if parameter is required (no default value)
+                if param.default == inspect.Parameter.empty:
+                    required.append(param_name)
 
-        parameters_schema = {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-        }
+            parameters_schema = {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            }
 
         # Register the tool
         registered = RegisteredTool(
@@ -172,6 +206,7 @@ def tool(
             category=category,
             func=func,
             parameters_schema=parameters_schema,
+            args_schema=args_schema,
         )
         _TOOL_REGISTRY[tool_name] = registered
 
@@ -227,6 +262,22 @@ class ToolRegistry:
             )
 
         try:
+            # Validate LLM arguments against args_schema when declared.
+            if tool.args_schema is not None:
+                context_keys = {"db", "ctx", "user_id", "session_id", "allow_browser"}
+                llm_args = {k: v for k, v in kwargs.items() if k not in context_keys}
+                try:
+                    validated = tool.args_schema.model_validate(llm_args)
+                except ValidationError as ve:
+                    return ToolResult(
+                        success=False,
+                        error=f"Invalid arguments for '{name}': {ve}",
+                    )
+                kwargs = {
+                    **{k: v for k, v in kwargs.items() if k in context_keys},
+                    **validated.model_dump(by_alias=True),
+                }
+
             # Filter kwargs to only include parameters the function accepts
             sig = inspect.signature(tool.func)
             valid_params = set(sig.parameters.keys())

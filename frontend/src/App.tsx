@@ -17,6 +17,7 @@ import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { CoachView } from "./features/coach/CoachView";
+import { VisualTraceDrawer } from "./features/coach/VisualTraceDrawer";
 import { ProgressView } from "./features/progress/ProgressView";
 
 function readInitialUrlState(): { view: SurfaceView; tab: ProgressSubTab } {
@@ -548,6 +549,7 @@ export function App() {
             drawerTab={drawerTab}
             onChangeDrawerTab={setDrawerTab}
             visualTrace={visualTrace}
+            renderTrace={(trace) => <VisualTraceDrawer trace={trace} />}
             onReviewCode={handleReviewCode}
             onDebugWithCoach={handleDebugWithCoach}
             onMarkSolved={handleMarkSolved}
