@@ -44,9 +44,17 @@ OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 PREFERRED_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")  # or "openai"
 
-# Model settings
-OPENAI_MODEL = "gpt-5.5"
-ANTHROPIC_MODEL = "claude-sonnet-5"
+# Model settings (override via env to bump models without code changes)
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5")
+
+# Reasoning effort for OpenAI tool-calling requests. Latest reasoning models
+# (e.g. gpt-5.6-luna) reject function tools on /v1/chat/completions unless
+# reasoning_effort is explicitly "none" (their server-side default otherwise
+# triggers a 400). Only sent when tools are attached; tool-less calls keep the
+# model's default reasoning. Set OPENAI_REASONING_EFFORT=off to omit the
+# parameter entirely (older models that don't accept it).
+OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "none")
 
 # Extended Thinking (Anthropic only). All current models use adaptive thinking, where
 # Claude decides when/how much to think; THINKING_BUDGET just toggles it on/off (0 disables)
@@ -585,6 +593,9 @@ async def call_openai_with_tools(
 
     if tools:
         kwargs["tools"] = tools
+        # Latest reasoning models 400 on tool calls unless effort is explicit.
+        if OPENAI_REASONING_EFFORT and OPENAI_REASONING_EFFORT.lower() != "off":
+            kwargs["reasoning_effort"] = OPENAI_REASONING_EFFORT
 
     with traced_generation(
         name="openai-chat",

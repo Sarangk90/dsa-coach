@@ -390,6 +390,117 @@ async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
     assert calls[0]["system"] == system_blocks
 
 
+def _make_fake_openai(monkeypatch, calls: list[dict]) -> None:
+    """Route openai.OpenAI() to a fake capturing chat.completions.create kwargs."""
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="ok", tool_calls=None),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
+            )
+
+    class FakeChat:
+        completions = FakeCompletions()
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.chat = FakeChat()
+
+    monkeypatch.setattr(client.openai, "OpenAI", FakeClient)
+
+
+OPENAI_TEST_TOOLS = [
+    {"type": "function", "function": {"name": "get_dashboard", "parameters": {}}}
+]
+
+
+@pytest.mark.asyncio
+async def test_call_openai_with_tools_sends_reasoning_effort_none_by_default(
+    monkeypatch,
+):
+    """Latest reasoning models (e.g. gpt-5.6-luna) 400 on /v1/chat/completions
+    when function tools are combined with their server-side default
+    reasoning_effort. The API's own error message prescribes explicitly
+    sending reasoning_effort='none', so the client must do that by default."""
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
+    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "none")
+
+    calls: list[dict] = []
+    _make_fake_openai(monkeypatch, calls)
+
+    await client.call_openai_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=OPENAI_TEST_TOOLS,
+    )
+
+    assert calls[0]["reasoning_effort"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_call_openai_with_tools_reasoning_effort_is_configurable(monkeypatch):
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
+    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "low")
+
+    calls: list[dict] = []
+    _make_fake_openai(monkeypatch, calls)
+
+    await client.call_openai_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=OPENAI_TEST_TOOLS,
+    )
+
+    assert calls[0]["reasoning_effort"] == "low"
+
+
+@pytest.mark.asyncio
+async def test_call_openai_with_tools_omits_reasoning_effort_when_off(monkeypatch):
+    """'off' must omit the parameter entirely, for older models that reject
+    unknown request fields."""
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
+    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "off")
+
+    calls: list[dict] = []
+    _make_fake_openai(monkeypatch, calls)
+
+    await client.call_openai_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=OPENAI_TEST_TOOLS,
+    )
+
+    assert "reasoning_effort" not in calls[0]
+
+
+@pytest.mark.asyncio
+async def test_call_openai_with_tools_omits_reasoning_effort_without_tools(
+    monkeypatch,
+):
+    """The 400 only triggers with function tools attached; tool-less calls
+    should keep the model's server-side default reasoning behavior."""
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
+    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "none")
+
+    calls: list[dict] = []
+    _make_fake_openai(monkeypatch, calls)
+
+    await client.call_openai_with_tools(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[],
+    )
+
+    assert "reasoning_effort" not in calls[0]
+
+
 def _count_cache_control_markers(messages: list[dict]) -> int:
     """Count cache_control markers across all content blocks of all messages."""
     total = 0
