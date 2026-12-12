@@ -134,7 +134,12 @@ async def get_dashboard(
 
 @tool(
     name="start_quest",
-    description="Assign a quest to work on. Optionally specify quest_id or pattern_id; if neither, gets intelligent recommendation. Creates solution file and opens browser.",
+    description=(
+        "Bind a curriculum problem to the active session and open the user's built-in "
+        "Python Code Workbench, problem statement, and local test runner. Call this "
+        "immediately whenever the student asks to code or starts working on a specific "
+        "problem (works cleanly in Practice, Review, and Mock Interview modes)."
+    ),
     category="consolidated",
 )
 async def start_quest(

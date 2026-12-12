@@ -629,6 +629,7 @@ class SDKCoachAgent:
                     all_tool_errors.extend(tool_errors)
 
                     rep_logged: dict[str, Any] | None = None
+                    open_workbench = False
                     for tc, raw_res in zip(
                         response.tool_calls, raw_results, strict=False
                     ):
@@ -642,6 +643,11 @@ class SDKCoachAgent:
                                 "error": raw_res.error,
                             },
                         )
+                        if (
+                            tc.name in ("start_quest", "manage_solution")
+                            and raw_res.success
+                        ):
+                            open_workbench = True
                         if (
                             tc.name == "show_visual_trace"
                             and raw_res.success
@@ -684,6 +690,8 @@ class SDKCoachAgent:
                         "workflow_state": self._public_workflow_dict(),
                         "tools": [tc.name for tc in response.tool_calls],
                     }
+                    if open_workbench:
+                        state_payload["open_workbench"] = True
                     if rep_logged is not None:
                         state_payload["rep_logged"] = rep_logged
                     yield AgentStreamEvent(type="state_updated", data=state_payload)
@@ -902,10 +910,17 @@ class SDKCoachAgent:
         data = result.data
 
         if tool_name == "start_quest":
+            qid = str(data.get("quest_id") or "")
+            existing = (
+                await self.db.get_quest_completion(self.user_id, qid)
+                if qid and hasattr(self.db, "get_quest_completion")
+                else None
+            )
             self.workflow.start_quest(
-                quest_id=data.get("quest_id", ""),
-                pattern_id=data.get("pattern_id", ""),
+                quest_id=qid,
+                pattern_id=data.get("pattern_id") or None,
                 progress=0,
+                is_review=existing is not None,
             )
 
         elif tool_name == "complete_quest":

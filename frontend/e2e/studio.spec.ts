@@ -196,6 +196,30 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await expect(
       page.getByRole("dialog", { name: "Coaching sessions" })
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 10. Switch back to Coach, start a fresh session, and ask "lets do it in code" for already-solved Two Sum ->
+    //     auto-opens Code Workbench with Problem Statement panel + Blank Cold-Recall Slate + Review buttons!
+    await page.getByRole("button", { name: "Coach", exact: true }).click();
+    await page.getByRole("button", { name: /Start new session/i }).click();
+    await expect(page.getByTestId("proactive-opening")).toBeVisible();
+    const composer = page.getByLabel("Message DSA Coach");
+    await composer.fill("lets do it in code");
+    await composer.press("Enter");
+
+    await expect(page.getByTestId("python-code-editor")).toBeVisible();
+    const statementPanel = page.getByTestId("problem-statement-panel");
+    await expect(statementPanel).toBeVisible();
+    await expect(statementPanel).toContainText(/nums = \[2, 7, 11, 15\]/i);
+
+    // Because Two Sum was already solved and has saved code, it enters Reviewing mode on Blank Slate!
+    await expect(page.getByTestId("cold-slate-badge")).toBeVisible();
+    await expect(page.getByTestId("python-code-editor")).toContainText("raise NotImplementedError");
+    await expect(page.getByRole("button", { name: "Pass", exact: true })).toBeVisible();
+
+    // Clicking "View Saved" reveals the preserved file on disk without overwriting it!
+    await page.getByRole("button", { name: /View Saved/i }).click();
+    await expect(page.getByTestId("python-code-editor")).toContainText("# kept across blind toggle");
   });
 
   test("Mock interview flow (mock-only timer + Finish Mock & Debrief) and Coach-home Pattern Drill", async ({

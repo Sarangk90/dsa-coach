@@ -394,7 +394,10 @@ export function App() {
                       }
                     : prev
                 );
-                if (wf.current_quest && wf.mode !== "reviewing") {
+                if (ev.data.open_workbench === true) {
+                  setDrawerOpen(true);
+                  setDrawerTab("code");
+                } else if (wf.current_quest && wf.mode !== "reviewing") {
                   setDrawerOpen(true);
                 }
               }

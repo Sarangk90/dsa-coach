@@ -3,9 +3,13 @@ import {
   AlertTriangle,
   Bug,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   Eye,
+  FileCode2,
   Play,
+  RotateCcw,
+  Save,
   Sparkles,
   X,
   XCircle,
@@ -70,6 +74,9 @@ export function CodeDrawer({
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<RunSolutionResponse | null>(null);
   const [hintsUsed, setHintsUsed] = useState(0);
+  const [statementOpen, setStatementOpen] = useState(true);
+  const [coldSlate, setColdSlate] = useState(false);
+  const [savedDiskCode, setSavedDiskCode] = useState("");
 
   const saveTimerRef = useRef<number | null>(null);
   const etagRef = useRef("");
@@ -77,6 +84,7 @@ export function CodeDrawer({
   const blindModeRef = useRef(blindMode);
   const loadedQuestIdRef = useRef<string | null>(null);
   const loadedBlindModeRef = useRef(blindMode);
+  const loadedModeRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const pendingCodeRef = useRef<string | null>(null);
   const dirtyCodeRef = useRef<string | null>(null);
@@ -145,12 +153,18 @@ export function CodeDrawer({
 
     const prevQuestId = loadedQuestIdRef.current;
     const prevBlindMode = loadedBlindModeRef.current;
+    const prevMode = loadedModeRef.current;
     const unsaved = dirtyCodeRef.current;
 
     if (!open || !questId) {
       if (unsaved !== null && prevQuestId && etagRef.current) {
         dirtyCodeRef.current = null;
         void persistCode(unsaved, etagRef.current, prevQuestId, prevBlindMode);
+      }
+      if (!questId) {
+        loadedQuestIdRef.current = null;
+        loadedModeRef.current = null;
+        setColdSlate(false);
       }
       return;
     }
@@ -175,8 +189,21 @@ export function CodeDrawer({
         if (cancelled) return;
         loadedQuestIdRef.current = questId;
         loadedBlindModeRef.current = blindMode;
+        loadedModeRef.current = mode;
         setSolution(res);
-        setCode(res.content);
+        setSavedDiskCode(res.content);
+        const startBlankForRecall =
+          (mode === "reviewing" || mode === "simulating") &&
+          Boolean(res.has_saved_solution) &&
+          Boolean(res.starter_code);
+        const switchedQuest = prevQuestId !== questId;
+        const enteredRecallMode = prevMode !== mode && startBlankForRecall;
+        if (switchedQuest || enteredRecallMode) {
+          setColdSlate(startBlankForRecall);
+          setCode(startBlankForRecall && res.starter_code ? res.starter_code : res.content);
+        } else {
+          setCode((cur) => (coldSlate ? cur : res.content));
+        }
         etagRef.current = res.etag;
         setSaveState("idle");
       } catch (err) {
@@ -197,10 +224,14 @@ export function CodeDrawer({
         saveTimerRef.current = null;
       }
     };
-  }, [open, questId, blindMode]);
+  }, [open, questId, blindMode, mode]);
 
   const handleCodeChange = (nextCode: string) => {
     setCode(nextCode);
+    if (coldSlate) {
+      // Cold Recall Slate stays in-memory so you never overwrite your saved reference file accidentally.
+      return;
+    }
     dirtyCodeRef.current = nextCode;
     setSaveState("idle");
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -355,38 +386,165 @@ export function CodeDrawer({
         </div>
       ) : (
         <>
-          {/* Context strip (path + blind reveal + problem summary) */}
+          {/* Context strip (path + cold slate controls + blind reveal + collapsible problem statement) */}
           <div
-            className="px-4 py-2 border-b text-[0.78rem] space-y-1.5 shrink-0"
+            className="px-4 py-2 border-b text-[0.78rem] space-y-2 shrink-0"
             style={{
               backgroundColor: "var(--bg-subtle)",
               borderColor: "var(--border-hairline)",
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[0.73rem] truncate" style={{ color: "var(--text-secondary)" }}>
-                {solution?.path_display || (blindMode ? "solutions/problem.py" : "Loading solution…")}
-              </span>
-              {blindMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-mono text-[0.73rem] truncate" style={{ color: "var(--text-secondary)" }}>
+                  {coldSlate
+                    ? "Cold Recall Scratchpad"
+                    : solution?.path_display || (blindMode ? "solutions/problem.py" : "Loading solution…")}
+                </span>
+                {coldSlate && (
+                  <span
+                    data-testid="cold-slate-badge"
+                    className="text-[0.68rem] font-medium px-1.5 py-0.5 rounded shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    Blank Slate
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {solution?.has_saved_solution && solution?.starter_code && (
+                  <>
+                    {coldSlate ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void persistCode(code);
+                            setSavedDiskCode(code);
+                            setColdSlate(false);
+                            onNotify("Saved cold solution to file", "success");
+                          }}
+                          className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text-primary)",
+                            backgroundColor: "var(--bg-surface)",
+                          }}
+                        >
+                          <Save className="w-3 h-3" aria-hidden="true" />
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setColdSlate(false);
+                            setCode(savedDiskCode);
+                          }}
+                          className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            color: "var(--text-secondary)",
+                            backgroundColor: "var(--bg-surface)",
+                          }}
+                        >
+                          <FileCode2 className="w-3 h-3" aria-hidden="true" />
+                          View Saved
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setColdSlate(true);
+                          setCode(solution.starter_code || "");
+                          setRunResult(null);
+                        }}
+                        className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                        style={{
+                          borderColor: "var(--border-hairline)",
+                          color: "var(--text-secondary)",
+                          backgroundColor: "var(--bg-surface)",
+                        }}
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        Blank Slate
+                      </button>
+                    )}
+                  </>
+                )}
+                {blindMode && (
+                  <button
+                    type="button"
+                    onClick={onRevealPattern}
+                    className="inline-flex items-center gap-1 text-[0.73rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                    style={{
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text-primary)",
+                      backgroundColor: "var(--bg-surface)",
+                    }}
+                  >
+                    <Eye className="w-3 h-3" aria-hidden="true" />
+                    Reveal Pattern
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {solution?.problem_summary && (
+              <div
+                data-testid="problem-statement-panel"
+                className="rounded-lg border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-hairline)",
+                }}
+              >
                 <button
                   type="button"
-                  onClick={onRevealPattern}
-                  className="inline-flex items-center gap-1 text-[0.73rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
-                  style={{
-                    borderColor: "var(--border-strong)",
-                    color: "var(--text-primary)",
-                    backgroundColor: "var(--bg-surface)",
-                  }}
+                  onClick={() => setStatementOpen((v) => !v)}
+                  aria-expanded={statementOpen}
+                  className="w-full flex items-center justify-between gap-2 text-left text-[0.73rem] font-semibold uppercase tracking-wider cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
                 >
-                  <Eye className="w-3 h-3" aria-hidden="true" />
-                  Reveal Pattern
+                  <span>Problem Statement</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${statementOpen ? "rotate-180" : ""}`}
+                    aria-hidden="true"
+                  />
                 </button>
-              )}
-            </div>
-            {solution?.problem_summary && (
-              <p className="text-[0.78rem] leading-snug" style={{ color: "var(--text-secondary)" }}>
-                {solution.problem_summary}
-              </p>
+                {statementOpen && (
+                  <div className="mt-1.5 space-y-1.5 text-[0.79rem] leading-relaxed">
+                    <p style={{ color: "var(--text-primary)" }}>{solution.problem_summary}</p>
+                    {solution.problem_examples && solution.problem_examples.length > 0 && (
+                      <div className="space-y-1 pt-0.5">
+                        {solution.problem_examples.map((ex, i) => (
+                          <div
+                            key={i}
+                            className="font-mono text-[0.73rem] px-2 py-1 rounded"
+                            style={{
+                              backgroundColor: "var(--bg-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {ex}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {solution.problem_constraints && solution.problem_constraints.length > 0 && (
+                      <div
+                        className="text-[0.72rem] font-mono pt-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Constraints: {solution.problem_constraints.join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 import tempfile
@@ -35,6 +36,38 @@ def _state(request: Request) -> AppState:
 def _compute_etag(content: str, stat_mtime_ns: int) -> str:
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
     return f'"{stat_mtime_ns}-{digest}"'
+
+
+def _is_stub_stmt(stmt: ast.stmt) -> bool:
+    """Return True if a statement is only a docstring, pass, ellipsis, or NotImplementedError."""
+    if isinstance(stmt, ast.Pass):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+        return isinstance(stmt.value.value, str) or stmt.value.value is Ellipsis
+    if isinstance(stmt, ast.Raise) and stmt.exc is not None:
+        exc = stmt.exc
+        if isinstance(exc, ast.Name) and exc.id == "NotImplementedError":
+            return True
+        if (
+            isinstance(exc, ast.Call)
+            and isinstance(exc.func, ast.Name)
+            and exc.func.id == "NotImplementedError"
+        ):
+            return True
+    return False
+
+
+def _has_saved_implementation(raw_content: str) -> bool:
+    """Detect whether a solution file contains real user code beyond the starter stub."""
+    try:
+        tree = ast.parse(raw_content)
+    except SyntaxError:
+        return bool(raw_content.strip())
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(not _is_stub_stmt(stmt) for stmt in node.body):
+                return True
+    return False
 
 
 def _strip_pattern_header_for_blind_mode(content: str) -> str:
@@ -116,6 +149,7 @@ async def get_solution(
     )
 
     spec = get_problem_spec(canonical)
+    has_saved_solution = _has_saved_implementation(raw_content)
     return {
         "quest_id": canonical,
         "title": quest.get("title", canonical),
@@ -131,6 +165,10 @@ async def get_solution(
         "blind_masked": blind_mode,
         "has_curated_tests": spec is not None,
         "problem_summary": spec.summary if spec is not None else None,
+        "problem_examples": spec.examples if spec is not None else [],
+        "problem_constraints": spec.constraints if spec is not None else [],
+        "starter_code": spec.starter_code if spec is not None else None,
+        "has_saved_solution": has_saved_solution,
     }
 
 

@@ -157,11 +157,22 @@ class WorkflowManager:
         """Transition to a new session mode."""
         self.state.mode = new_mode
 
-    def start_quest(self, quest_id: str, pattern_id: str, progress: int = 0) -> None:
-        """Start working on a quest."""
-        self.state.mode = SessionMode.PRACTICING
+    def start_quest(
+        self,
+        quest_id: str,
+        pattern_id: str | None = None,
+        progress: int = 0,
+        *,
+        is_review: bool = False,
+    ) -> None:
+        """Bind an active quest without clobbering REVIEWING or SIMULATING modes."""
+        if self.state.mode not in (SessionMode.REVIEWING, SessionMode.SIMULATING):
+            self.state.mode = (
+                SessionMode.REVIEWING if is_review else SessionMode.PRACTICING
+            )
         self.state.current_quest = quest_id
-        self.state.current_pattern = pattern_id
+        if pattern_id:
+            self.state.current_pattern = pattern_id
         self.state.start_progress = progress
 
     def complete_quest(self) -> None:

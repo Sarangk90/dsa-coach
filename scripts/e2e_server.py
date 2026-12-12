@@ -37,6 +37,30 @@ async def _mock_stream_ai_response_with_tools(
     user_text = raw_content if isinstance(raw_content, str) else ""
 
     if is_tool_followup:
+        # Differentiate start_quest tool followup from visual trace followup
+        tool_result_text = " ".join(
+            str(b.get("content", "")) for b in raw_content if isinstance(b, dict)
+        )
+        if (
+            "arrays_hashing_two_sum" in tool_result_text
+            or "Two Sum" in tool_result_text
+        ):
+            reply_text = (
+                "Opened **Two Sum** in your Code Workbench with a clean starter stub and local tests. "
+                "Give it a cold shot and hit **Run** when ready!"
+            )
+            yield StreamChunk(type="text_delta", text=reply_text)
+            yield StreamChunk(
+                type="response_complete",
+                response=LLMResponse(
+                    content=reply_text,
+                    tool_calls=[],
+                    stop_reason="end_turn",
+                    input_tokens=140,
+                    output_tokens=28,
+                ),
+            )
+            return
         yield StreamChunk(
             type="text_delta",
             text=(
@@ -135,6 +159,25 @@ async def _mock_stream_ai_response_with_tools(
                 stop_reason="tool_use",
                 input_tokens=120,
                 output_tokens=40,
+            ),
+        )
+        return
+
+    if "in code" in user_text.lower() or "let's code" in user_text.lower():
+        yield StreamChunk(
+            type="response_complete",
+            response=LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="e2e_start_quest_1",
+                        name="start_quest",
+                        arguments={"quest_id": "arrays_hashing_two_sum"},
+                    )
+                ],
+                stop_reason="tool_use",
+                input_tokens=110,
+                output_tokens=20,
             ),
         )
         return

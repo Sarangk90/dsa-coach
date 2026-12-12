@@ -329,6 +329,10 @@ export interface SolutionResponse {
   blind_masked: boolean;
   has_curated_tests?: boolean;
   problem_summary?: string | null;
+  problem_examples?: string[];
+  problem_constraints?: string[];
+  starter_code?: string | null;
+  has_saved_solution?: boolean;
 }
 
 export interface TestCaseResult {
