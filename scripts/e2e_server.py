@@ -139,6 +139,28 @@ async def _mock_stream_ai_response_with_tools(
         )
         return
 
+    if "quiz" in user_text.lower() or "qna" in user_text.lower():
+        qna_reply = (
+            "Quick pattern check — no labels, just constraints:\n\n"
+            "```qna\n"
+            '{"question":"Find the shortest contiguous subarray with sum >= target (positive integers). Which pattern eliminates O(n^2)?",'
+            '"options":["Sliding Window","Binary Search","Greedy","Dynamic Programming"],'
+            '"pattern_id":"sliding_window","correct_option":"Sliding Window","allow_custom":true}\n'
+            "```\n"
+        )
+        yield StreamChunk(type="text_delta", text=qna_reply)
+        yield StreamChunk(
+            type="response_complete",
+            response=LLMResponse(
+                content=qna_reply,
+                tool_calls=[],
+                stop_reason="end_turn",
+                input_tokens=95,
+                output_tokens=45,
+            ),
+        )
+        return
+
     yield StreamChunk(
         type="thinking_delta",
         text="Check the learner's intuition and ask one focused Socratic invariant question.",

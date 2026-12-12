@@ -1,20 +1,23 @@
 import { useState } from "react";
-import { CalendarClock, CheckCircle2, EyeOff, Play, Sparkles, XCircle } from "lucide-react";
-import { api } from "../../api/client";
+import { CalendarClock, EyeOff, Play, Sparkles } from "lucide-react";
 import type {
+  CurriculumSource,
   DashboardSummary,
-  PatternDrillItem,
+  MemoryState,
   ReviewItem,
   ScheduleResponse,
 } from "../../api/types";
 import { MasteryBadge } from "./MasteryBadge";
+import { PatternDrillCard } from "./PatternDrillCard";
 
 interface UpNextTabProps {
   dashboard: DashboardSummary;
   schedule: ScheduleResponse | undefined;
+  source: CurriculumSource;
   onStartReview: (item: ReviewItem, blind: boolean) => void;
   onStartQuest: (questId: string, patternId: string, title: string, blind?: boolean) => void;
   onReschedule: (questId: string, days: number) => Promise<void>;
+  onDrillRecorded?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -33,63 +36,182 @@ function formatDayLabel(isoDate: string, isToday: boolean): string {
   }
 }
 
+function MemoryPill({ state }: { state?: MemoryState }) {
+  if (!state || state === "unseen") return null;
+  const styles: Record<string, { label: string; bg: string; color: string }> = {
+    fresh: { label: "Fresh", bg: "var(--status-ok-bg)", color: "var(--status-ok)" },
+    fading: { label: "Fading", bg: "var(--status-warn-bg)", color: "var(--status-warn)" },
+    rusty: { label: "Rusty", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
+  };
+  const cfg = styles[state];
+  if (!cfg) return null;
+  return (
+    <span
+      className="text-[0.69rem] font-medium px-1.5 py-0.5 rounded"
+      style={{ backgroundColor: cfg.bg, color: cfg.color }}
+    >
+      {cfg.label}
+    </span>
+  );
+}
+
 export function UpNextTab({
   dashboard,
   schedule,
+  source,
   onStartReview,
   onStartQuest,
   onReschedule,
+  onDrillRecorded,
   onNotify,
 }: UpNextTabProps) {
   const [drillOpen, setDrillOpen] = useState(false);
-  const [drillLoading, setDrillLoading] = useState(false);
-  const [drillItems, setDrillItems] = useState<PatternDrillItem[]>([]);
-  const [drillIdx, setDrillIdx] = useState(0);
-  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
-  const [drillScore, setDrillScore] = useState(0);
 
-  const startPatternDrill = async () => {
-    setDrillOpen(true);
-    setDrillLoading(true);
-    setDrillIdx(0);
-    setSelectedChoice(null);
-    setDrillScore(0);
-    try {
-      const res = await api.getPatternDrill(5);
-      setDrillItems(res.items);
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Could not load pattern drill",
-        "error"
-      );
-      setDrillOpen(false);
-    } finally {
-      setDrillLoading(false);
-    }
-  };
+  const plan = dashboard.smart_review_plan;
+  const displayBatch =
+    plan && plan.items.length > 0 ? plan.items : dashboard.review_batch.today;
+  const overflowCount = Math.max(
+    0,
+    dashboard.review_batch.all_due_count - displayBatch.length
+  );
 
-  const todayBatch = dashboard.review_batch.today;
-  const overflowCount = dashboard.review_batch.overflow_count;
+  const mem = dashboard.stats.memory_health || { fresh: 0, fading: 0, rusty: 0 };
+  const memTotal = mem.fresh + mem.fading + mem.rusty;
 
-  const activeDrill = drillItems[drillIdx];
+  const focusHeading =
+    plan?.mode === "rusty_pattern" && plan.pattern_name
+      ? `Pattern Refresh · ${plan.pattern_name}`
+      : plan?.mode === "yesterday"
+      ? `Recent Consolidation (${plan.time_phrase || "yesterday"})`
+      : "Today's Focus";
+
+  const focusSubtext =
+    plan?.mode === "rusty_pattern"
+      ? "Grouped by one rusty pattern so the mental model clicks back cleanly without jumping around."
+      : `Capped at ${dashboard.review_batch.cap} reviews per day to keep retention sharp without burnout.`;
 
   return (
     <div className="space-y-8">
-      {/* Today's Action Card */}
+      {/* Memory Health Bar & Proof That Learning Is Sticking */}
+      {memTotal > 0 && (
+        <section
+          data-testid="memory-health-bar"
+          className="rounded-xl border p-4 space-y-3"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-hairline)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[0.94rem] font-semibold tracking-[-0.01em]">
+                Memory Health
+              </h2>
+              <p className="text-[0.78rem]" style={{ color: "var(--text-secondary)" }}>
+                Honest decay across your {memTotal} learned problems — refreshing fading items locks them in fastest.
+              </p>
+            </div>
+            <div
+              className="flex flex-wrap items-center gap-3 text-[0.78rem] tabular-nums"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {typeof dashboard.stats.weekly_reps === "number" && (
+                <span>
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    {dashboard.stats.weekly_reps}
+                  </strong>{" "}
+                  reps this week
+                </span>
+              )}
+              {typeof dashboard.stats.cold_recall_rate === "number" && (
+                <span>
+                  <strong style={{ color: "var(--status-ok)" }}>
+                    {dashboard.stats.cold_recall_rate}%
+                  </strong>{" "}
+                  cold recall
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div
+            className="h-2.5 w-full rounded-full overflow-hidden flex"
+            style={{ backgroundColor: "var(--bg-subtle)" }}
+            aria-label="Memory health distribution"
+          >
+            {mem.fresh > 0 && (
+              <div
+                style={{
+                  width: `${(mem.fresh / memTotal) * 100}%`,
+                  backgroundColor: "var(--status-ok)",
+                }}
+                title={`${mem.fresh} Fresh`}
+              />
+            )}
+            {mem.fading > 0 && (
+              <div
+                style={{
+                  width: `${(mem.fading / memTotal) * 100}%`,
+                  backgroundColor: "var(--status-warn)",
+                }}
+                title={`${mem.fading} Fading`}
+              />
+            )}
+            {mem.rusty > 0 && (
+              <div
+                style={{
+                  width: `${(mem.rusty / memTotal) * 100}%`,
+                  backgroundColor: "var(--status-danger)",
+                }}
+                title={`${mem.rusty} Rusty`}
+              />
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-[0.78rem] tabular-nums">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: "var(--status-ok)" }}
+              />
+              <strong>{mem.fresh}</strong> Fresh{" "}
+              <span style={{ color: "var(--text-muted)" }}>(interview-ready)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: "var(--status-warn)" }}
+              />
+              <strong>{mem.fading}</strong> Fading{" "}
+              <span style={{ color: "var(--text-muted)" }}>(best ROI to refresh)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: "var(--status-danger)" }}
+              />
+              <strong>{mem.rusty}</strong> Rusty{" "}
+              <span style={{ color: "var(--text-muted)" }}>(quick refresher needed)</span>
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Today's Adaptive Action Card */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[1rem] font-semibold tracking-[-0.01em]">
-              Today&apos;s Focus
+              {focusHeading}
             </h2>
             <p className="text-[0.82rem]" style={{ color: "var(--text-secondary)" }}>
-              Capped at {dashboard.review_batch.cap} reviews per day to keep retention sharp without burnout.
+              {focusSubtext}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={startPatternDrill}
+              onClick={() => setDrillOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[0.8rem] font-medium cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-surface)",
@@ -101,10 +223,10 @@ export function UpNextTab({
               3-min Pattern Drill
             </button>
 
-            {todayBatch.length > 0 && (
+            {displayBatch.length > 0 && (
               <button
                 type="button"
-                onClick={() => onStartReview(todayBatch[0], true)}
+                onClick={() => onStartReview(displayBatch[0], true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[0.8rem] font-medium cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
@@ -112,187 +234,27 @@ export function UpNextTab({
                 }}
               >
                 <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                Start Blind Review ({todayBatch.length})
+                Start Blind Review ({displayBatch.length})
               </button>
             )}
           </div>
         </div>
 
-        {/* Inline 3-Minute Pattern Recognition Drill */}
+        {/* Shared Instant Pattern Recognition Drill */}
         {drillOpen && (
-          <div
-            className="rounded-xl border p-5 space-y-4"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--accent)",
-              boxShadow: "var(--shadow-subtle)",
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <span
-                className="text-[0.74rem] font-semibold uppercase tracking-wider"
-                style={{ color: "var(--accent)" }}
-              >
-                Pattern Recognition Drill ·{" "}
-                {drillItems.length > 0
-                  ? `${Math.min(drillIdx + 1, drillItems.length)}/${drillItems.length}`
-                  : "Loading…"}
-              </span>
-              <button
-                type="button"
-                onClick={() => setDrillOpen(false)}
-                className="text-[0.76rem] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Close
-              </button>
-            </div>
-
-            {drillLoading ? (
-              <p className="text-[0.86rem]" style={{ color: "var(--text-muted)" }}>
-                Preparing unlabeled problem snippets…
-              </p>
-            ) : !activeDrill ? (
-              <div className="space-y-2">
-                <p className="text-[0.95rem] font-semibold">
-                  Drill complete — {drillScore}/{drillItems.length} recognized cold.
-                </p>
-                <button
-                  type="button"
-                  onClick={startPatternDrill}
-                  className="px-3 py-1.5 rounded-md text-[0.8rem] font-medium cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-text)",
-                  }}
-                >
-                  Run Another Set
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <h3 className="text-[0.96rem] font-semibold">{activeDrill.title}</h3>
-                  <p
-                    className="text-[0.86rem] mt-1 leading-relaxed"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {activeDrill.prompt_snippet}
-                  </p>
-                  {activeDrill.constraints && (
-                    <p
-                      className="text-[0.76rem] font-mono mt-1.5"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Constraints: {activeDrill.constraints}
-                    </p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {activeDrill.choices.map((ch) => {
-                    const isPicked = selectedChoice === ch.pattern_id;
-                    const isCorrect = ch.pattern_id === activeDrill.correct_pattern_id;
-                    const showResult = selectedChoice !== null;
-                    let borderColor = "var(--border-hairline)";
-                    let bg = "var(--bg-subtle)";
-                    if (showResult && isCorrect) {
-                      borderColor = "var(--status-ok)";
-                      bg = "var(--status-ok-bg)";
-                    } else if (showResult && isPicked && !isCorrect) {
-                      borderColor = "var(--status-danger)";
-                      bg = "var(--status-danger-bg)";
-                    }
-                    return (
-                      <button
-                        key={ch.pattern_id}
-                        type="button"
-                        disabled={showResult}
-                        onClick={() => {
-                          setSelectedChoice(ch.pattern_id);
-                          if (isCorrect) setDrillScore((s) => s + 1);
-                        }}
-                        className="px-3 py-2 rounded-lg border text-left text-[0.83rem] font-medium flex items-center justify-between cursor-pointer disabled:cursor-default"
-                        style={{ backgroundColor: bg, borderColor }}
-                      >
-                        <span>{ch.pattern_name}</span>
-                        {showResult && isCorrect && (
-                          <CheckCircle2
-                            className="w-4 h-4"
-                            style={{ color: "var(--status-ok)" }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        {showResult && isPicked && !isCorrect && (
-                          <XCircle
-                            className="w-4 h-4"
-                            style={{ color: "var(--status-danger)" }}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedChoice && (
-                  <div
-                    className="p-3 rounded-lg border text-[0.82rem] flex flex-wrap items-center justify-between gap-2"
-                    style={{
-                      backgroundColor: "var(--bg-subtle)",
-                      borderColor: "var(--border-hairline)",
-                    }}
-                  >
-                    <p style={{ color: "var(--text-secondary)" }}>
-                      {activeDrill.signal_explanation}
-                    </p>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {selectedChoice !== activeDrill.correct_pattern_id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDrillOpen(false);
-                            onStartQuest(
-                              activeDrill.quest_id,
-                              activeDrill.correct_pattern_id,
-                              activeDrill.title,
-                              true
-                            );
-                          }}
-                          className="px-2.5 py-1 rounded-md border text-[0.76rem] font-medium cursor-pointer"
-                          style={{
-                            borderColor: "var(--border-strong)",
-                            color: "var(--text-primary)",
-                            backgroundColor: "var(--bg-surface)",
-                          }}
-                        >
-                          Practice Blind →
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedChoice(null);
-                          setDrillIdx((i) => i + 1);
-                        }}
-                        className="px-3 py-1 rounded-md text-[0.78rem] font-medium cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-text)",
-                        }}
-                      >
-                        Next →
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <PatternDrillCard
+            source={source}
+            onClose={() => setDrillOpen(false)}
+            onPracticeBlind={(qid, pid, title) =>
+              onStartQuest(qid, pid, title, true)
+            }
+            onRecorded={onDrillRecorded}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Today's review list OR recommended next new problem */}
-        {todayBatch.length > 0 ? (
+        {displayBatch.length > 0 ? (
           <div
             className="rounded-xl border divide-y"
             style={{
@@ -300,31 +262,24 @@ export function UpNextTab({
               borderColor: "var(--border-hairline)",
             }}
           >
-            {todayBatch.map((item) => (
+            {displayBatch.map((item) => (
               <div
                 key={item.quest_id}
                 className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                 style={{ borderColor: "var(--border-hairline)" }}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-[0.9rem]">{item.title}</span>
+                    <MemoryPill state={item.memory_state} />
                     <MasteryBadge state={item.mastery_state} />
-                    {item.days_overdue > 0 && (
-                      <span
-                        className="text-[0.72rem] tabular-nums font-medium"
-                        style={{ color: "var(--status-danger)" }}
-                      >
-                        {item.days_overdue}d overdue
-                      </span>
-                    )}
                   </div>
                   <div
                     className="text-[0.78rem] mt-0.5"
                     style={{ color: "var(--text-muted)" }}
                   >
                     {item.pattern_name} · {item.difficulty}
-                    {item.slice > 0 ? ` · Slice ${item.slice}` : ""}
+                    {item.memory_summary ? ` · ${item.memory_summary}` : ""}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -363,7 +318,7 @@ export function UpNextTab({
                   color: "var(--text-secondary)",
                 }}
               >
-                +{overflowCount} additional due reviews automatically distributed across upcoming days below.
+                +{overflowCount} more fading/rusty items queued calmly across upcoming days — no rush.
               </div>
             )}
           </div>
@@ -412,10 +367,10 @@ export function UpNextTab({
         ) : null}
       </section>
 
-      {/* Upcoming 7-Day Schedule */}
+      {/* Upcoming 7-Day Decay Forecast */}
       <section className="space-y-3">
         <h2 className="text-[1rem] font-semibold tracking-[-0.01em]">
-          Next 7 Days
+          7-Day Decay Forecast
         </h2>
         <div
           className="rounded-xl border divide-y"
@@ -471,7 +426,7 @@ export function UpNextTab({
                           className="text-[0.68rem] font-medium"
                           style={{ color: "var(--status-warn)" }}
                         >
-                          deferred
+                          queued
                         </span>
                       )}
                     </button>

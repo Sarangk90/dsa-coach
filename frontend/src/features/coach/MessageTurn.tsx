@@ -2,7 +2,7 @@ import { isValidElement, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChevronRight, Wrench } from "lucide-react";
-import { MessageVisualization } from "./MessageVisualizations";
+import { MessageVisualization, type QnaSubmissionMeta } from "./MessageVisualizations";
 
 interface MessageTurnProps {
   role: "user" | "assistant";
@@ -10,6 +10,8 @@ interface MessageTurnProps {
   thinking?: string | null;
   toolsUsed?: string[];
   isStreaming?: boolean;
+  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  answeredQna?: Record<string, string>;
 }
 
 export function MessageTurn({
@@ -18,6 +20,8 @@ export function MessageTurn({
   thinking,
   toolsUsed,
   isStreaming = false,
+  onQnaAnswer,
+  answeredQna,
 }: MessageTurnProps) {
   const [showThought, setShowThought] = useState(false);
 
@@ -102,13 +106,15 @@ export function MessageTurn({
             components={{
               code({ className, children, ...props }) {
                 const language = className?.replace("language-", "");
-                if (language === "mermaid" || language === "dsviz") {
+                if (language === "mermaid" || language === "dsviz" || language === "qna") {
                   return (
                     <div data-coach-visualization="true">
                       <MessageVisualization
                         language={language}
                         source={String(children).replace(/\n$/, "")}
                         isStreaming={isStreaming}
+                        onQnaAnswer={onQnaAnswer}
+                        answeredQna={answeredQna}
                       />
                     </div>
                   );

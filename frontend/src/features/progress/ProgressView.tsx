@@ -29,6 +29,7 @@ interface ProgressViewProps {
   onReschedule: (questId: string, days: number) => Promise<void>;
   onAddTakeaway: (patternId: string, takeaway: string, pitfall?: string) => Promise<void>;
   onDeleteTakeaway: (patternId: string, takeawayId: string) => Promise<void>;
+  onDrillRecorded?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -48,6 +49,7 @@ export function ProgressView({
   onReschedule,
   onAddTakeaway,
   onDeleteTakeaway,
+  onDrillRecorded,
   onNotify,
 }: ProgressViewProps) {
   const [editingDate, setEditingDate] = useState(false);
@@ -67,18 +69,36 @@ export function ProgressView({
           style={{ borderColor: "var(--border-hairline)" }}
         >
           <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-            <div>
-              <span className="text-[1.4rem] font-semibold tabular-nums">
+            <div data-testid="fresh-today-stat">
+              <span
+                className="text-[1.4rem] font-semibold tabular-nums"
+                style={{ color: "var(--accent)" }}
+              >
+                {dashboard?.stats.readiness_score ?? 0}%
+              </span>
+              <span className="text-[0.82rem] ml-1.5" style={{ color: "var(--text-muted)" }}>
+                Fresh Today
+              </span>
+            </div>
+            <div data-testid="ever-learned-stat">
+              <span className="text-[1.1rem] font-semibold tabular-nums">
                 {dashboard?.stats.completed ?? 0}
               </span>
-              <span className="text-[0.86rem] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                /{dashboard?.stats.total_problems ?? 0} solved
+              <span className="text-[0.84rem] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                /{dashboard?.stats.total_problems ?? 0} Ever Learned
               </span>
             </div>
-            <div className="text-[0.86rem] tabular-nums" style={{ color: "var(--status-ok)" }}>
-              <strong>{dashboard?.stats.cold_verified_count ?? 0}</strong> cold verified
-            </div>
-            <div className="text-[0.86rem] tabular-nums" style={{ color: "var(--text-secondary)" }}>
+            {typeof dashboard?.stats.avg_stability_days === "number" &&
+              dashboard.stats.avg_stability_days > 0 && (
+                <div
+                  className="text-[0.84rem] tabular-nums"
+                  style={{ color: "var(--text-secondary)" }}
+                  title="Average memory stability across solved problems"
+                >
+                  <strong>~{Math.round(dashboard.stats.avg_stability_days)}d</strong> avg memory
+                </div>
+              )}
+            <div className="text-[0.84rem] tabular-nums" style={{ color: "var(--text-secondary)" }}>
               <strong>{dashboard?.stats.streak_days ?? 0}d</strong> streak
             </div>
             <div className="text-[0.86rem]">
@@ -162,7 +182,7 @@ export function ProgressView({
         >
           {(
             [
-              { key: "up_next", label: "Up Next" },
+              { key: "up_next", label: "Overview" },
               { key: "patterns", label: "Patterns" },
               { key: "matrix", label: "Matrix" },
             ] as const
@@ -192,9 +212,11 @@ export function ProgressView({
           <UpNextTab
             dashboard={dashboard}
             schedule={schedule}
+            source={source}
             onStartReview={onStartReview}
             onStartQuest={onStartQuest}
             onReschedule={onReschedule}
+            onDrillRecorded={onDrillRecorded}
             onNotify={onNotify}
           />
         )}

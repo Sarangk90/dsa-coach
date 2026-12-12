@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("DSA Coach Unified Socratic Studio", () => {
-  test("streaming chat, thinking whisper, visual trace scrubbing, and Predict Next", async ({
+  test("proactive Coach opening, streaming chat, inline Q&A widget, visual traces, and Predict Next", async ({
     page,
   }) => {
     await page.goto("/");
 
-    // Initial Coach surface & zero-LLM briefing
-    await expect(page.getByText("Socratic Study Session")).toBeVisible();
+    // Proactive Coach opening speaks first as Turn 1 (zero time-slot tab chrome)
+    await expect(page.getByTestId("proactive-opening")).toBeVisible();
     await expect(page.getByRole("button", { name: "Coach" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -24,18 +24,33 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
       .getByRole("button", { name: /Switch to warm paper theme/i })
       .click();
 
-    // Send a message requesting a visual trace
+    // Send a message requesting an inline Q&A quick check
     const composer = page.getByLabel("Message DSA Coach");
+    await composer.fill("Quiz me on pattern recognition");
+    await composer.press("Enter");
+
+    const qnaCard = page.getByTestId("inline-qna-card");
+    await expect(qnaCard).toBeVisible();
+    await qnaCard.getByRole("button", { name: /Sliding Window/i }).click();
+    await expect(qnaCard.getByText("Answered")).toBeVisible();
+    // Clicking the Q&A choice sends the answer cleanly to Coach and keeps session in URL
+    await expect(page.url()).toContain("session=");
+    await expect(page.getByText(/what invariant/i)).toBeVisible();
+
+    // Browser reload restores the exact active session cleanly!
+    await page.reload();
+    await expect(page.getByText(/Quiz me on pattern recognition/i)).toBeVisible();
+
+    // Request a visual trace in the same session
     await composer.fill("Please visualize a sliding window trace");
     await composer.press("Enter");
 
-    // Streamed reply + collapsible Thought whisper
     await expect(
       page.getByText(/interactive step-by-step trace/i)
     ).toBeVisible();
     const thoughtBtn = page
       .getByRole("button", { name: /Thought · reasoning/i })
-      .first();
+      .last();
     await expect(thoughtBtn).toBeVisible();
     await thoughtBtn.click();
     await expect(
@@ -50,15 +65,14 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await expect(traceDrawer.getByText("Sliding Window Trace")).toBeVisible();
     await expect(traceDrawer.getByText("Step 1 / 2")).toBeVisible();
 
-    // Fenced dsviz and Mermaid blocks render directly in the conversational answer.
+    // Inline dsviz + Mermaid render cleanly
     const inlineTrace = page.getByTestId("inline-dsviz");
     await expect(inlineTrace.getByText("Inline pointer trace")).toBeVisible();
-    await expect(inlineTrace.getByText("Step 1 / 2")).toBeVisible();
     await inlineTrace.getByRole("button", { name: "Next", exact: true }).click();
     await expect(inlineTrace.getByText("Move right pointer")).toBeVisible();
     await expect(page.getByTestId("mermaid-diagram").locator("svg")).toBeVisible();
 
-    // Enable Predict Next and advance -> must pause before revealing Step 2
+    // Predict Next pauses before Step 2
     await traceDrawer.getByRole("button", { name: "Predict Next", exact: true }).click();
     await traceDrawer.getByRole("button", { name: "Next", exact: true }).click();
     await expect(traceDrawer.getByText("Predict Step 2")).toBeVisible();
@@ -68,30 +82,41 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     ).toBeVisible();
   });
 
-  test("Progress surface: Pattern Drill, Takeaways, Local Python Runner, Blind Mode, and Cold Verified solve", async ({
+  test("Progress Overview, Pattern Drill persistence, Takeaways, Local Python Runner, Blind Mode, and Cold Verified solve", async ({
     page,
   }) => {
     await page.goto("/");
 
-    // Switch to Progress surface
+    // Switch to Progress -> Overview
     await page.getByRole("button", { name: "Progress" }).click();
-    await expect(page.getByText("Today's Focus")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    await expect(page.getByTestId("fresh-today-stat")).toBeVisible();
+    await expect(page.getByTestId("ever-learned-stat")).toBeVisible();
 
-    // 1. Run 3-minute Pattern Recognition Drill
+    // 1. Run 3-minute Pattern Recognition Drill (persists to DB!)
     await page.getByRole("button", { name: /3-min Pattern Drill/i }).click();
     await expect(page.getByText(/Pattern Recognition Drill · 1\/5/i)).toBeVisible();
-    // Pick first choice to verify immediate signal explanation
     const drillButtons = page
+      .getByTestId("pattern-drill-card")
       .locator("div.grid button")
       .filter({ hasText: /.+/ });
     await drillButtons.first().click();
     await expect(page.getByRole("button", { name: /Next →/i })).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
 
-    // 2. Switch to Patterns sub-tab, add a takeaway, and open Two Sum in Coach
+    // 2. Switch to Patterns sub-tab -> unified 4D mastery breakdown (no duplicate ladder)
     await page.getByRole("tab", { name: "Patterns" }).click();
     await expect(page.getByText("Arrays & Hashing")).toBeVisible();
-    await expect(page.getByText("1. Understand")).toBeVisible();
+    const breakdown = page.getByLabel("4-dimension mastery breakdown").first();
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).toContainText("Derivation");
+    await expect(breakdown).toContainText("Retention");
+    await expect(breakdown).toContainText("Blind Signal");
+    await expect(breakdown).toContainText("Concepts");
+    await expect(page.getByText("1. Understand")).not.toBeVisible();
 
     await page.getByRole("button", { name: /Add Takeaway/i }).click();
     await page
@@ -107,8 +132,6 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
 
     // 3. Practice Two Sum -> opens Coach + Code drawer with starter code
     await page.getByRole("button", { name: "Practice Two Sum", exact: true }).click();
-
-    // CodeMirror 6 editor opens
     const editor = page.getByTestId("python-code-editor");
     await expect(editor).toBeVisible();
     await expect(editor).toContainText("def two_sum");
@@ -140,7 +163,7 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText(/5\/5 tests passed/i)).toBeVisible();
 
-    // 6. Edit immediately then toggle Blind Mode within debounce window -> edits must NOT be lost!
+    // 6. Edit immediately then toggle Blind Mode -> edits must NOT be lost!
     await cmContent.click();
     await page.keyboard.press("End");
     await page.keyboard.type("\n# kept across blind toggle");
@@ -151,12 +174,16 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await expect(page.getByText("solutions/two_sum.py")).toBeVisible();
     await expect(editor).toContainText("# kept across blind toggle");
 
-    // 7. Mark Solved (0 hints = Cold Verified) -> check Progress reflects Cold Verified!
+    // 7. Mark Solved (0 hints = Cold Verified) -> Progress shows Memory Health bar & Fresh Today!
     await page.getByRole("button", { name: "Mark Solved" }).click();
-    await expect(page.getByText(/Cold Verified/i)).toBeVisible();
+    const closure = page.getByTestId("rep-closure-banner");
+    await expect(closure).toBeVisible();
+    await expect(closure).toContainText(/Cold Verified/i);
 
     await page.getByRole("button", { name: "Progress" }).click();
-    await expect(page.getByText(/1 cold verified/i)).toBeVisible();
+    await page.getByRole("tab", { name: "Overview" }).click();
+    await expect(page.getByTestId("memory-health-bar")).toBeVisible();
+    await expect(page.getByTestId("ever-learned-stat")).toContainText("1/");
 
     // 8. Matrix sub-tab renders cleanly with active cell
     await page.getByRole("tab", { name: "Matrix" }).click();
@@ -164,91 +191,37 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
       page.getByRole("button", { name: /Two Sum on .*: Solved/i })
     ).toBeVisible();
 
-    // 9. Sessions slide-over drawer opens and lists sessions
+    // 9. Sessions slide-over drawer opens and lists non-empty sessions cleanly
     await page.getByRole("button", { name: /Open sessions history/i }).click();
     await expect(
       page.getByRole("dialog", { name: "Coaching sessions" })
     ).toBeVisible();
   });
 
-  test("Working-pro 15m Sprint launcher, session timer pill, 4D mastery breakdown, and rep closure", async ({
+  test("Mock interview flow (mock-only timer + Finish Mock & Debrief) and Coach-home Pattern Drill", async ({
     page,
   }) => {
     await page.goto("/");
 
-    // Zero-decision Study Launcher shows 3 time budgets with 15m Sprint selected by default.
-    const launcher = page.getByTestId("study-launcher");
-    await expect(launcher).toBeVisible();
-    await expect(
-      launcher.getByRole("tab", { name: /15m Sprint/i })
-    ).toHaveAttribute("aria-selected", "true");
+    // On normal fresh Coach screen, NO stress timer pill is shown
+    await expect(page.getByTestId("proactive-opening")).toBeVisible();
+    await expect(page.getByTestId("mock-timer-pill")).not.toBeVisible();
 
-    // Switching to 45m Mock adapts the CTA cleanly, then switch back to 15m Sprint and launch.
-    await launcher.getByRole("tab", { name: /45m Mock/i }).click();
-    await expect(
-      launcher.getByRole("button", { name: /Start 45m Mock/i })
-    ).toBeVisible();
-    await launcher.getByRole("tab", { name: /15m Sprint/i }).click();
-    await launcher.getByRole("button", { name: /Start 15m Sprint/i }).click();
-
-    // Quiet 15m timer pill activates in TopBar & coach replies immediately.
-    await expect(page.getByTestId("session-timer-pill")).toContainText("/ 15m");
-    await expect(page.locator("article").first()).toBeVisible();
-
-    // 4-Dimension Mastery breakdown renders in Progress -> Patterns.
-    await page.getByRole("button", { name: "Progress" }).click();
-    await page.getByRole("tab", { name: "Patterns" }).click();
-    const breakdown = page.getByLabel("4-dimension mastery breakdown").first();
-    await expect(breakdown).toBeVisible();
-    await expect(breakdown).toContainText("Derivation");
-    await expect(breakdown).toContainText("Retention");
-    await expect(breakdown).toContainText("Blind Signal");
-    await expect(breakdown).toContainText("Concepts");
-  });
-
-  test("45m Deep Rep launcher, Rep Closure Done flow, and Pattern Drill missed-card Blind handoff", async ({
-    page,
-  }) => {
-    await page.goto("/");
-
-    // Launch 45m Deep Rep from Study Launcher -> opens Code drawer & 45m timer pill.
-    const launcher = page.getByTestId("study-launcher");
-    await launcher.getByRole("tab", { name: /45m Deep/i }).click();
-    await launcher.getByRole("button", { name: /Start 45m Deep Rep/i }).click();
-
-    await expect(page.getByTestId("session-timer-pill")).toContainText("/ 45m");
-    await expect(page.getByTestId("python-code-editor")).toBeVisible();
-
-    // Mark Solved -> Rep Closure banner renders cleanly and Done dismisses it.
-    await page.getByRole("button", { name: "Mark Solved" }).click();
-    const closure = page.getByTestId("rep-closure-banner");
-    await expect(closure).toBeVisible();
-    await closure.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(closure).not.toBeVisible();
-
-    // Pattern Drill: intentionally click through until we hit a wrong choice (or complete card),
-    // verifying Practice Blind handoff works whenever a choice is missed.
-    await page.getByRole("button", { name: "Progress" }).click();
+    // Coach home Pattern Drill pill opens the real instant flashcard widget right inline
     await page.getByRole("button", { name: /3-min Pattern Drill/i }).click();
-    await expect(page.getByText(/Pattern Recognition Drill · 1\/5/i)).toBeVisible();
+    await expect(page.getByTestId("pattern-drill-card")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
 
-    let triggeredBlindHandoff = false;
-    for (let step = 0; step < 5; step++) {
-      const choiceButtons = page.locator("div.grid button").filter({ hasText: /.+/ });
-      await choiceButtons.first().click();
-      const practiceBlindBtn = page.getByRole("button", { name: /Practice Blind →/i });
-      if (await practiceBlindBtn.isVisible()) {
-        await practiceBlindBtn.click();
-        await expect(page.getByRole("button", { name: /Reveal Pattern/i })).toBeVisible();
-        await expect(page.getByTestId("python-code-editor")).toBeVisible();
-        triggeredBlindHandoff = true;
-        break;
-      }
-      await page.getByRole("button", { name: /Next →/i }).click();
-    }
-    // Either we verified the missed-card handoff or answered all 5 right cleanly.
-    if (!triggeredBlindHandoff) {
-      await expect(page.getByText(/Drill complete/i)).toBeVisible();
-    }
+    // Launch Mock interview -> mock-only 45m clock + Finish Mock & Debrief button appear
+    await page.getByRole("button", { name: /Mock interview/i }).click();
+    await expect(page.getByTestId("mock-timer-pill")).toContainText("/ 45m");
+    await expect(
+      page.getByRole("button", { name: /Finish Mock & Debrief/i })
+    ).toBeVisible();
+
+    // Clicking "+ New" returns cleanly to a fresh Coach screen with no mock clock
+    await page.getByRole("button", { name: /Start new session/i }).click();
+    await expect(page.getByTestId("proactive-opening")).toBeVisible();
+    await expect(page.getByTestId("mock-timer-pill")).not.toBeVisible();
   });
 });

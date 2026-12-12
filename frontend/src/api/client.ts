@@ -121,7 +121,7 @@ export const api = {
     apiFetch<MatrixResponse>(`/api/matrix?source=${encodeURIComponent(source)}`),
 
   listSessions: () =>
-    apiFetch<{ sessions: SessionSummary[] }>("/api/sessions?limit=30&include_empty=true"),
+    apiFetch<{ sessions: SessionSummary[] }>("/api/sessions?limit=30&include_empty=false"),
 
   createSession: (payload: {
     mode?: SessionMode;
@@ -208,6 +208,8 @@ export const api = {
       review_count: number;
       next_review_in_days: number;
       next_review_date: string;
+      stability_days?: number;
+      memory_summary?: string;
     }>("/api/progress/review", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -277,8 +279,26 @@ export const api = {
       body: JSON.stringify({ code, line, column }),
     }),
 
-  getPatternDrill: (count = 5) =>
-    apiFetch<{ items: PatternDrillItem[] }>(`/api/drill/patterns?count=${count}`),
+  getPatternDrill: (count = 5, source: CurriculumSource = "fast_track") =>
+    apiFetch<{ items: PatternDrillItem[] }>(
+      `/api/drill/patterns?count=${count}&source=${encodeURIComponent(source)}`
+    ),
+
+  recordPatternDrill: (payload: {
+    pattern_id: string;
+    correct: boolean;
+    quest_id?: string | null;
+  }) =>
+    apiFetch<{
+      pattern_id: string;
+      attempts: number;
+      passes: number;
+      stability_days: number;
+      peak_stability_days: number;
+    }>("/api/drill/record", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export async function streamChatTurn(

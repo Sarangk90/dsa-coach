@@ -9,16 +9,26 @@ const TRACE_KINDS = ["array", "grid", "graph", "linked_list"] as const;
 type TraceKind = (typeof TRACE_KINDS)[number];
 type Scalar = string | number;
 
+export interface QnaSubmissionMeta {
+  question?: string;
+  patternId?: string;
+  correct?: boolean;
+}
+
 interface MessageVisualizationProps {
-  language: "mermaid" | "dsviz";
+  language: "mermaid" | "dsviz" | "qna";
   source: string;
   isStreaming?: boolean;
+  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  answeredQna?: Record<string, string>;
 }
 
 export function MessageVisualization({
   language,
   source,
   isStreaming = false,
+  onQnaAnswer,
+  answeredQna,
 }: MessageVisualizationProps) {
   if (isStreaming) {
     return (
@@ -31,14 +41,216 @@ export function MessageVisualization({
           color: "var(--text-muted)",
         }}
       >
-        {language === "mermaid" ? "Preparing diagram…" : "Building visual trace…"}
+        {language === "mermaid"
+          ? "Preparing diagram…"
+          : language === "qna"
+          ? "Preparing quick check…"
+          : "Building visual trace…"}
       </div>
+    );
+  }
+  if (language === "qna") {
+    return (
+      <InlineQnaCard
+        source={source}
+        onAnswer={onQnaAnswer}
+        answeredQna={answeredQna}
+      />
     );
   }
   return language === "mermaid" ? (
     <MermaidDiagram source={source} />
   ) : (
     <DsvizDiagram source={source} />
+  );
+}
+
+interface ParsedQna {
+  question: string;
+  options: string[];
+  pattern_id?: string;
+  correct_option?: string;
+  allow_custom: boolean;
+}
+
+function parseQnaSpec(source: string): ParsedQna | null {
+  if (!source.trim() || source.length > 8000) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const question = typeof obj.question === "string" ? obj.question.trim() : "";
+  const rawOptions = Array.isArray(obj.options) ? obj.options : [];
+  const options = rawOptions
+    .map((o) => (typeof o === "string" ? o.trim() : ""))
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!question || options.length < 2) return null;
+  return {
+    question,
+    options,
+    pattern_id: typeof obj.pattern_id === "string" ? obj.pattern_id.trim() : undefined,
+    correct_option:
+      typeof obj.correct_option === "string" ? obj.correct_option.trim() : undefined,
+    allow_custom: obj.allow_custom !== false,
+  };
+}
+
+function InlineQnaCard({
+  source,
+  onAnswer,
+  answeredQna,
+}: {
+  source: string;
+  onAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  answeredQna?: Record<string, string>;
+}) {
+  const spec = useMemo(() => parseQnaSpec(source), [source]);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const [customDraft, setCustomDraft] = useState("");
+  const selected =
+    localSelected ?? (spec && answeredQna ? answeredQna[spec.question] ?? null : null);
+
+  if (!spec) {
+    return (
+      <VisualizationFallback
+        message="This quick check could not be rendered."
+        source={source}
+      />
+    );
+  }
+
+  const submitChoice = (choice: string) => {
+    if (selected !== null) return;
+    setLocalSelected(choice);
+    const meta: QnaSubmissionMeta = {
+      question: spec.question,
+      ...(spec.pattern_id && spec.correct_option
+        ? {
+            patternId: spec.pattern_id,
+            correct: choice.toLowerCase() === spec.correct_option.toLowerCase(),
+          }
+        : {}),
+    };
+    onAnswer?.(choice, meta);
+  };
+
+  return (
+    <div
+      data-testid="inline-qna-card"
+      className="my-3 rounded-xl border p-4 space-y-3"
+      style={{
+        backgroundColor: "var(--bg-surface)",
+        borderColor: selected ? "var(--border-hairline)" : "var(--accent)",
+        boxShadow: "var(--shadow-subtle)",
+      }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="text-[0.7rem] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--accent)" }}
+        >
+          Quick Check
+        </span>
+        {selected && (
+          <span
+            className="text-[0.72rem] font-medium"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Answered
+          </span>
+        )}
+      </div>
+
+      <p
+        className="text-[0.9rem] font-medium leading-snug"
+        style={{ color: "var(--text-primary)" }}
+      >
+        {spec.question}
+      </p>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {spec.options.map((opt, idx) => {
+          const isPicked = selected === opt;
+          const isCorrect =
+            selected !== null &&
+            spec.correct_option &&
+            opt.toLowerCase() === spec.correct_option.toLowerCase();
+          let borderColor = "var(--border-hairline)";
+          let backgroundColor = "var(--bg-subtle)";
+          if (selected !== null) {
+            if (isCorrect) {
+              borderColor = "var(--status-ok)";
+              backgroundColor = "var(--status-ok-bg)";
+            } else if (isPicked && spec.correct_option) {
+              borderColor = "var(--status-danger)";
+              backgroundColor = "var(--status-danger-bg)";
+            } else if (isPicked) {
+              borderColor = "var(--accent)";
+              backgroundColor = "var(--accent-soft)";
+            }
+          }
+          return (
+            <button
+              key={`${opt}-${idx}`}
+              type="button"
+              disabled={selected !== null}
+              onClick={() => submitChoice(opt)}
+              className="px-3 py-2 rounded-lg border text-left text-[0.83rem] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-default"
+              style={{ borderColor, backgroundColor, color: "var(--text-primary)" }}
+            >
+              <span
+                className="text-[0.72rem] font-mono tabular-nums shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {idx + 1}.
+              </span>
+              <span>{opt}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {spec.allow_custom && selected === null && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = customDraft.trim();
+            if (!trimmed) return;
+            submitChoice(trimmed);
+          }}
+          className="flex items-center gap-2 pt-1"
+        >
+          <input
+            type="text"
+            value={customDraft}
+            onChange={(e) => setCustomDraft(e.target.value)}
+            placeholder="Or type your own short answer…"
+            className="flex-1 px-2.5 py-1.5 rounded-lg border text-[0.82rem] focus:outline-none"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-hairline)",
+              color: "var(--text-primary)",
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!customDraft.trim()}
+            className="px-3 py-1.5 rounded-lg text-[0.78rem] font-medium cursor-pointer disabled:opacity-40"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-text)",
+            }}
+          >
+            Reply
+          </button>
+        </form>
+      )}
+    </div>
   );
 }
 

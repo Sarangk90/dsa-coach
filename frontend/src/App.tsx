@@ -10,7 +10,6 @@ import type {
   RunSolutionResponse,
   SessionDetail,
   SessionMode,
-  StudyBudget,
   SurfaceView,
   VisualTracePayload,
 } from "./api/types";
@@ -18,16 +17,22 @@ import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { CoachView, type RepClosureBanner } from "./features/coach/CoachView";
+import type { QnaSubmissionMeta } from "./features/coach/MessageVisualizations";
 import { VisualTraceDrawer } from "./features/coach/VisualTraceDrawer";
 import { ProgressView } from "./features/progress/ProgressView";
 
-function readInitialUrlState(): { view: SurfaceView; tab: ProgressSubTab } {
+function readInitialUrlState(): {
+  view: SurfaceView;
+  tab: ProgressSubTab;
+  sessionId: string | null;
+} {
   const params = new URLSearchParams(window.location.search);
   const v = params.get("view") === "progress" ? "progress" : "coach";
   const tParam = params.get("tab");
   const tab: ProgressSubTab =
     tParam === "patterns" || tParam === "matrix" ? tParam : "up_next";
-  return { view: v, tab };
+  const sessionId = params.get("session") || null;
+  return { view: v, tab, sessionId };
 }
 
 function readInitialTheme(): "light" | "dark" {
@@ -40,16 +45,33 @@ function readInitialTheme(): "light" | "dark" {
   return "light";
 }
 
+function readInitialSource(): CurriculumSource {
+  try {
+    const saved = window.localStorage.getItem("dsa-coach-source");
+    if (saved === "fast_track" || saved === "neetcode_150" || saved === "all") {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "fast_track";
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const initialUrl = readInitialUrlState();
 
   const [view, setView] = useState<SurfaceView>(initialUrl.view);
   const [subTab, setSubTab] = useState<ProgressSubTab>(initialUrl.tab);
-  const [source, setSource] = useState<CurriculumSource>("fast_track");
+  const [source, setSource] = useState<CurriculumSource>(readInitialSource);
   const [theme, setTheme] = useState<"light" | "dark">(readInitialTheme);
 
   const [bootReady, setBootReady] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{
+    available: boolean;
+    provider: string;
+    message: string;
+  } | null>(null);
   const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
@@ -77,6 +99,7 @@ export function App() {
   const abortRef = useRef<AbortController | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const initialSessionIdRef = useRef<string | null>(initialUrl.sessionId);
 
   const notify = useCallback(
     (message: string, tone: "info" | "success" | "error" = "info") => {
@@ -97,7 +120,16 @@ export function App() {
     }
   }, [theme]);
 
-  // Sync URL query params
+  // Persist selected curriculum track
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("dsa-coach-source", source);
+    } catch {
+      // ignore
+    }
+  }, [source]);
+
+  // Sync URL query params (including active ?session= for seamless refresh recovery)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     params.set("view", view);
@@ -106,9 +138,14 @@ export function App() {
     } else {
       params.delete("tab");
     }
+    if (activeSession?.id) {
+      params.set("session", activeSession.id);
+    } else {
+      params.delete("session");
+    }
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
     window.history.replaceState(null, "", nextUrl);
-  }, [view, subTab]);
+  }, [view, subTab, activeSession?.id]);
 
   // Bootstrap CSRF token and create/load initial session
   const startFreshSession = useCallback(
@@ -134,7 +171,8 @@ export function App() {
       setRunPassedForQuest(null);
       setLearnerTurnsCount(0);
       setRepClosure(null);
-      setSessionStartedAt(opts?.time_budget_mins ? Date.now() : null);
+      setDrawerOpen(false);
+      setSessionStartedAt(opts?.mode === "simulating" ? Date.now() : null);
       const b = await api.getBriefing(created.id);
       if (activeSessionIdRef.current === created.id) {
         setBriefing(b);
@@ -145,13 +183,70 @@ export function App() {
     [queryClient]
   );
 
+  const loadSession = useCallback(
+    async (sessionId: string, switchView = true) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setStreaming(false);
+      setStreamingText("");
+      setStreamingThinking("");
+      setStreamingTools([]);
+      try {
+        const res = await api.getSessionMessages(sessionId);
+        activeSessionIdRef.current = res.session.id;
+        setActiveSession(res.session);
+        setMessages(res.messages);
+        const resumedUserTurns = res.messages.filter((m) => m.role === "user").length;
+        setLearnerTurnsCount(resumedUserTurns);
+        setRunPassedForQuest(null);
+        setRepClosure(null);
+        setSessionStartedAt(
+          res.session.mode === "simulating" ? Date.now() : null
+        );
+        if (res.visual_traces.length > 0) {
+          setVisualTrace(res.visual_traces[res.visual_traces.length - 1].trace);
+        } else {
+          setVisualTrace(null);
+        }
+        if (res.messages.length === 0) {
+          const b = await api.getBriefing(sessionId);
+          if (activeSessionIdRef.current === sessionId) {
+            setBriefing(b);
+          }
+        }
+        if (res.session.current_quest && res.session.mode !== "reviewing") {
+          setDrawerOpen(true);
+        }
+        if (switchView) {
+          setView("coach");
+        }
+        return true;
+      } catch (err) {
+        if (switchView) {
+          notify(
+            err instanceof Error ? err.message : "Failed to load session",
+            "error"
+          );
+        }
+        return false;
+      }
+    },
+    [notify]
+  );
+
   useEffect(() => {
     let cancelled = false;
     api
       .bootstrap()
-      .then(async () => {
+      .then(async (boot) => {
         if (cancelled) return;
+        setAiStatus(boot.ai);
         setBootReady(true);
+        const resumeId = initialSessionIdRef.current;
+        if (resumeId) {
+          const ok = await loadSession(resumeId, false);
+          if (ok || cancelled) return;
+        }
         await startFreshSession({ mode: "greeting" });
       })
       .catch((err: Error) => {
@@ -160,7 +255,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [startFreshSession, notify]);
+  }, [startFreshSession, loadSession, notify]);
 
   const dashboardQuery = useQuery({
     queryKey: ["dashboard", source],
@@ -200,49 +295,11 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: ["sessions"] });
   }, [queryClient]);
 
-  const loadSession = useCallback(
-    async (sessionId: string) => {
-      abortRef.current?.abort();
-      abortRef.current = null;
-      setStreaming(false);
-      setStreamingText("");
-      setStreamingThinking("");
-      setStreamingTools([]);
-      try {
-        const res = await api.getSessionMessages(sessionId);
-        activeSessionIdRef.current = res.session.id;
-        setActiveSession(res.session);
-        setMessages(res.messages);
-        const resumedUserTurns = res.messages.filter((m) => m.role === "user").length;
-        setLearnerTurnsCount(Math.max(0, resumedUserTurns - 1));
-        setRunPassedForQuest(null);
-        if (res.visual_traces.length > 0) {
-          setVisualTrace(res.visual_traces[res.visual_traces.length - 1].trace);
-        } else {
-          setVisualTrace(null);
-        }
-        if (res.messages.length === 0) {
-          const b = await api.getBriefing(sessionId);
-          if (activeSessionIdRef.current === sessionId) {
-            setBriefing(b);
-          }
-        }
-        if (res.session.current_quest) {
-          setDrawerOpen(true);
-        }
-        setView("coach");
-      } catch (err) {
-        notify(err instanceof Error ? err.message : "Failed to load session", "error");
-      }
-    },
-    [notify]
-  );
-
   const sendMessage = useCallback(
     async (
       text: string,
       sessionOverride?: SessionDetail,
-      options?: { isKickoff?: boolean }
+      options?: { isKickoff?: boolean; includeOpening?: boolean }
     ) => {
       const targetSession = sessionOverride || activeSession;
       if (!targetSession) return;
@@ -259,7 +316,25 @@ export function App() {
         content: text,
         created_at: new Date().toISOString(),
       };
-      setMessages((prev) => [...prev, optimisticUser]);
+      setMessages((prev) => {
+        // Keep the proactive Coach opening visible as Turn 0 when user sends Turn 1.
+        if (
+          prev.length === 0 &&
+          options?.includeOpening !== false &&
+          briefing?.opening_message
+        ) {
+          return [
+            {
+              id: `opening-${Date.now()}`,
+              role: "assistant",
+              content: briefing.opening_message,
+              created_at: new Date().toISOString(),
+            },
+            optimisticUser,
+          ];
+        }
+        return [...prev, optimisticUser];
+      });
       setStreaming(true);
       setStreamingText("");
       setStreamingThinking("");
@@ -293,9 +368,16 @@ export function App() {
               setDrawerTab("trace");
             } else if (ev.event === "state_updated") {
               const wf = ev.data.workflow_state as
-                | { mode?: SessionMode; current_quest?: string | null; current_pattern?: string | null }
+                | {
+                    mode?: SessionMode;
+                    current_quest?: string | null;
+                    current_pattern?: string | null;
+                  }
                 | undefined;
               if (wf) {
+                if (wf.mode === "simulating") {
+                  setSessionStartedAt((prev) => prev ?? Date.now());
+                }
                 setActiveSession((prev) =>
                   prev && prev.id === targetSessionId
                     ? {
@@ -312,9 +394,39 @@ export function App() {
                       }
                     : prev
                 );
-                if (wf.current_quest) {
+                if (wf.current_quest && wf.mode !== "reviewing") {
                   setDrawerOpen(true);
                 }
+              }
+              const repLogged = ev.data.rep_logged as
+                | {
+                    kind?: "review" | "solve";
+                    quest_id?: string;
+                    title?: string;
+                    next_review_date?: string | null;
+                    memory_summary?: string;
+                    pattern_progress?: number | null;
+                  }
+                | undefined;
+              if (repLogged && repLogged.quest_id) {
+                const nextReview =
+                  (dashboardQuery.data?.review_batch.today || []).find(
+                    (r) => r.quest_id !== repLogged.quest_id
+                  ) || null;
+                const detailParts = [
+                  repLogged.memory_summary,
+                  repLogged.next_review_date
+                    ? `Next due ${repLogged.next_review_date}`
+                    : null,
+                ].filter(Boolean);
+                setRepClosure({
+                  headline:
+                    repLogged.kind === "review"
+                      ? `Logged recall: ${repLogged.title || repLogged.quest_id}`
+                      : `Logged solve: ${repLogged.title || repLogged.quest_id}`,
+                  detail: detailParts.join(" · ") || "Progress updated",
+                  nextReview,
+                });
               }
               invalidateProgress();
             } else if (ev.event === "error") {
@@ -369,11 +481,27 @@ export function App() {
         }
       }
     },
-    [activeSession, invalidateProgress, notify]
+    [activeSession, briefing?.opening_message, dashboardQuery.data, invalidateProgress, notify]
   );
 
   const handleStopStreaming = () => {
     abortRef.current?.abort();
+  };
+
+  const handleQnaAnswer = (answer: string, meta?: QnaSubmissionMeta) => {
+    if (meta?.patternId && typeof meta.correct === "boolean") {
+      void api
+        .recordPatternDrill({
+          pattern_id: meta.patternId,
+          correct: meta.correct,
+          quest_id: activeSession?.current_quest ?? null,
+        })
+        .then(() => invalidateProgress())
+        .catch(() => {
+          // keep conversation flowing
+        });
+    }
+    void sendMessage(answer);
   };
 
   const handleToggleBlindMode = async () => {
@@ -398,138 +526,60 @@ export function App() {
     }
   };
 
-  const handleLaunchBudgetSession = async (budget: StudyBudget) => {
-    const dash = dashboardQuery.data;
-    const dueToday = dash?.review_batch.today || [];
-    const primaryDue = dueToday[0] || null;
-    const nextUp = dash?.next_up || null;
-
-    if (budget === "sprint_15") {
-      if (primaryDue) {
-        const sess = await startFreshSession({
-          mode: "reviewing",
-          pattern_id: primaryDue.pattern_id,
-          quest_id: primaryDue.quest_id,
-          blind_mode: true,
-          time_budget_mins: 15,
-        });
-        setView("coach");
-        await sendMessage(
-          `15-minute Blind Sprint on "${primaryDue.title}". Don't name the pattern — quiz me verbally on the constraint signal, core invariant, and Big-O so I can complete a crisp rep in under 10 minutes.`,
-          sess,
-          { isKickoff: true }
-        );
-        return;
-      }
-      if (nextUp) {
-        const sess = await startFreshSession({
-          mode: "practicing",
-          pattern_id: nextUp.pattern_id,
-          quest_id: nextUp.quest_id,
-          blind_mode: nextUp.blind_recommended,
-          time_budget_mins: 15,
-        });
-        setView("coach");
-        await sendMessage(
-          `I have 15 minutes right now. Let's do a fast mental/verbal DIVE walkthrough on "${nextUp.title}" — help me derive the pattern trigger, invariant, and complexity quickly.`,
-          sess,
-          { isKickoff: true }
-        );
-        return;
-      }
-      const sess = await startFreshSession({
+  const handleStartSuggestedReview = async () => {
+    if (!activeSession) return;
+    const items = briefing?.review_plan?.items || [];
+    const first = items[0];
+    if (first) {
+      const updated = await api.updateSessionMode(activeSession.id, {
         mode: "reviewing",
+        quest_id: first.quest_id,
         blind_mode: true,
-        time_budget_mins: 15,
       });
-      setView("coach");
+      setActiveSession(updated);
       await sendMessage(
-        "I have 15 minutes for a quick DSA sprint. Give me one blind pattern-recognition scenario and ask me to spot the constraint signal and invariant.",
-        sess,
-        { isKickoff: true }
+        items.length > 1
+          ? `Yes, let's review those ${items.length} starting with ${first.title}.`
+          : `Yes, let's review ${first.title}.`,
+        updated
       );
       return;
     }
-
-    if (budget === "mock_45") {
-      const targetQuestId = primaryDue?.quest_id || nextUp?.quest_id || null;
-      const targetPatternId = primaryDue?.pattern_id || nextUp?.pattern_id || null;
-      const targetTitle = primaryDue?.title || nextUp?.title || "a Google L6 DSA problem";
-      const sess = await startFreshSession({
-        mode: "simulating",
-        pattern_id: targetPatternId,
-        quest_id: targetQuestId,
-        blind_mode: true,
-        time_budget_mins: 45,
-      });
-      setView("coach");
-      if (targetQuestId) {
-        setDrawerOpen(true);
-        setDrawerTab("code");
-      }
-      await sendMessage(
-        `Start a realistic 45-minute Blind mock interview on "${targetTitle}". Act as a senior FAANG interviewer — hide the pattern, require clarifying questions + brute-force baseline before coding, and score me at the end.`,
-        sess,
-        { isKickoff: true }
-      );
-      return;
-    }
-
-    // deep_45
-    const target = nextUp || (primaryDue
-      ? {
-          quest_id: primaryDue.quest_id,
-          pattern_id: primaryDue.pattern_id,
-          title: primaryDue.title,
-          blind_recommended: true,
-        }
-      : null);
-    if (target) {
-      const sess = await startFreshSession({
-        mode: "practicing",
-        pattern_id: target.pattern_id,
-        quest_id: target.quest_id,
-        blind_mode: target.blind_recommended,
-        time_budget_mins: 45,
-      });
-      setView("coach");
-      setDrawerOpen(true);
-      setDrawerTab("code");
-      await sendMessage(
-        `I have a 45-minute focused study block for "${target.title}". Walk me through DIVE into a clean Python implementation and edge-case check.`,
-        sess,
-        { isKickoff: true }
-      );
-    } else {
-      const sess = await startFreshSession({
-        mode: "practicing",
-        time_budget_mins: 45,
-      });
-      setView("coach");
-      await sendMessage(
-        "I have 45 minutes for a deep DSA study session. Recommend my highest-leverage problem right now and kick off DIVE.",
-        sess,
-        { isKickoff: true }
-      );
-    }
+    await sendMessage("Let's do a quick blind review.");
   };
 
-  const handleQuickAction = async (
-    action: BriefingResponse["suggested_actions"][number]
-  ) => {
-    if (!activeSession) return;
-    const updated = await api.updateSessionMode(activeSession.id, {
-      mode: action.mode,
-      pattern_id: action.pattern_id ?? activeSession.current_pattern,
-      quest_id: action.quest_id ?? activeSession.current_quest,
-      blind_mode: action.blind_mode ?? false,
+  const handleStartMock = async () => {
+    const dash = dashboardQuery.data;
+    const target =
+      dash?.smart_review_plan?.items?.[0] ||
+      dash?.review_batch.today[0] ||
+      dash?.next_up ||
+      null;
+    const sess = await startFreshSession({
+      mode: "simulating",
+      pattern_id: target?.pattern_id || null,
+      quest_id: target?.quest_id || null,
+      blind_mode: true,
+      time_budget_mins: 45,
     });
-    setActiveSession(updated);
-    if (action.quest_id) {
+    setView("coach");
+    if (target?.quest_id) {
       setDrawerOpen(true);
       setDrawerTab("code");
     }
-    await sendMessage(action.prompt, updated, { isKickoff: true });
+    await sendMessage(
+      target
+        ? `Let's start a blind mock interview on ${target.title}.`
+        : "Let's start a blind mock interview.",
+      sess,
+      { isKickoff: true, includeOpening: false }
+    );
+  };
+
+  const handleFinishMock = () => {
+    void sendMessage(
+      "I'm ready to wrap up this mock interview. Give me a candid HIRE / LEAN / NO-HIRE rubric debrief across clarification, invariant rigor, code quality, and testing, plus 1 focus drill."
+    );
   };
 
   const handleStartReview = async (item: ReviewItem, blind: boolean) => {
@@ -540,12 +590,13 @@ export function App() {
       blind_mode: blind,
     });
     setView("coach");
-    setDrawerOpen(true);
-    setDrawerTab("code");
-    const prompt = blind
-      ? `Start a blind cold-recall review for "${item.title}" without naming its pattern. Ask me to state the pattern, core invariant, and complexity first.`
-      : `Let's review "${item.title}". Ask me to recall the core invariant and edge cases.`;
-    await sendMessage(prompt, sess, { isKickoff: true });
+    await sendMessage(
+      blind
+        ? `Let's do a blind cold recall on ${item.title}.`
+        : `Let's review ${item.title}.`,
+      sess,
+      { isKickoff: true, includeOpening: false }
+    );
   };
 
   const handleStartQuest = async (
@@ -561,12 +612,17 @@ export function App() {
       blind_mode: blind,
     });
     setView("coach");
-    setDrawerOpen(true);
-    setDrawerTab("code");
-    const prompt = blind
-      ? `I'm reviewing "${title}" in blind mode. Don't reveal the pattern — ask me how I'd recognize it from the constraints first.`
-      : `Let's practice "${title}". Guide me Socratically starting with the brute-force baseline and what bottleneck we can eliminate.`;
-    await sendMessage(prompt, sess, { isKickoff: true });
+    if (!blind) {
+      setDrawerOpen(true);
+      setDrawerTab("code");
+    }
+    await sendMessage(
+      blind
+        ? `Let's do a blind review on ${title}.`
+        : `Let's practice ${title}.`,
+      sess,
+      { isKickoff: true, includeOpening: false }
+    );
   };
 
   const handleLearnPattern = async (patternId: string, patternName: string) => {
@@ -577,9 +633,9 @@ export function App() {
     });
     setView("coach");
     await sendMessage(
-      `Teach me the "${patternName}" pattern from first principles. Start with a quick diagnostic question to gauge what I already know.`,
+      `Teach me ${patternName} from first principles.`,
       sess,
-      { isKickoff: true }
+      { isKickoff: true, includeOpening: false }
     );
   };
 
@@ -645,7 +701,9 @@ export function App() {
       ) || null;
     setRepClosure({
       headline: success ? "Cold recall logged" : "Queued for quick re-review",
-      detail: `Next due ${res.next_review_date}`,
+      detail: res.memory_summary
+        ? `${res.memory_summary} · Next due ${res.next_review_date}`
+        : `Next due ${res.next_review_date}`,
       nextReview,
     });
   };
@@ -688,12 +746,15 @@ export function App() {
         onToggleDrawer={() => setDrawerOpen((o) => !o)}
         hasTrace={Boolean(visualTrace)}
         onOpenSessions={() => setSessionsOpen(true)}
+        onNewSession={() => {
+          void startFreshSession({ mode: "greeting" });
+          setView("coach");
+        }}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
         mode={activeSession?.mode || "greeting"}
         blindMode={Boolean(activeSession?.blind_mode)}
         onToggleBlindMode={() => void handleToggleBlindMode()}
-        timeBudgetMins={activeSession?.time_budget_mins ?? null}
         sessionStartedAt={sessionStartedAt}
       />
 
@@ -703,15 +764,23 @@ export function App() {
             messages={messages}
             briefing={briefing}
             dashboard={dashboardQuery.data}
+            source={source}
+            aiStatus={aiStatus}
             streaming={streaming}
             streamingText={streamingText}
             streamingThinking={streamingThinking}
             streamingTools={streamingTools}
             onSendMessage={(text) => void sendMessage(text)}
+            onQnaAnswer={handleQnaAnswer}
             onStopStreaming={handleStopStreaming}
-            onQuickAction={(action) => void handleQuickAction(action)}
-            onLaunchBudgetSession={(budget) => void handleLaunchBudgetSession(budget)}
+            onStartSuggestedReview={() => void handleStartSuggestedReview()}
+            onStartMock={() => void handleStartMock()}
+            onPracticeFromDrill={(qid, pid, title) =>
+              void handleStartQuest(qid, pid, title, true)
+            }
+            onDrillRecorded={invalidateProgress}
             onFinishSession={() => void handleFinishSession()}
+            onFinishMock={handleFinishMock}
             finishing={finishing}
             repClosure={repClosure}
             onDismissRepClosure={() => {
@@ -786,6 +855,7 @@ export function App() {
               invalidateProgress();
               notify("Takeaway removed", "info");
             }}
+            onDrillRecorded={invalidateProgress}
             onNotify={notify}
           />
         )}

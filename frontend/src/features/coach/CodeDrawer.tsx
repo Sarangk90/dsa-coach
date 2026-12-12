@@ -36,6 +36,7 @@ interface CodeDrawerProps {
   onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
   onMarkSolved: (questId: string, hintsUsed: number) => Promise<void>;
   onRecordReview: (questId: string, success: boolean, hintsUsed: number, days?: number) => Promise<void>;
+  onFinishMock?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
   onRunPassed?: () => void;
 }
@@ -57,6 +58,7 @@ export function CodeDrawer({
   onDebugWithCoach,
   onMarkSolved,
   onRecordReview,
+  onFinishMock,
   onNotify,
   onRunPassed,
 }: CodeDrawerProps) {
@@ -606,7 +608,19 @@ export function CodeDrawer({
               </button>
             </div>
 
-            {mode === "reviewing" ? (
+            {mode === "simulating" ? (
+              <button
+                type="button"
+                onClick={() => onFinishMock?.()}
+                className="px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: "var(--status-ok-bg)",
+                  color: "var(--status-ok)",
+                }}
+              >
+                Finish Mock & Debrief
+              </button>
+            ) : mode === "reviewing" ? (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"

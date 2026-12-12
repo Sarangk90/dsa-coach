@@ -109,13 +109,19 @@ export function SessionsDrawer({
           ) : (
             sessions.map((s) => {
               const isActive = s.id === activeSessionId;
+              const rawFirst = s.first_message?.trim() || "";
+              const isPromptBoilerplate =
+                rawFirst.startsWith("Welcome back!") ||
+                rawFirst.startsWith("15-minute Blind") ||
+                rawFirst.startsWith("Start a realistic 45-minute");
               const title =
-                s.first_message?.trim() ||
-                (s.current_quest
+                !isPromptBoilerplate && rawFirst
+                  ? rawFirst
+                  : s.current_quest
                   ? s.current_quest.replace(/_/g, " ")
                   : s.current_pattern
                   ? `${s.current_pattern.replace(/_/g, " ")} session`
-                  : "Fresh session");
+                  : rawFirst || "Coaching session";
               return (
                 <button
                   key={s.id}

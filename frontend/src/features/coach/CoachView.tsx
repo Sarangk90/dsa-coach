@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUp,
   BookmarkCheck,
   CheckCircle2,
-  Clock,
   Flame,
-  Play,
+  Sparkles,
   Square,
-  Zap,
 } from "lucide-react";
 import type {
   BriefingResponse,
   ChatMessage,
+  CurriculumSource,
   DashboardSummary,
   ReviewItem,
   RunSolutionResponse,
   SessionMode,
-  StudyBudget,
   VisualTracePayload,
 } from "../../api/types";
+import { PatternDrillCard } from "../progress/PatternDrillCard";
 import { CodeDrawer } from "./CodeDrawer";
 import { MessageTurn } from "./MessageTurn";
+import type { QnaSubmissionMeta } from "./MessageVisualizations";
 
 export interface RepClosureBanner {
   headline: string;
@@ -33,15 +34,21 @@ interface CoachViewProps {
   messages: ChatMessage[];
   briefing: BriefingResponse | null;
   dashboard?: DashboardSummary;
+  source: CurriculumSource;
+  aiStatus: { available: boolean; provider: string; message: string } | null;
   streaming: boolean;
   streamingText: string;
   streamingThinking: string;
   streamingTools: string[];
   onSendMessage: (text: string) => void;
+  onQnaAnswer: (answer: string, meta?: QnaSubmissionMeta) => void;
   onStopStreaming: () => void;
-  onQuickAction: (action: BriefingResponse["suggested_actions"][number]) => void;
-  onLaunchBudgetSession: (budget: StudyBudget) => void;
+  onStartSuggestedReview: () => void;
+  onStartMock: () => void;
+  onPracticeFromDrill: (questId: string, patternId: string, title: string) => void;
+  onDrillRecorded: () => void;
   onFinishSession: () => void;
+  onFinishMock: () => void;
   finishing: boolean;
   repClosure: RepClosureBanner | null;
   onDismissRepClosure: () => void;
@@ -70,15 +77,21 @@ export function CoachView({
   messages,
   briefing,
   dashboard,
+  source,
+  aiStatus,
   streaming,
   streamingText,
   streamingThinking,
   streamingTools,
   onSendMessage,
+  onQnaAnswer,
   onStopStreaming,
-  onQuickAction,
-  onLaunchBudgetSession,
+  onStartSuggestedReview,
+  onStartMock,
+  onPracticeFromDrill,
+  onDrillRecorded,
   onFinishSession,
+  onFinishMock,
   finishing,
   repClosure,
   onDismissRepClosure,
@@ -103,62 +116,28 @@ export function CoachView({
   onRunPassed,
 }: CoachViewProps) {
   const [draft, setDraft] = useState("");
-  const [selectedBudget, setSelectedBudget] = useState<StudyBudget>("sprint_15");
+  const [drillOpen, setDrillOpen] = useState(false);
+  const [answeredQna, setAnsweredQna] = useState<Record<string, string>>({});
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  const dueToday = dashboard?.review_batch.today || [];
-  const primaryDue = dueToday[0] || null;
-  const nextUp = dashboard?.next_up || null;
-  const daysAway = dashboard?.stats.days_since_last_practice ?? null;
-
-  const budgetPlans: Record<
-    StudyBudget,
-    { label: string; tagline: string; headline: string; subtext: string; cta: string }
-  > = {
-    sprint_15: {
-      label: "15m Sprint",
-      tagline: "Fast verbal recall · zero setup",
-      headline: primaryDue
-        ? `Blind Cold Recall: ${primaryDue.title}`
-        : nextUp
-        ? `15-min Pattern & Invariant Rep: ${nextUp.title}`
-        : "15-min Blind Pattern Recognition Sprint",
-      subtext: primaryDue
-        ? "Walk through pattern trigger, invariant, and Big-O verbally — no boilerplate code needed."
-        : "Lock in one sharp mental model before standup or right after work.",
-      cta: "Start 15m Sprint",
-    },
-    deep_45: {
-      label: "45m Deep",
-      tagline: "Full DIVE solve + Code Workbench",
-      headline: nextUp
-        ? `Deep Practice: ${nextUp.title}`
-        : primaryDue
-        ? `Full Re-Solve: ${primaryDue.title}`
-        : "45-min Focused DSA Block",
-      subtext:
-        "Code in the Python workbench, run edge cases, and distill a lasting takeaway.",
-      cta: "Start 45m Deep Rep",
-    },
-    mock_45: {
-      label: "45m Mock",
-      tagline: "Blind · timed · HIRE/NO-HIRE debrief",
-      headline: primaryDue
-        ? `Blind Mock Interview (${primaryDue.difficulty})`
-        : nextUp
-        ? `Blind Mock Interview (${nextUp.kind === "review" ? "recall" : "unseen"})`
-        : "45-min Senior/Staff Mock Interview",
-      subtext:
-        "Pattern hidden, realistic interviewer pacing with 5/15/30m checkpoints and candid rubric debrief.",
-      cta: "Start 45m Mock",
-    },
+  const handleQnaAnswerLocal = (answer: string, meta?: QnaSubmissionMeta) => {
+    if (meta?.question) {
+      setAnsweredQna((prev) => ({ ...prev, [meta.question!]: answer }));
+    }
+    onQnaAnswer(answer, meta);
   };
-  const activePlan = budgetPlans[selectedBudget];
 
   const visibleMessages = messages.filter(
     (m) => m.role === "user" || m.role === "assistant"
   );
   const turnCount = visibleMessages.length;
+  const isFreshChat = visibleMessages.length === 0 && !streaming;
+
+  const reviewItems = briefing?.review_plan?.items || [];
+  const openingText =
+    briefing?.opening_message ||
+    briefing?.greeting ||
+    "Ready when you are — tell me what you feel like working on today.";
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -168,6 +147,7 @@ export function CoachView({
     const trimmed = draft.trim();
     if (!trimmed || streaming) return;
     setDraft("");
+    setDrillOpen(false);
     onSendMessage(trimmed);
   };
 
@@ -177,157 +157,91 @@ export function CoachView({
       <div className="flex-1 min-w-0 flex flex-col">
         <div className="flex-1 overflow-y-auto scroll-contain px-4 sm:px-6 py-8">
           <div className="mx-auto w-full max-w-[660px] space-y-6">
-            {/* Opening Study Launcher (shown when conversation is empty) */}
-            {visibleMessages.length === 0 && !streaming && (
-              <section className="space-y-5 pt-2" data-testid="study-launcher">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p
-                      className="text-[0.76rem] font-medium uppercase tracking-wider"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Socratic Study Session
-                    </p>
-                    {dashboard && (
-                      <div
-                        className="flex items-center gap-3 text-[0.76rem] tabular-nums"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {dashboard.stats.streak_days > 0 && (
-                          <span className="inline-flex items-center gap-1 font-medium">
-                            <Flame
-                              className="w-3.5 h-3.5"
-                              style={{ color: "var(--accent)" }}
-                              aria-hidden="true"
-                            />
-                            {dashboard.stats.streak_days}d streak
-                          </span>
-                        )}
-                        {typeof dashboard.stats.readiness_score === "number" && (
-                          <span>Readiness {dashboard.stats.readiness_score}%</span>
-                        )}
-                        {dashboard.profile.days_to_interview !== null && (
-                          <span>{dashboard.profile.days_to_interview}d to interview</span>
-                        )}
-                      </div>
+            {/* Calm AI Setup Card when API key is missing/unconfigured */}
+            {aiStatus && !aiStatus.available && (
+              <div
+                data-testid="ai-setup-banner"
+                className="rounded-xl border p-4 flex items-start gap-3 text-[0.84rem]"
+                style={{
+                  backgroundColor: "var(--status-warn-bg)",
+                  borderColor: "var(--status-warn)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <AlertTriangle
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  style={{ color: "var(--status-warn)" }}
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <div className="font-semibold">LLM API key not configured</div>
+                  <p style={{ color: "var(--text-secondary)" }}>
+                    Add <code>OPENAI_API_KEY</code> (with <code>LLM_PROVIDER=openai</code>) or{" "}
+                    <code>ANTHROPIC_API_KEY</code> to your <code>.env</code> file and restart{" "}
+                    <code>python coach.py</code>.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Quiet Top Status Strip + Proactive Turn-1 Coach Opening */}
+            {isFreshChat && (
+              <section className="space-y-5 pt-2" data-testid="proactive-opening">
+                {dashboard && (
+                  <div
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.76rem] tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {typeof dashboard.stats.readiness_score === "number" && (
+                      <span>
+                        Fresh Today{" "}
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          {dashboard.stats.readiness_score}%
+                        </strong>
+                      </span>
+                    )}
+                    <span>
+                      Ever Learned{" "}
+                      <strong style={{ color: "var(--text-secondary)" }}>
+                        {dashboard.stats.completed}/{dashboard.stats.total_problems}
+                      </strong>
+                    </span>
+                    {dashboard.stats.streak_days > 0 && (
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Flame
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--accent)" }}
+                          aria-hidden="true"
+                        />
+                        {dashboard.stats.streak_days}d streak
+                      </span>
+                    )}
+                    {dashboard.profile.days_to_interview !== null && (
+                      <span>{dashboard.profile.days_to_interview}d to interview</span>
                     )}
                   </div>
+                )}
 
-                  <h1 className="text-[1.4rem] font-semibold tracking-[-0.02em] leading-snug">
-                    {daysAway !== null && daysAway >= 3
-                      ? "Welcome back — let's grab a quick, zero-pressure win."
-                      : briefing?.greeting || "What would you like to master today?"}
-                  </h1>
-                </div>
+                {/* Coach speaks first as Turn 1 directly in the stream */}
+                <MessageTurn
+                  role="assistant"
+                  content={openingText}
+                  onQnaAnswer={handleQnaAnswerLocal}
+                  answeredQna={answeredQna}
+                />
 
-                {/* Working-Pro Time-Budget Selector */}
-                <div
-                  role="tablist"
-                  aria-label="Study time budget"
-                  className="grid grid-cols-3 gap-2"
-                >
-                  {(["sprint_15", "deep_45", "mock_45"] as StudyBudget[]).map((key) => {
-                    const active = selectedBudget === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setSelectedBudget(key)}
-                        className="px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: "var(--accent-soft)",
-                                borderColor: "var(--accent)",
-                                color: "var(--text-primary)",
-                              }
-                            : {
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-hairline)",
-                                color: "var(--text-secondary)",
-                              }
-                        }
-                      >
-                        <div className="flex items-center gap-1.5 text-[0.84rem] font-semibold">
-                          {key === "sprint_15" ? (
-                            <Zap className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
-                          ) : (
-                            <Clock className="w-3.5 h-3.5" style={{ color: active ? "var(--accent)" : "var(--text-muted)" }} aria-hidden="true" />
-                          )}
-                          <span>{budgetPlans[key].label}</span>
-                        </div>
-                        <p
-                          className="text-[0.72rem] mt-0.5 leading-snug"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {budgetPlans[key].tagline}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Single Zero-Decision Hero Launch Card */}
-                <div
-                  className="rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-subtle)",
-                  }}
-                >
-                  <div className="space-y-1 min-w-0">
-                    <span
-                      className="text-[0.71rem] font-semibold uppercase tracking-wider"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Recommended right now
-                    </span>
-                    <h2 className="text-[1rem] font-semibold leading-snug">
-                      {activePlan.headline}
-                    </h2>
-                    <p
-                      className="text-[0.82rem] leading-relaxed"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {activePlan.subtext}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onLaunchBudgetSession(selectedBudget)}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-[0.84rem] font-semibold cursor-pointer shrink-0 transition-opacity hover:opacity-90"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-text)",
+                {/* Inline Instant Pattern Drill when toggled from Coach */}
+                {drillOpen && (
+                  <PatternDrillCard
+                    source={source}
+                    onClose={() => setDrillOpen(false)}
+                    onPracticeBlind={(qid, pid, title) => {
+                      setDrillOpen(false);
+                      onPracticeFromDrill(qid, pid, title);
                     }}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                    {activePlan.cta}
-                  </button>
-                </div>
-
-                {/* Secondary quick actions */}
-                {briefing && briefing.suggested_actions.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {briefing.suggested_actions.map((action) => (
-                      <button
-                        key={action.id}
-                        type="button"
-                        onClick={() => onQuickAction(action)}
-                        className="px-3 py-1.5 rounded-lg border text-[0.8rem] font-medium transition-colors cursor-pointer text-left"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-hairline)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </div>
+                    onRecorded={onDrillRecorded}
+                    onNotify={onNotify}
+                  />
                 )}
               </section>
             )}
@@ -339,6 +253,8 @@ export function CoachView({
                 role={msg.role === "user" ? "user" : "assistant"}
                 content={msg.content || ""}
                 thinking={msg.thinking}
+                onQnaAnswer={handleQnaAnswerLocal}
+                answeredQna={answeredQna}
               />
             ))}
 
@@ -350,6 +266,8 @@ export function CoachView({
                 thinking={streamingThinking}
                 toolsUsed={streamingTools}
                 isStreaming
+                onQnaAnswer={handleQnaAnswerLocal}
+                answeredQna={answeredQna}
               />
             )}
 
@@ -383,9 +301,11 @@ export function CoachView({
                     <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
                       {repClosure.headline}
                     </span>
-                    <span className="ml-1.5" style={{ color: "var(--text-secondary)" }}>
-                      · {repClosure.detail}
-                    </span>
+                    {repClosure.detail && (
+                      <span className="ml-1.5" style={{ color: "var(--text-secondary)" }}>
+                        · {repClosure.detail}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -412,6 +332,52 @@ export function CoachView({
                     Done
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Whisper-quiet starter pills (fresh screen only — zero mode-tab chrome) */}
+            {isFreshChat && !drillOpen && (
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="starter-pills">
+                {reviewItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onStartSuggestedReview}
+                    className="px-3 py-1.5 rounded-lg text-[0.79rem] font-medium cursor-pointer transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-text)",
+                    }}
+                  >
+                    {reviewItems.length === 1
+                      ? `Review ${reviewItems[0].title}`
+                      : `Start ${reviewItems.length}-item review`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDrillOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[0.79rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  3-min Pattern Drill
+                </button>
+                <button
+                  type="button"
+                  onClick={onStartMock}
+                  className="px-3 py-1.5 rounded-lg border text-[0.79rem] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  Mock interview
+                </button>
               </div>
             )}
 
@@ -455,7 +421,7 @@ export function CoachView({
                 placeholder={
                   blindMode
                     ? "Blind Mode: share your pattern hypothesis and invariant… (Enter to send)"
-                    : "Explain your intuition, ask why, or talk through an edge case… (Enter to send)"
+                    : "Reply naturally — e.g. 'yes, review those 3', 'give me a quick one', or 'teach me DP'… (Enter to send)"
                 }
                 aria-label="Message DSA Coach"
                 className="flex-1 resize-none bg-transparent px-2 py-1 text-[0.92rem] leading-relaxed focus:outline-none"
@@ -514,6 +480,7 @@ export function CoachView({
         onDebugWithCoach={onDebugWithCoach}
         onMarkSolved={onMarkSolved}
         onRecordReview={onRecordReview}
+        onFinishMock={onFinishMock}
         onNotify={onNotify}
         onRunPassed={onRunPassed}
       />

@@ -1,14 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
-  Check,
   ChevronDown,
   ExternalLink,
   Plus,
   Trash2,
 } from "lucide-react";
-import type { PatternRoadmap } from "../../api/types";
+import type { MemoryState, PatternRoadmap } from "../../api/types";
 import { MasteryBadge } from "./MasteryBadge";
+
+function MemoryStateBadge({ state, summary }: { state?: MemoryState; summary?: string | null }) {
+  if (!state || state === "unseen") return null;
+  const styles: Record<string, { label: string; bg: string; color: string }> = {
+    fresh: { label: "Fresh", bg: "var(--status-ok-bg)", color: "var(--status-ok)" },
+    fading: { label: "Fading", bg: "var(--status-warn-bg)", color: "var(--status-warn)" },
+    rusty: { label: "Rusty", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
+  };
+  const cfg = styles[state];
+  if (!cfg) return null;
+  return (
+    <span
+      title={summary || cfg.label}
+      className="text-[0.7rem] font-medium px-1.5 py-0.5 rounded"
+      style={{ backgroundColor: cfg.bg, color: cfg.color }}
+    >
+      {cfg.label}
+    </span>
+  );
+}
 
 interface PatternsTabProps {
   patterns: PatternRoadmap[];
@@ -79,26 +98,13 @@ export function PatternsTab({
                   >
                     {pat.solved}/{pat.total}
                   </span>
-                  {pat.cold_verified > 0 && (
+                  <MemoryStateBadge state={pat.memory_state} summary={pat.memory_summary} />
+                  {pat.memory_summary && pat.solved > 0 && (
                     <span
-                      className="text-[0.71rem] font-medium px-1.5 py-0.5 rounded tabular-nums"
-                      style={{
-                        backgroundColor: "var(--status-ok-bg)",
-                        color: "var(--status-ok)",
-                      }}
+                      className="hidden sm:inline text-[0.72rem]"
+                      style={{ color: "var(--text-muted)" }}
                     >
-                      {pat.cold_verified} cold
-                    </span>
-                  )}
-                  {pat.overdue_count > 0 && (
-                    <span
-                      className="text-[0.71rem] font-medium px-1.5 py-0.5 rounded tabular-nums"
-                      style={{
-                        backgroundColor: "var(--status-danger-bg)",
-                        color: "var(--status-danger)",
-                      }}
-                    >
-                      {pat.overdue_count} overdue
+                      · {pat.memory_summary}
                     </span>
                   )}
                 </div>
@@ -155,7 +161,7 @@ export function PatternsTab({
                   </button>
                 </div>
 
-                {/* 4-Dimension Mastery Breakdown */}
+                {/* Unified 4-Dimension Mastery Breakdown (replaces redundant 8-card stack) */}
                 {pat.mastery_breakdown && (
                   <div
                     className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[0.74rem]"
@@ -216,50 +222,6 @@ export function PatternsTab({
                   </div>
                 )}
 
-                {/* 4-Stage Mastery Ladder */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {pat.ladder.stages.map((st) => (
-                    <div
-                      key={st.key}
-                      className="px-3 py-2 rounded-lg border"
-                      style={{
-                        backgroundColor: st.completed
-                          ? "var(--status-ok-bg)"
-                          : "var(--bg-subtle)",
-                        borderColor: st.completed
-                          ? "var(--status-ok)"
-                          : "var(--border-hairline)",
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="text-[0.74rem] font-semibold"
-                          style={{
-                            color: st.completed
-                              ? "var(--status-ok)"
-                              : "var(--text-primary)",
-                          }}
-                        >
-                          {st.stage}. {st.label}
-                        </span>
-                        {st.completed && (
-                          <Check
-                            className="w-3.5 h-3.5"
-                            style={{ color: "var(--status-ok)" }}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                      <div
-                        className="text-[0.72rem] mt-0.5 tabular-nums"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {st.detail}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
                 {/* Problems List */}
                 <div className="space-y-1.5">
                   <h3
@@ -280,6 +242,10 @@ export function PatternsTab({
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-medium truncate">{prob.title}</span>
+                          <MemoryStateBadge
+                            state={prob.memory_state}
+                            summary={prob.memory_summary}
+                          />
                           <MasteryBadge state={prob.mastery_state} />
                           <span
                             className="text-[0.72rem] uppercase"

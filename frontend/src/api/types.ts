@@ -12,8 +12,8 @@ export type MasteryState =
   | "assisted"
   | "legacy"
   | "not_started";
+export type MemoryState = "fresh" | "fading" | "rusty" | "unseen";
 export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
-export type StudyBudget = "sprint_15" | "deep_45" | "mock_45";
 
 export interface BootstrapResponse {
   csrf_token: string;
@@ -39,7 +39,19 @@ export interface ReviewItem {
   review_count: number;
   last_failed: boolean;
   mastery_state: MasteryState;
+  retrievability?: number;
+  memory_state?: MemoryState;
+  stability_days?: number;
+  memory_summary?: string;
   deferred: boolean;
+}
+
+export interface SmartReviewPlan {
+  mode: "yesterday" | "rusty_pattern" | "fading_interleaved" | "fresh_ahead";
+  time_phrase?: string | null;
+  pattern_id?: string | null;
+  pattern_name?: string | null;
+  items: ReviewItem[];
 }
 
 export interface DashboardSummary {
@@ -54,6 +66,14 @@ export interface DashboardSummary {
     total_problems: number;
     overall_progress: number;
     readiness_score?: number;
+    avg_stability_days?: number;
+    weekly_reps?: number;
+    cold_recall_rate?: number | null;
+    memory_health?: {
+      fresh: number;
+      fading: number;
+      rusty: number;
+    };
     streak_days: number;
     days_since_last_practice?: number | null;
     interview_proof_count?: number;
@@ -69,6 +89,7 @@ export interface DashboardSummary {
     overflow_count: number;
     all_due_count: number;
   };
+  smart_review_plan?: SmartReviewPlan;
   next_up: {
     kind: "review" | "practice";
     quest_id: string;
@@ -119,6 +140,10 @@ export interface PatternProblem {
   slice: number;
   leetcode_url: string;
   mastery_state: MasteryState;
+  memory_state?: MemoryState;
+  retrievability?: number | null;
+  stability_days?: number | null;
+  memory_summary?: string | null;
   urgency: string;
   next_review_date: string | null;
   review_count: number;
@@ -149,6 +174,11 @@ export interface PatternRoadmap {
   overdue_count: number;
   due_today_count: number;
   mastered: boolean;
+  memory_state?: MemoryState;
+  avg_retrievability?: number | null;
+  avg_stability_days?: number;
+  memory_summary?: string;
+  recognition_state?: MemoryState | "untested";
   mastery_breakdown?: MasteryBreakdown;
   ladder: {
     current_stage: number;
@@ -252,6 +282,17 @@ export interface VisualTracePayload {
 
 export interface BriefingResponse {
   greeting: string;
+  opening_message?: string;
+  review_plan?: {
+    mode: "yesterday" | "rusty_pattern" | "fading_interleaved" | "fresh_ahead";
+    time_phrase?: string | null;
+    items: {
+      quest_id: string;
+      title: string;
+      difficulty: string;
+      memory_state?: MemoryState;
+    }[];
+  };
   due_reviews_count: number;
   current_quest: {
     quest_id?: string;

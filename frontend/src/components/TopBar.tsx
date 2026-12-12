@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Code2, EyeOff, History, Moon, Sparkles, Sun } from "lucide-react";
+import { Clock, Code2, EyeOff, History, Moon, Plus, Sparkles, Sun } from "lucide-react";
 import type { SessionMode, SurfaceView } from "../api/types";
 
 interface TopBarProps {
@@ -10,12 +10,12 @@ interface TopBarProps {
   onToggleDrawer: () => void;
   hasTrace: boolean;
   onOpenSessions: () => void;
+  onNewSession: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   mode: SessionMode;
   blindMode: boolean;
   onToggleBlindMode: () => void;
-  timeBudgetMins?: number | null;
   sessionStartedAt?: number | null;
 }
 
@@ -35,18 +35,19 @@ export function TopBar({
   onToggleDrawer,
   hasTrace,
   onOpenSessions,
+  onNewSession,
   theme,
   onToggleTheme,
   mode,
   blindMode,
   onToggleBlindMode,
-  timeBudgetMins,
   sessionStartedAt,
 }: TopBarProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
+  const showMockClock = mode === "simulating" && Boolean(sessionStartedAt);
 
   useEffect(() => {
-    if (!timeBudgetMins || !sessionStartedAt) {
+    if (!showMockClock || !sessionStartedAt) {
       setElapsedSec(0);
       return;
     }
@@ -55,12 +56,12 @@ export function TopBar({
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [timeBudgetMins, sessionStartedAt]);
+  }, [showMockClock, sessionStartedAt]);
 
   const mins = Math.floor(elapsedSec / 60);
   const secs = elapsedSec % 60;
   const formattedClock = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  const isOverBudget = Boolean(timeBudgetMins && mins >= timeBudgetMins);
+  const isOverBudget = mins >= 45;
   return (
     <header
       className="h-[52px] shrink-0 flex items-center justify-between px-4 sm:px-6 border-b"
@@ -171,9 +172,9 @@ export function TopBar({
           </span>
         )}
 
-        {view === "coach" && timeBudgetMins && sessionStartedAt && (
+        {view === "coach" && showMockClock && (
           <span
-            data-testid="session-timer-pill"
+            data-testid="mock-timer-pill"
             className="hidden sm:inline-flex items-center gap-1 text-[0.73rem] font-mono tabular-nums px-2 py-0.5 rounded-md border"
             style={
               isOverBudget
@@ -190,7 +191,7 @@ export function TopBar({
             }
           >
             <Clock className="w-3 h-3" aria-hidden="true" />
-            {formattedClock} / {timeBudgetMins}m
+            {formattedClock} / 45m
           </span>
         )}
       </div>
@@ -199,6 +200,21 @@ export function TopBar({
       <div className="flex items-center gap-1.5">
         {view === "coach" && (
           <>
+            <button
+              type="button"
+              onClick={onNewSession}
+              aria-label="Start new session"
+              title="Start a fresh coaching session"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[0.78rem] font-medium rounded-md border transition-colors cursor-pointer"
+              style={{
+                backgroundColor: "transparent",
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">New</span>
+            </button>
             <button
               type="button"
               onClick={onToggleBlindMode}
