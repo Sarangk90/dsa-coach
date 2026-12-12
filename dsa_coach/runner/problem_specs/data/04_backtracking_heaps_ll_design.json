@@ -1,0 +1,332 @@
+[
+  {
+    "problem_id": "design_lru_cache",
+    "summary": "Implement `LRUCache(capacity)` supporting `get(key) -> int` (returns `-1` if absent) and `put(key, value) -> None` (evicting the least recently used key when full), both in O(1) average time.",
+    "examples": ["cap=2: put(1,1), put(2,2), get(1)->1, put(3,3) evicts 2, get(2)->-1"],
+    "constraints": ["1 <= capacity <= 3000", "O(1) average get and put"],
+    "entrypoint": "LRUCache",
+    "adapter": "stateful_class",
+    "starter_code": "class LRUCache:\n    def __init__(self, capacity: int) -> None:\n        raise NotImplementedError\n\n    def get(self, key: int) -> int:\n        raise NotImplementedError\n\n    def put(self, key: int, value: int) -> None:\n        raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic_eviction", "args": [["LRUCache", "put", "put", "get", "put", "get", "put", "get", "get", "get"], [[2], [1, 1], [2, 2], [1], [3, 3], [2], [4, 4], [1], [3], [4]]], "expected": [null, null, null, 1, null, -1, null, -1, 3, 4]},
+      {"name": "update_refreshes_recency", "args": [["LRUCache", "put", "put", "put", "put", "get", "get"], [[2], [1, 1], [2, 2], [1, 10], [3, 3], [2], [1]]], "expected": [null, null, null, null, null, -1, 10]},
+      {"name": "capacity_one", "args": [["LRUCache", "put", "put", "get", "get"], [[1], [1, 100], [2, 200], [1], [2]]], "expected": [null, null, null, -1, 200]},
+      {"name": "missing_key", "args": [["LRUCache", "get"], [[2], [99]]], "expected": [null, -1], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_generate_parentheses",
+    "summary": "Given `n` pairs of parentheses, return all combinations of well-formed parentheses (in any order).",
+    "examples": ["n = 3 -> ['((()))','(()())','(())()','()(())','()()()']"],
+    "constraints": ["1 <= n <= 8"],
+    "entrypoint": "generate_parenthesis",
+    "adapter": "unordered_list",
+    "starter_code": "def generate_parenthesis(n: int) -> list[str]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "n1", "args": [1], "expected": ["()"]},
+      {"name": "n2", "args": [2], "expected": ["(())", "()()"]},
+      {"name": "n3", "args": [3], "expected": ["((()))", "(()())", "(())()", "()(())", "()()()"]},
+      {"name": "n4_count_check", "args": [2], "expected": ["()()", "(())"], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_subsets",
+    "summary": "Given an integer array `nums` of unique elements, return all possible subsets (the power set) in any order without duplicates.",
+    "examples": ["nums = [1,2,3] -> [[],[1],[2],[3],[1,2],[1,3],[2,3],[1,2,3]]"],
+    "constraints": ["1 <= len(nums) <= 10", "all values unique"],
+    "entrypoint": "subsets",
+    "adapter": "unordered_nested_list",
+    "starter_code": "def subsets(nums: list[int]) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "three", "args": [[1, 2, 3]], "expected": [[], [1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]]},
+      {"name": "single", "args": [[0]], "expected": [[], [0]]},
+      {"name": "two", "args": [[4, 5]], "expected": [[], [4], [5], [4, 5]]},
+      {"name": "negatives", "args": [[-1, 2]], "expected": [[], [-1], [2], [-1, 2]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_permutations",
+    "summary": "Given an array `nums` of distinct integers, return all possible permutations in any order.",
+    "examples": ["nums = [1,2,3] -> [[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]"],
+    "constraints": ["1 <= len(nums) <= 6", "all values distinct"],
+    "entrypoint": "permute",
+    "adapter": "unordered_list",
+    "starter_code": "def permute(nums: list[int]) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "three", "args": [[1, 2, 3]], "expected": [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]},
+      {"name": "two", "args": [[0, 1]], "expected": [[0, 1], [1, 0]]},
+      {"name": "single", "args": [[1]], "expected": [[1]]},
+      {"name": "negatives", "args": [[-1, 5]], "expected": [[-1, 5], [5, -1]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_combination_sum",
+    "summary": "Given an array of distinct positive integers `candidates` and a `target`, return all unique combinations where chosen numbers sum to `target`. The same number may be chosen unlimited times.",
+    "examples": ["candidates = [2,3,6,7], target = 7 -> [[2,2,3],[7]]"],
+    "constraints": ["1 <= len(candidates) <= 30", "2 <= candidates[i] <= 40"],
+    "entrypoint": "combination_sum",
+    "adapter": "unordered_nested_list",
+    "starter_code": "def combination_sum(candidates: list[int], target: int) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[2, 3, 6, 7], 7], "expected": [[2, 2, 3], [7]]},
+      {"name": "three_combos", "args": [[2, 3, 5], 8], "expected": [[2, 2, 2, 2], [2, 3, 3], [3, 5]]},
+      {"name": "none", "args": [[2], 1], "expected": []},
+      {"name": "exact_single", "args": [[5, 10], 10], "expected": [[5, 5], [10]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_word_search",
+    "summary": "Given an `m x n` grid of characters `board` and a string `word`, return `True` if `word` exists as a 4-directionally adjacent path without reusing the same cell twice.",
+    "examples": ["board = [['A','B','C','E'],['S','F','C','S'],['A','D','E','E']], word = 'ABCCED' -> True"],
+    "constraints": ["1 <= m, n <= 6", "1 <= len(word) <= 15"],
+    "entrypoint": "exist",
+    "adapter": "function",
+    "starter_code": "def exist(board: list[list[str]], word: str) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "found", "args": [[["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]], "ABCCED"], "expected": true},
+      {"name": "found_short", "args": [[["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]], "SEE"], "expected": true},
+      {"name": "no_cell_reuse", "args": [[["A", "B", "C", "E"], ["S", "F", "C", "S"], ["A", "D", "E", "E"]], "ABCB"], "expected": false},
+      {"name": "single_cell", "args": [[["A"]], "A"], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "backtracking_n_queens",
+    "summary": "Place `n` queens on an `n x n` chessboard so no two queens attack each other (same row, column, or diagonal). Return all distinct board configurations using `'Q'` and `'.'`.",
+    "examples": ["n = 4 -> [['.Q..','...Q','Q...','..Q.'], ['..Q.','Q...','...Q','.Q..']]"],
+    "constraints": ["1 <= n <= 9"],
+    "entrypoint": "solve_n_queens",
+    "adapter": "unordered_list",
+    "starter_code": "def solve_n_queens(n: int) -> list[list[str]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "n1", "args": [1], "expected": [["Q"]]},
+      {"name": "n2_impossible", "args": [2], "expected": []},
+      {"name": "n3_impossible", "args": [3], "expected": []},
+      {"name": "n4", "args": [4], "expected": [[".Q..", "...Q", "Q...", "..Q."], ["..Q.", "Q...", "...Q", ".Q.."]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "heaps_kth_largest",
+    "summary": "Given an integer array `nums` and an integer `k`, return the `k`-th largest element in sorted order (not the `k`-th distinct element).",
+    "examples": ["nums = [3,2,1,5,6,4], k = 2 -> 5"],
+    "constraints": ["1 <= k <= len(nums) <= 10^5"],
+    "entrypoint": "find_kth_largest",
+    "adapter": "function",
+    "starter_code": "def find_kth_largest(nums: list[int], k: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "basic", "args": [[3, 2, 1, 5, 6, 4], 2], "expected": 5},
+      {"name": "duplicates", "args": [[3, 2, 3, 1, 2, 4, 5, 5, 6], 4], "expected": 4},
+      {"name": "single", "args": [[7], 1], "expected": 7},
+      {"name": "negatives", "args": [[-1, -5, -2, -3], 2], "expected": -2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "heaps_task_scheduler",
+    "summary": "Given CPU `tasks` (uppercase letters) and a cooldown `n` between identical tasks, return the minimum number of CPU intervals (including idle slots) required to finish all tasks.",
+    "examples": ["tasks = ['A','A','A','B','B','B'], n = 2 -> 8"],
+    "constraints": ["1 <= len(tasks) <= 10^4", "0 <= n <= 100"],
+    "entrypoint": "least_interval",
+    "adapter": "function",
+    "starter_code": "def least_interval(tasks: list[str], n: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [["A", "A", "A", "B", "B", "B"], 2], "expected": 8},
+      {"name": "no_cooldown", "args": [["A", "A", "A", "B", "B", "B"], 0], "expected": 6},
+      {"name": "many_types_no_idle", "args": [["A", "A", "A", "B", "B", "B", "C", "C", "D", "E"], 2], "expected": 10},
+      {"name": "single_heavy", "args": [["A", "A", "A", "A"], 2], "expected": 10, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "heaps_merge_k_sorted_lists",
+    "summary": "Given an array of `k` sorted singly linked lists (`ListNode(val, next)`), merge all of them into one sorted linked list and return its head.",
+    "examples": ["lists = [[1,4,5],[1,3,4],[2,6]] -> [1,1,2,3,4,4,5,6]"],
+    "constraints": ["0 <= k <= 10^4", "total nodes <= 10^4"],
+    "entrypoint": "merge_k_lists",
+    "adapter": "linked_list_k_merge",
+    "starter_code": "# ListNode(val=0, next=None) is provided at runtime.\ndef merge_k_lists(lists: list):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[1, 4, 5], [1, 3, 4], [2, 6]]], "expected": [1, 1, 2, 3, 4, 4, 5, 6]},
+      {"name": "empty_outer", "args": [[]], "expected": []},
+      {"name": "empty_inner", "args": [[[], [1], []]], "expected": [1]},
+      {"name": "negatives", "args": [[[-2, 0], [-3, 5]]], "expected": [-3, -2, 0, 5], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "heaps_find_median_data_stream",
+    "summary": "Design `MedianFinder` supporting `add_num(num: int) -> None` and `find_median() -> float` (average of the two middle elements when count is even).",
+    "examples": ["add_num(1), add_num(2), find_median()->1.5, add_num(3), find_median()->2.0"],
+    "constraints": ["up to 5*10^4 calls", "O(log n) add_num, O(1) find_median target"],
+    "entrypoint": "MedianFinder",
+    "adapter": "stateful_class",
+    "starter_code": "class MedianFinder:\n    def __init__(self) -> None:\n        raise NotImplementedError\n\n    def add_num(self, num: int) -> None:\n        raise NotImplementedError\n\n    def find_median(self) -> float:\n        raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [["MedianFinder", "add_num", "add_num", "find_median", "add_num", "find_median"], [[], [1], [2], [], [3], []]], "expected": [null, null, null, 1.5, null, 2.0]},
+      {"name": "negatives", "args": [["MedianFinder", "add_num", "find_median", "add_num", "find_median", "add_num", "find_median"], [[], [-1], [], [-2], [], [-3], []]], "expected": [null, null, -1.0, null, -1.5, null, -2.0]},
+      {"name": "unsorted_stream", "args": [["MedianFinder", "add_num", "add_num", "add_num", "add_num", "find_median"], [[], [10], [2], [6], [4], []]], "expected": [null, null, null, null, null, 5.0]},
+      {"name": "duplicates", "args": [["MedianFinder", "add_num", "add_num", "find_median"], [[], [5], [5], []]], "expected": [null, null, null, 5.0], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "linked_lists_reverse",
+    "summary": "Given the `head` of a singly linked list (`ListNode(val, next)`), reverse the list and return the new head.",
+    "examples": ["[1,2,3,4,5] -> [5,4,3,2,1]"],
+    "constraints": ["0 <= nodes <= 5000"],
+    "entrypoint": "reverse_list",
+    "adapter": "linked_list_return",
+    "starter_code": "# ListNode(val=0, next=None) is provided at runtime.\ndef reverse_list(head):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "five", "args": [[1, 2, 3, 4, 5]], "expected": [5, 4, 3, 2, 1]},
+      {"name": "two", "args": [[1, 2]], "expected": [2, 1]},
+      {"name": "empty", "args": [[]], "expected": []},
+      {"name": "single", "args": [[9]], "expected": [9], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "linked_lists_merge_two_sorted",
+    "summary": "Merge two sorted singly linked lists `list1` and `list2` (`ListNode(val, next)`) into one sorted list by splicing together their nodes, and return the head.",
+    "examples": ["list1 = [1,2,4], list2 = [1,3,4] -> [1,1,2,3,4,4]"],
+    "constraints": ["0 <= nodes <= 50"],
+    "entrypoint": "merge_two_lists",
+    "adapter": "linked_list_return",
+    "starter_code": "# ListNode(val=0, next=None) is provided at runtime.\ndef merge_two_lists(list1, list2):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[1, 2, 4], [1, 3, 4]], "expected": [1, 1, 2, 3, 4, 4]},
+      {"name": "both_empty", "args": [[], []], "expected": []},
+      {"name": "one_empty", "args": [[], [0]], "expected": [0]},
+      {"name": "disjoint", "args": [[1, 2], [5, 6]], "expected": [1, 2, 5, 6], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "linked_lists_reorder",
+    "summary": "Given a singly linked list `L0 -> L1 -> ... -> Ln`, reorder it **in-place** to `L0 -> Ln -> L1 -> Ln-1 -> L2 -> ...` without modifying node values.",
+    "examples": ["[1,2,3,4] -> [1,4,2,3]", "[1,2,3,4,5] -> [1,5,2,4,3]"],
+    "constraints": ["1 <= nodes <= 5*10^4", "O(1) extra space target"],
+    "entrypoint": "reorder_list",
+    "adapter": "linked_list_reorder",
+    "starter_code": "# ListNode(val=0, next=None) is provided at runtime.\ndef reorder_list(head) -> None:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "even", "args": [[1, 2, 3, 4]], "expected": [1, 4, 2, 3]},
+      {"name": "odd", "args": [[1, 2, 3, 4, 5]], "expected": [1, 5, 2, 4, 3]},
+      {"name": "single", "args": [[1]], "expected": [1]},
+      {"name": "two", "args": [[1, 2]], "expected": [1, 2], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "linked_lists_copy_random_pointer",
+    "summary": "Given a linked list where each `Node(val, next, random)` has an extra `random` pointer to any node or `None`, return a **deep copy** of the list.",
+    "examples": ["[[7,null],[13,0],[11,4],[10,2],[1,0]] -> independent deep copy"],
+    "constraints": ["0 <= nodes <= 1000"],
+    "entrypoint": "copy_random_list",
+    "adapter": "linked_list_copy_random",
+    "starter_code": "# Node(val=0, next=None, random=None) is provided at runtime.\ndef copy_random_list(head):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[7, null], [13, 0], [11, 4], [10, 2], [1, 0]]], "expected": true},
+      {"name": "self_random", "args": [[[1, 0], [2, 1]]], "expected": true},
+      {"name": "empty", "args": [[]], "expected": true},
+      {"name": "all_null_random", "args": [[[3, null], [4, null]]], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "monotonic_stack_daily_temperatures",
+    "summary": "Given daily `temperatures`, return an array `answer` where `answer[i]` is the number of days you must wait after day `i` to get a **warmer** temperature (`0` if no future warmer day exists).",
+    "examples": ["[73,74,75,71,69,72,76,73] -> [1,1,4,2,1,1,0,0]"],
+    "constraints": ["1 <= len(temperatures) <= 10^5"],
+    "entrypoint": "daily_temperatures",
+    "adapter": "function",
+    "starter_code": "def daily_temperatures(temperatures: list[int]) -> list[int]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[73, 74, 75, 71, 69, 72, 76, 73]], "expected": [1, 1, 4, 2, 1, 1, 0, 0]},
+      {"name": "strictly_rising", "args": [[30, 40, 50, 60]], "expected": [1, 1, 1, 0]},
+      {"name": "falling", "args": [[80, 70, 60]], "expected": [0, 0, 0]},
+      {"name": "equal_not_warmer", "args": [[70, 70, 71]], "expected": [2, 1, 0], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "monotonic_stack_largest_rectangle",
+    "summary": "Given an array of bar `heights` representing a histogram where each bar has width `1`, return the area of the largest rectangle in the histogram.",
+    "examples": ["heights = [2,1,5,6,2,3] -> 10", "heights = [2,4] -> 4"],
+    "constraints": ["1 <= len(heights) <= 10^5", "0 <= heights[i] <= 10^4"],
+    "entrypoint": "largest_rectangle_area",
+    "adapter": "function",
+    "starter_code": "def largest_rectangle_area(heights: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[2, 1, 5, 6, 2, 3]], "expected": 10},
+      {"name": "two_bars", "args": [[2, 4]], "expected": 4},
+      {"name": "single", "args": [[5]], "expected": 5},
+      {"name": "with_zero", "args": [[2, 0, 2, 2]], "expected": 4, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "intervals_merge",
+    "summary": "Given a collection of `intervals = [start, end]`, merge all overlapping intervals (including touching endpoints like `[1,4]` and `[4,5]`) and return the sorted non-overlapping result.",
+    "examples": ["[[1,3],[2,6],[8,10],[15,18]] -> [[1,6],[8,10],[15,18]]"],
+    "constraints": ["1 <= len(intervals) <= 10^4"],
+    "entrypoint": "merge",
+    "adapter": "function",
+    "starter_code": "def merge(intervals: list[list[int]]) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[1, 3], [2, 6], [8, 10], [15, 18]]], "expected": [[1, 6], [8, 10], [15, 18]]},
+      {"name": "touching", "args": [[[1, 4], [4, 5]]], "expected": [[1, 5]]},
+      {"name": "unsorted_nested", "args": [[[1, 10], [2, 3], [4, 8]]], "expected": [[1, 10]]},
+      {"name": "single", "args": [[[5, 7]]], "expected": [[5, 7]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "intervals_non_overlapping",
+    "summary": "Given an array of `intervals = [start, end]`, return the **minimum number of intervals you must remove** so the remaining intervals are non-overlapping (touching `[1,2]` and `[2,3]` do NOT overlap).",
+    "examples": ["[[1,2],[2,3],[3,4],[1,3]] -> 1"],
+    "constraints": ["1 <= len(intervals) <= 10^5"],
+    "entrypoint": "erase_overlap_intervals",
+    "adapter": "function",
+    "starter_code": "def erase_overlap_intervals(intervals: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[1, 2], [2, 3], [3, 4], [1, 3]]], "expected": 1},
+      {"name": "identical", "args": [[[1, 2], [1, 2], [1, 2]]], "expected": 2},
+      {"name": "already_clean", "args": [[[1, 2], [2, 3]]], "expected": 0},
+      {"name": "wide_wrapper", "args": [[[1, 100], [11, 22], [1, 11], [2, 12]]], "expected": 2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "intervals_meeting_rooms_ii",
+    "summary": "Given meeting time `intervals = [start, end]`, return the minimum number of conference rooms required so all meetings can run without conflict.",
+    "examples": ["[[0,30],[5,10],[15,20]] -> 2", "[[7,10],[2,4]] -> 1"],
+    "constraints": ["1 <= len(intervals) <= 10^4", "if a meeting ends at t and another starts at t, they reuse 1 room"],
+    "entrypoint": "min_meeting_rooms",
+    "adapter": "function",
+    "starter_code": "def min_meeting_rooms(intervals: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "two_rooms", "args": [[[0, 30], [5, 10], [15, 20]]], "expected": 2},
+      {"name": "one_room", "args": [[[7, 10], [2, 4]]], "expected": 1},
+      {"name": "back_to_back", "args": [[[1, 5], [5, 10], [10, 15]]], "expected": 1},
+      {"name": "all_overlap", "args": [[[1, 10], [2, 9], [3, 8]]], "expected": 3, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trie_implement",
+    "summary": "Implement a `Trie` (Prefix Tree) supporting `insert(word: str) -> None`, `search(word: str) -> bool` (exact match), and `starts_with(prefix: str) -> bool`.",
+    "examples": ["insert('apple'), search('apple')->True, search('app')->False, starts_with('app')->True"],
+    "constraints": ["1 <= len(word), len(prefix) <= 2000", "lowercase English letters"],
+    "entrypoint": "Trie",
+    "adapter": "stateful_class",
+    "starter_code": "class Trie:\n    def __init__(self) -> None:\n        raise NotImplementedError\n\n    def insert(self, word: str) -> None:\n        raise NotImplementedError\n\n    def search(self, word: str) -> bool:\n        raise NotImplementedError\n\n    def starts_with(self, prefix: str) -> bool:\n        raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [["Trie", "insert", "search", "search", "starts_with", "insert", "search"], [[], ["apple"], ["apple"], ["app"], ["app"], ["app"], ["app"]]], "expected": [null, null, true, false, true, null, true]},
+      {"name": "empty_trie", "args": [["Trie", "search", "starts_with"], [[], ["a"], ["a"]]], "expected": [null, false, false]},
+      {"name": "multiple_words", "args": [["Trie", "insert", "insert", "search", "starts_with"], [[], ["bat"], ["ball"], ["bal"], ["bal"]]], "expected": [null, null, null, false, true]},
+      {"name": "prefix_then_longer", "args": [["Trie", "insert", "insert", "search", "search"], [[], ["go"], ["google"], ["go"], ["goo"]]], "expected": [null, null, null, true, false], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trie_word_search_ii",
+    "summary": "Given an `m x n` grid of characters `board` and a list of `words`, return all words from `words` that can be formed by 4-directionally adjacent cells on the board without reusing a cell in the same word.",
+    "examples": ["board = [['o','a','a','n'],['e','t','a','e'],['i','h','k','r'],['i','f','l','v']], words = ['oath','pea','eat','rain'] -> ['eat','oath']"],
+    "constraints": ["1 <= m, n <= 12", "1 <= len(words) <= 3*10^4"],
+    "entrypoint": "find_words",
+    "adapter": "unordered_list",
+    "starter_code": "def find_words(board: list[list[str]], words: list[str]) -> list[str]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[["o", "a", "a", "n"], ["e", "t", "a", "e"], ["i", "h", "k", "r"], ["i", "f", "l", "v"]], ["oath", "pea", "eat", "rain"]], "expected": ["eat", "oath"]},
+      {"name": "no_match", "args": [[["a", "b"], ["c", "d"]], ["abcb"]], "expected": []},
+      {"name": "single_char", "args": [[["a"]], ["a", "b"]], "expected": ["a"]},
+      {"name": "shared_prefix", "args": [[["a", "b"], ["c", "d"]], ["ab", "abd", "ac"]], "expected": ["ab", "abd", "ac"], "hidden": true}
+    ]
+  }
+]

@@ -48,10 +48,20 @@ class TreeNode:
         self.left = left
         self.right = right
 
+class ListNode:
+    def __init__(self, val=0, next=None):
+        self.val = val
+        self.next = next
+
+class Node:
+    def __init__(self, val=0, neighbors=None, next=None, random=None):
+        self.val = val
+        self.neighbors = neighbors if neighbors is not None else []
+        self.next = next
+        self.random = random
+
 def _build_tree(values):
-    if not values:
-        return None
-    if values[0] is None:
+    if not values or values[0] is None:
         return None
     root = TreeNode(values[0])
     q = collections.deque([root])
@@ -67,6 +77,170 @@ def _build_tree(values):
             q.append(node.right)
         idx += 1
     return root
+
+def _tree_to_list(root):
+    if root is None:
+        return []
+    out = []
+    q = collections.deque([root])
+    while q:
+        node = q.popleft()
+        if node is None:
+            out.append(None)
+        else:
+            out.append(node.val)
+            q.append(node.left)
+            q.append(node.right)
+    while out and out[-1] is None:
+        out.pop()
+    return out
+
+def _find_tree_node(root, val):
+    if root is None:
+        return None
+    if root.val == val:
+        return root
+    return _find_tree_node(root.left, val) or _find_tree_node(root.right, val)
+
+def _build_list(values):
+    dummy = ListNode(0)
+    cur = dummy
+    for v in values:
+        cur.next = ListNode(v)
+        cur = cur.next
+    return dummy.next
+
+def _list_to_array(head, limit=10000):
+    out = []
+    cur = head
+    steps = 0
+    while cur is not None and steps < limit:
+        out.append(cur.val)
+        cur = cur.next
+        steps += 1
+    return out
+
+def _build_cycle_list(values, pos):
+    if not values:
+        return None
+    nodes = [ListNode(v) for v in values]
+    for i in range(len(nodes) - 1):
+        nodes[i].next = nodes[i + 1]
+    if pos is not None and 0 <= pos < len(nodes):
+        nodes[-1].next = nodes[pos]
+    return nodes[0]
+
+def _build_random_list(pairs):
+    if not pairs:
+        return None
+    nodes = [Node(val=p[0]) for p in pairs]
+    for i in range(len(nodes) - 1):
+        nodes[i].next = nodes[i + 1]
+    for i, p in enumerate(pairs):
+        if p[1] is not None:
+            nodes[i].random = nodes[p[1]]
+    return nodes[0]
+
+def _verify_random_copy(orig, cloned, pairs):
+    if orig is None:
+        return cloned is None
+    orig_ids = set()
+    cur = orig
+    while cur is not None:
+        orig_ids.add(id(cur))
+        cur = cur.next
+    cloned_nodes = []
+    cur = cloned
+    while cur is not None and len(cloned_nodes) <= len(pairs) + 1:
+        if id(cur) in orig_ids:
+            return False
+        cloned_nodes.append(cur)
+        cur = cur.next
+    if len(cloned_nodes) != len(pairs):
+        return False
+    idx_map = {id(n): i for i, n in enumerate(cloned_nodes)}
+    for i, (val, r_idx) in enumerate(pairs):
+        if cloned_nodes[i].val != val:
+            return False
+        got_r = idx_map.get(id(cloned_nodes[i].random)) if cloned_nodes[i].random is not None else None
+        if got_r != r_idx:
+            return False
+    return True
+
+def _build_graph(adj):
+    if not adj:
+        return None
+    nodes = [Node(val=i + 1) for i in range(len(adj))]
+    for i, nbrs in enumerate(adj):
+        nodes[i].neighbors = [nodes[n - 1] for n in nbrs]
+    return nodes[0]
+
+def _verify_graph_clone(orig, cloned, adj):
+    if not adj:
+        return cloned is None
+    if cloned is None:
+        return False
+    orig_ids = set()
+    stack = [orig]
+    while stack:
+        n = stack.pop()
+        if id(n) in orig_ids:
+            continue
+        orig_ids.add(id(n))
+        stack.extend(n.neighbors)
+    seen = {}
+    stack = [cloned]
+    while stack:
+        n = stack.pop()
+        if id(n) in orig_ids:
+            return False
+        if n.val in seen:
+            continue
+        seen[n.val] = sorted(nb.val for nb in n.neighbors)
+        stack.extend(n.neighbors)
+    expected_map = {i + 1: sorted(nbrs) for i, nbrs in enumerate(adj)}
+    return seen == expected_map
+
+def _norm_nested(items):
+    normed = []
+    for x in items:
+        if isinstance(x, list):
+            try:
+                normed.append(sorted(x))
+            except TypeError:
+                normed.append(list(x))
+        else:
+            normed.append(x)
+    try:
+        return sorted(normed)
+    except TypeError:
+        return sorted(normed, key=repr)
+
+def _verify_topo(n, prereqs, order, expected_possible):
+    if not expected_possible:
+        return order == []
+    if not isinstance(order, list) or len(order) != n or set(order) != set(range(n)):
+        return False
+    pos = {course: i for i, course in enumerate(order)}
+    return all(pos[b] < pos[a] for a, b in prereqs)
+
+def _verify_alien(words, order, expected_possible):
+    if not expected_possible:
+        return order == ""
+    chars = set("".join(words))
+    if not isinstance(order, str) or len(order) != len(chars) or set(order) != chars:
+        return False
+    rank = {ch: i for i, ch in enumerate(order)}
+    for w1, w2 in zip(words, words[1:]):
+        for c1, c2 in zip(w1, w2):
+            if c1 != c2:
+                if rank[c1] > rank[c2]:
+                    return False
+                break
+        else:
+            if len(w1) > len(w2):
+                return False
+    return True
 
 def _apply_posix_limits():
     try:
@@ -84,7 +258,12 @@ def _main():
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     source = user_path.read_text(encoding="utf-8")
 
-    ns = {"__name__": "__dsa_coach_user__", "TreeNode": TreeNode}
+    ns = {
+        "__name__": "__dsa_coach_user__",
+        "TreeNode": TreeNode,
+        "ListNode": ListNode,
+        "Node": Node,
+    }
     try:
         compiled = compile(source, str(user_path), "exec")
         exec(compiled, ns)
@@ -119,10 +298,82 @@ def _main():
             elif adapter == "unordered_list":
                 actual = target(*raw_args)
                 passed = isinstance(actual, list) and sorted(actual) == sorted(expected)
+            elif adapter == "unordered_nested_list":
+                actual = target(*raw_args)
+                passed = isinstance(actual, list) and _norm_nested(actual) == _norm_nested(expected)
+            elif adapter == "in_place":
+                target(*raw_args)
+                actual = raw_args[0]
+                passed = actual == expected
+            elif adapter == "float_close":
+                actual = target(*raw_args)
+                passed = isinstance(actual, (int, float)) and abs(float(actual) - float(expected)) <= 1e-4
+            elif adapter == "palindrome_len":
+                actual = target(*raw_args)
+                s_in = raw_args[0]
+                passed = (
+                    isinstance(actual, str)
+                    and len(actual) == expected
+                    and actual == actual[::-1]
+                    and actual in s_in
+                )
+            elif adapter == "topo_order":
+                actual = target(*raw_args)
+                passed = _verify_topo(raw_args[0], raw_args[1], actual, bool(expected))
+            elif adapter == "alien_order":
+                actual = target(*raw_args)
+                passed = _verify_alien(raw_args[0], actual, bool(expected))
             elif adapter == "tree_function":
                 root = _build_tree(raw_args[0])
                 actual = target(root, *raw_args[1:])
                 passed = actual == expected
+            elif adapter == "tree_return_function":
+                res_root = target(*raw_args)
+                actual = _tree_to_list(res_root)
+                passed = actual == expected
+            elif adapter == "tree_lca_bst":
+                root = _build_tree(raw_args[0])
+                p_node = _find_tree_node(root, raw_args[1])
+                q_node = _find_tree_node(root, raw_args[2])
+                res_node = target(root, p_node, q_node)
+                actual = res_node.val if res_node is not None else None
+                passed = actual == expected
+            elif adapter == "tree_codec":
+                codec = target()
+                root = _build_tree(raw_args[0])
+                ser = codec.serialize(root)
+                deser = codec.deserialize(ser)
+                actual = _tree_to_list(deser)
+                passed = actual == expected
+            elif adapter == "linked_list_return":
+                built = [_build_list(a) if isinstance(a, list) else a for a in raw_args]
+                res_head = target(*built)
+                actual = _list_to_array(res_head)
+                passed = actual == expected
+            elif adapter == "linked_list_cycle":
+                head = _build_cycle_list(raw_args[0], raw_args[1])
+                actual = target(head)
+                passed = actual == expected
+            elif adapter == "linked_list_k_merge":
+                lists_in = [_build_list(lst) for lst in raw_args[0]]
+                res_head = target(lists_in)
+                actual = _list_to_array(res_head)
+                passed = actual == expected
+            elif adapter == "linked_list_reorder":
+                head = _build_list(raw_args[0])
+                target(head)
+                actual = _list_to_array(head)
+                passed = actual == expected
+            elif adapter == "linked_list_copy_random":
+                head = _build_random_list(raw_args[0])
+                cloned = target(head)
+                passed = _verify_random_copy(head, cloned, raw_args[0])
+                actual = "deep_copy_ok" if passed else "mismatch"
+            elif adapter == "graph_clone":
+                start = _build_graph(raw_args[0])
+                cloned = target(start)
+                passed = _verify_graph_clone(start, cloned, raw_args[0])
+                actual = "deep_copy_ok" if passed else "mismatch"
             elif adapter == "stateful_class":
                 ops, op_args = raw_args
                 actual = []

@@ -1,0 +1,392 @@
+[
+  {
+    "problem_id": "trees_inorder_traversal",
+    "summary": "Given the `root` of a binary tree (`TreeNode(val, left, right)`), return the inorder traversal of its node values (`left -> root -> right`).",
+    "examples": ["root = [1, null, 2, 3] -> [1, 3, 2]"],
+    "constraints": ["0 <= nodes <= 100", "-100 <= val <= 100"],
+    "entrypoint": "inorder_traversal",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef inorder_traversal(root) -> list[int]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "right_leaning", "args": [[1, null, 2, 3]], "expected": [1, 3, 2]},
+      {"name": "empty", "args": [[]], "expected": []},
+      {"name": "single", "args": [[1]], "expected": [1]},
+      {"name": "balanced", "args": [[4, 2, 6, 1, 3, 5, 7]], "expected": [1, 2, 3, 4, 5, 6, 7], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_maximum_depth",
+    "summary": "Given the `root` of a binary tree, return its maximum depth (the number of nodes along the longest path from root down to a leaf).",
+    "examples": ["root = [3,9,20,null,null,15,7] -> 3"],
+    "constraints": ["0 <= nodes <= 10^4"],
+    "entrypoint": "max_depth",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef max_depth(root) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[3, 9, 20, null, null, 15, 7]], "expected": 3},
+      {"name": "two_nodes", "args": [[1, null, 2]], "expected": 2},
+      {"name": "empty", "args": [[]], "expected": 0},
+      {"name": "single", "args": [[5]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_validate_bst",
+    "summary": "Given the `root` of a binary tree, determine whether it is a valid Binary Search Tree (every node in the left subtree is strictly less than the node, and every node in the right subtree is strictly greater).",
+    "examples": ["root = [2,1,3] -> True", "root = [5,1,4,null,null,3,6] -> False"],
+    "constraints": ["1 <= nodes <= 10^4", "-2^31 <= val <= 2^31 - 1"],
+    "entrypoint": "is_valid_bst",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef is_valid_bst(root) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "valid", "args": [[2, 1, 3]], "expected": true},
+      {"name": "invalid_right", "args": [[5, 1, 4, null, null, 3, 6]], "expected": false},
+      {"name": "deep_violation", "args": [[5, 4, 6, null, null, 3, 7]], "expected": false},
+      {"name": "duplicate_invalid", "args": [[2, 2, 2]], "expected": false, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_kth_smallest_bst",
+    "summary": "Given the `root` of a Binary Search Tree and a 1-indexed integer `k`, return the `k`-th smallest value among all nodes in the tree.",
+    "examples": ["root = [3,1,4,null,2], k = 1 -> 1", "root = [5,3,6,2,4,null,null,1], k = 3 -> 3"],
+    "constraints": ["1 <= k <= nodes <= 10^4"],
+    "entrypoint": "kth_smallest",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef kth_smallest(root, k: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "first", "args": [[3, 1, 4, null, 2], 1], "expected": 1},
+      {"name": "third", "args": [[5, 3, 6, 2, 4, null, null, 1], 3], "expected": 3},
+      {"name": "single", "args": [[7], 1], "expected": 7},
+      {"name": "largest", "args": [[3, 1, 4, null, 2], 4], "expected": 4, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_lowest_common_ancestor_bst",
+    "summary": "Given the `root` of a Binary Search Tree and two node references `p` and `q` in the tree, return their Lowest Common Ancestor (LCA) `TreeNode`.",
+    "examples": ["root = [6,2,8,0,4,7,9], p = 2, q = 8 -> 6", "p = 2, q = 4 -> 2"],
+    "constraints": ["2 <= nodes <= 10^5", "all node values are unique"],
+    "entrypoint": "lowest_common_ancestor",
+    "adapter": "tree_lca_bst",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef lowest_common_ancestor(root, p, q):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "split_at_root", "args": [[6, 2, 8, 0, 4, 7, 9], 2, 8], "expected": 6},
+      {"name": "ancestor_is_p", "args": [[6, 2, 8, 0, 4, 7, 9], 2, 4], "expected": 2},
+      {"name": "two_nodes", "args": [[2, 1], 2, 1], "expected": 2},
+      {"name": "right_subtree", "args": [[6, 2, 8, 0, 4, 7, 9], 7, 9], "expected": 8, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_path_sum",
+    "summary": "Given the `root` of a binary tree and an integer `target_sum`, return `True` if there is a root-to-leaf path whose node values sum to `target_sum`.",
+    "examples": ["root = [5,4,8,11,null,13,4,7,2,null,null,null,1], target_sum = 22 -> True"],
+    "constraints": ["0 <= nodes <= 5000", "must end at a leaf (both children None)"],
+    "entrypoint": "has_path_sum",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef has_path_sum(root, target_sum: int) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[5, 4, 8, 11, null, 13, 4, 7, 2, null, null, null, 1], 22], "expected": true},
+      {"name": "no_match", "args": [[1, 2, 3], 5], "expected": false},
+      {"name": "empty", "args": [[], 0], "expected": false},
+      {"name": "non_leaf_trap", "args": [[1, 2], 1], "expected": false, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_path_sum_ii",
+    "summary": "Given the `root` of a binary tree and `target_sum`, return all root-to-leaf paths (as lists of node values) where the sum of values equals `target_sum`.",
+    "examples": ["root = [5,4,8,11,null,13,4,7,2,null,null,5,1], target_sum = 22 -> [[5,4,11,2],[5,8,4,5]]"],
+    "constraints": ["0 <= nodes <= 5000", "paths must start at root and end at a leaf"],
+    "entrypoint": "path_sum",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef path_sum(root, target_sum: int) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "two_paths", "args": [[5, 4, 8, 11, null, 13, 4, 7, 2, null, null, 5, 1], 22], "expected": [[5, 4, 11, 2], [5, 8, 4, 5]]},
+      {"name": "none", "args": [[1, 2, 3], 5], "expected": []},
+      {"name": "empty", "args": [[], 0], "expected": []},
+      {"name": "single_match", "args": [[-2, null, -3], -5], "expected": [[-2, -3]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_max_path_sum",
+    "summary": "Given the `root` of a binary tree, return the maximum path sum of any non-empty path (a path may start and end at any node, passing through each node at most once).",
+    "examples": ["root = [1,2,3] -> 6", "root = [-10,9,20,null,null,15,7] -> 42"],
+    "constraints": ["1 <= nodes <= 3*10^4", "-1000 <= val <= 1000"],
+    "entrypoint": "max_path_sum",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef max_path_sum(root) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "simple", "args": [[1, 2, 3]], "expected": 6},
+      {"name": "subtree_best", "args": [[-10, 9, 20, null, null, 15, 7]], "expected": 42},
+      {"name": "all_negative", "args": [[-3]], "expected": -3},
+      {"name": "negative_children", "args": [[2, -1, -2]], "expected": 2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_level_order_traversal",
+    "summary": "Given the `root` of a binary tree, return the level-order traversal of its node values (left to right, level by level).",
+    "examples": ["root = [3,9,20,null,null,15,7] -> [[3],[9,20],[15,7]]"],
+    "constraints": ["0 <= nodes <= 2000"],
+    "entrypoint": "level_order",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef level_order(root) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[3, 9, 20, null, null, 15, 7]], "expected": [[3], [9, 20], [15, 7]]},
+      {"name": "single", "args": [[1]], "expected": [[1]]},
+      {"name": "empty", "args": [[]], "expected": []},
+      {"name": "skewed", "args": [[1, 2, null, 3]], "expected": [[1], [2], [3]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_right_side_view",
+    "summary": "Given the `root` of a binary tree, imagine standing on the right side of it and return the values of the nodes you can see ordered from top to bottom.",
+    "examples": ["root = [1,2,3,null,5,null,4] -> [1,3,4]"],
+    "constraints": ["0 <= nodes <= 100"],
+    "entrypoint": "right_side_view",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef right_side_view(root) -> list[int]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[1, 2, 3, null, 5, null, 4]], "expected": [1, 3, 4]},
+      {"name": "left_deeper", "args": [[1, 2, 3, 4]], "expected": [1, 3, 4]},
+      {"name": "empty", "args": [[]], "expected": []},
+      {"name": "single", "args": [[9]], "expected": [9], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_construct_from_preorder_inorder",
+    "summary": "Given two integer arrays `preorder` and `inorder` of a binary tree with unique values, construct and return the binary tree's root `TreeNode`.",
+    "examples": ["preorder = [3,9,20,15,7], inorder = [9,3,15,20,7] -> [3,9,20,null,null,15,7]"],
+    "constraints": ["1 <= len(preorder) <= 3000", "all values unique"],
+    "entrypoint": "build_tree",
+    "adapter": "tree_return_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef build_tree(preorder: list[int], inorder: list[int]):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[3, 9, 20, 15, 7], [9, 3, 15, 20, 7]], "expected": [3, 9, 20, null, null, 15, 7]},
+      {"name": "single", "args": [[-1], [-1]], "expected": [-1]},
+      {"name": "left_skewed", "args": [[1, 2, 3], [3, 2, 1]], "expected": [1, 2, null, 3]},
+      {"name": "right_skewed", "args": [[1, 2, 3], [1, 2, 3]], "expected": [1, null, 2, null, 3], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "trees_serialize_deserialize",
+    "summary": "Design a `Codec` class with `serialize(root) -> str` and `deserialize(data: str) -> TreeNode | None` so any binary tree can be converted to a string and reconstructed losslessly.",
+    "examples": ["[1,2,3,null,null,4,5] -> serialize -> deserialize -> [1,2,3,null,null,4,5]"],
+    "constraints": ["0 <= nodes <= 10^4", "-1000 <= val <= 1000"],
+    "entrypoint": "Codec",
+    "adapter": "tree_codec",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\nclass Codec:\n    def serialize(self, root) -> str:\n        raise NotImplementedError\n\n    def deserialize(self, data: str):\n        raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[1, 2, 3, null, null, 4, 5]], "expected": [1, 2, 3, null, null, 4, 5]},
+      {"name": "empty", "args": [[]], "expected": []},
+      {"name": "single_negative", "args": [[-42]], "expected": [-42]},
+      {"name": "skewed", "args": [[1, null, 2, null, 3]], "expected": [1, null, 2, null, 3], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_number_of_islands",
+    "summary": "Given an `m x n` 2D grid of `'1'` (land) and `'0'` (water), return the number of islands (4-directionally connected land regions).",
+    "examples": ["[['1','1','0'],['1','0','0'],['0','0','1']] -> 2"],
+    "constraints": ["1 <= m, n <= 300"],
+    "entrypoint": "num_islands",
+    "adapter": "function",
+    "starter_code": "def num_islands(grid: list[list[str]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "one_island", "args": [[["1", "1", "1", "1", "0"], ["1", "1", "0", "1", "0"], ["1", "1", "0", "0", "0"], ["0", "0", "0", "0", "0"]]], "expected": 1},
+      {"name": "three_islands", "args": [[["1", "1", "0", "0", "0"], ["1", "1", "0", "0", "0"], ["0", "0", "1", "0", "0"], ["0", "0", "0", "1", "1"]]], "expected": 3},
+      {"name": "all_water", "args": [[["0", "0"], ["0", "0"]]], "expected": 0},
+      {"name": "checkerboard", "args": [[["1", "0", "1"], ["0", "1", "0"], ["1", "0", "1"]]], "expected": 5, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_clone_graph",
+    "summary": "Given a reference to a node (`Node(val, neighbors)`) in a connected undirected graph, return a **deep copy** (clone) of the graph.",
+    "examples": ["adjList = [[2,4],[1,3],[2,4],[1,3]] -> deep copy with identical structure"],
+    "constraints": ["0 <= nodes <= 100", "no self-loops or repeated edges"],
+    "entrypoint": "clone_graph",
+    "adapter": "graph_clone",
+    "starter_code": "# Node(val=0, neighbors=None) is provided at runtime.\ndef clone_graph(node):\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "square", "args": [[[2, 4], [1, 3], [2, 4], [1, 3]]], "expected": true},
+      {"name": "single_node", "args": [[[]]], "expected": true},
+      {"name": "empty", "args": [[]], "expected": true},
+      {"name": "triangle", "args": [[[2, 3], [1, 3], [1, 2]]], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_rotting_oranges",
+    "summary": "In an `m x n` grid, `0` is empty, `1` is a fresh orange, and `2` is a rotten orange. Every minute, any fresh orange 4-directionally adjacent to a rotten one becomes rotten. Return the minimum minutes until no fresh orange remains, or `-1` if impossible.",
+    "examples": ["[[2,1,1],[1,1,0],[0,1,1]] -> 4", "[[2,1,1],[0,1,1],[1,0,1]] -> -1"],
+    "constraints": ["1 <= m, n <= 10"],
+    "entrypoint": "oranges_rotting",
+    "adapter": "function",
+    "starter_code": "def oranges_rotting(grid: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[2, 1, 1], [1, 1, 0], [0, 1, 1]]], "expected": 4},
+      {"name": "unreachable", "args": [[[2, 1, 1], [0, 1, 1], [1, 0, 1]]], "expected": -1},
+      {"name": "already_done", "args": [[[0, 2]]], "expected": 0},
+      {"name": "multi_source", "args": [[[2, 1, 1, 2]]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_01_matrix",
+    "summary": "Given an `m x n` binary matrix `mat`, return a matrix of the same size where each cell contains the distance to the nearest `0` (4-directional Manhattan steps).",
+    "examples": ["[[0,0,0],[0,1,0],[1,1,1]] -> [[0,0,0],[0,1,0],[1,2,1]]"],
+    "constraints": ["1 <= m, n <= 10^4", "at least one 0 exists"],
+    "entrypoint": "update_matrix",
+    "adapter": "function",
+    "starter_code": "def update_matrix(mat: list[list[int]]) -> list[list[int]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "basic", "args": [[[0, 0, 0], [0, 1, 0], [0, 0, 0]]], "expected": [[0, 0, 0], [0, 1, 0], [0, 0, 0]]},
+      {"name": "depth_two", "args": [[[0, 0, 0], [0, 1, 0], [1, 1, 1]]], "expected": [[0, 0, 0], [0, 1, 0], [1, 2, 1]]},
+      {"name": "single_zero", "args": [[[0]]], "expected": [[0]]},
+      {"name": "corner_zero", "args": [[[0, 1, 1], [1, 1, 1]]], "expected": [[0, 1, 2], [1, 2, 3]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_shortest_path_binary_matrix",
+    "summary": "Given an `n x n` binary matrix `grid`, return the length (in visited cells) of the shortest **8-directional** clear path of `0`s from `(0, 0)` to `(n-1, n-1)`, or `-1` if no path exists.",
+    "examples": ["[[0,1],[1,0]] -> 2", "[[0,0,0],[1,1,0],[1,1,0]] -> 4"],
+    "constraints": ["1 <= n <= 100", "8-directional moves (including diagonals)"],
+    "entrypoint": "shortest_path_binary_matrix",
+    "adapter": "function",
+    "starter_code": "def shortest_path_binary_matrix(grid: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "diagonal", "args": [[[0, 1], [1, 0]]], "expected": 2},
+      {"name": "around_wall", "args": [[[0, 0, 0], [1, 1, 0], [1, 1, 0]]], "expected": 4},
+      {"name": "blocked_start", "args": [[[1, 0, 0], [1, 1, 0], [1, 1, 0]]], "expected": -1},
+      {"name": "single_zero", "args": [[[0]]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_course_schedule",
+    "summary": "Given `num_courses` labeled `0..num_courses-1` and prerequisite pairs `[a, b]` (must take `b` before `a`), return `True` if you can finish all courses, else `False`.",
+    "examples": ["num_courses = 2, prerequisites = [[1,0]] -> True", "[[1,0],[0,1]] -> False"],
+    "constraints": ["1 <= num_courses <= 2000", "0 <= len(prerequisites) <= 5000"],
+    "entrypoint": "can_finish",
+    "adapter": "function",
+    "starter_code": "def can_finish(num_courses: int, prerequisites: list[list[int]]) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "simple_dag", "args": [2, [[1, 0]]], "expected": true},
+      {"name": "two_cycle", "args": [2, [[1, 0], [0, 1]]], "expected": false},
+      {"name": "no_prereqs", "args": [4, []], "expected": true},
+      {"name": "diamond_dag", "args": [4, [[1, 0], [2, 0], [3, 1], [3, 2]]], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_course_schedule_ii",
+    "summary": "Given `num_courses` and prerequisite pairs `[a, b]` (take `b` before `a`), return **any valid ordering** of all courses to finish them all, or `[]` if impossible.",
+    "examples": ["num_courses = 4, prerequisites = [[1,0],[2,0],[3,1],[3,2]] -> [0,1,2,3] or [0,2,1,3]"],
+    "constraints": ["1 <= num_courses <= 2000"],
+    "entrypoint": "find_order",
+    "adapter": "topo_order",
+    "starter_code": "def find_order(num_courses: int, prerequisites: list[list[int]]) -> list[int]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "simple", "args": [2, [[1, 0]]], "expected": true},
+      {"name": "diamond", "args": [4, [[1, 0], [2, 0], [3, 1], [3, 2]]], "expected": true},
+      {"name": "cycle_impossible", "args": [2, [[1, 0], [0, 1]]], "expected": false},
+      {"name": "single", "args": [1, []], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_alien_dictionary",
+    "summary": "Given a list of `words` sorted lexicographically according to an unknown alien alphabet, return a string of the unique letters in any valid alien alphabetical order, or `''` if the order is contradictory.",
+    "examples": ["words = ['wrt','wrf','er','ett','rftt'] -> 'wertf'"],
+    "constraints": ["1 <= len(words) <= 100", "prefix rule: ['abc', 'ab'] is invalid -> ''"],
+    "entrypoint": "alien_order",
+    "adapter": "alien_order",
+    "starter_code": "def alien_order(words: list[str]) -> str:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [["wrt", "wrf", "er", "ett", "rftt"]], "expected": true},
+      {"name": "two_words", "args": [["z", "x"]], "expected": true},
+      {"name": "cycle_invalid", "args": [["z", "x", "z"]], "expected": false},
+      {"name": "prefix_invalid", "args": [["abc", "ab"]], "expected": false, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_number_of_provinces",
+    "summary": "Given an `n x n` symmetric adjacency matrix `is_connected` where `is_connected[i][j] == 1` means city `i` and city `j` are directly connected, return the total number of provinces (connected components).",
+    "examples": ["[[1,1,0],[1,1,0],[0,0,1]] -> 2"],
+    "constraints": ["1 <= n <= 200", "is_connected[i][i] == 1"],
+    "entrypoint": "find_circle_num",
+    "adapter": "function",
+    "starter_code": "def find_circle_num(is_connected: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "two_provinces", "args": [[[1, 1, 0], [1, 1, 0], [0, 0, 1]]], "expected": 2},
+      {"name": "three_isolated", "args": [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]], "expected": 3},
+      {"name": "one_chain", "args": [[[1, 1, 0], [1, 1, 1], [0, 1, 1]]], "expected": 1},
+      {"name": "single", "args": [[[1]]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_redundant_connection",
+    "summary": "A tree of `n` nodes labeled `1..n` had one extra undirected edge added, creating a cycle. Given `edges`, return the edge `[u, v]` that can be removed to restore a tree (if multiple, return the one occurring last in `edges`).",
+    "examples": ["edges = [[1,2],[1,3],[2,3]] -> [2,3]"],
+    "constraints": ["3 <= n <= 1000", "len(edges) == n"],
+    "entrypoint": "find_redundant_connection",
+    "adapter": "function",
+    "starter_code": "def find_redundant_connection(edges: list[list[int]]) -> list[int]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "triangle", "args": [[[1, 2], [1, 3], [2, 3]]], "expected": [2, 3]},
+      {"name": "five_nodes", "args": [[[1, 2], [2, 3], [3, 4], [1, 4], [1, 5]]], "expected": [1, 4]},
+      {"name": "late_cycle", "args": [[[1, 2], [2, 3], [3, 1]]], "expected": [3, 1]},
+      {"name": "chain_plus_chord", "args": [[[1, 2], [2, 3], [3, 4], [2, 4]]], "expected": [2, 4], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_accounts_merge",
+    "summary": "Given `accounts` where `accounts[i] = [name, email1, email2, ...]`, merge any two accounts sharing a common email. Return merged accounts with `[name, sorted unique emails...]` in any order.",
+    "examples": ["[['John','a@m','b@m'],['John','b@m','c@m']] -> [['John','a@m','b@m','c@m']]"],
+    "constraints": ["1 <= len(accounts) <= 1000", "same name does NOT imply same person without shared email"],
+    "entrypoint": "accounts_merge",
+    "adapter": "unordered_list",
+    "starter_code": "def accounts_merge(accounts: list[list[str]]) -> list[list[str]]:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[["John", "johnsmith@mail.com", "john_newyork@mail.com"], ["John", "johnsmith@mail.com", "john00@mail.com"], ["Mary", "mary@mail.com"], ["John", "johnnybravo@mail.com"]]], "expected": [["John", "john00@mail.com", "john_newyork@mail.com", "johnsmith@mail.com"], ["Mary", "mary@mail.com"], ["John", "johnnybravo@mail.com"]]},
+      {"name": "transitive_chain", "args": [[["A", "e1", "e2"], ["A", "e3", "e4"], ["A", "e2", "e3"]]], "expected": [["A", "e1", "e2", "e3", "e4"]]},
+      {"name": "disjoint", "args": [[["Bob", "b@x.com"], ["Bob", "b2@x.com"]]], "expected": [["Bob", "b@x.com"], ["Bob", "b2@x.com"]]},
+      {"name": "dup_emails_in_row", "args": [[["Sam", "z@m", "a@m", "z@m"]]], "expected": [["Sam", "a@m", "z@m"]], "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_network_delay_time",
+    "summary": "Given directed weighted edges `times[i] = [u, v, w]` across `n` nodes labeled `1..n` and a starting node `k`, return the minimum time for all `n` nodes to receive the signal, or `-1` if any node is unreachable.",
+    "examples": ["times = [[2,1,1],[2,3,1],[3,4,1]], n = 4, k = 2 -> 2"],
+    "constraints": ["1 <= k <= n <= 100", "0 <= w <= 100 (non-negative weights)"],
+    "entrypoint": "network_delay_time",
+    "adapter": "function",
+    "starter_code": "def network_delay_time(times: list[list[int]], n: int, k: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[2, 1, 1], [2, 3, 1], [3, 4, 1]], 4, 2], "expected": 2},
+      {"name": "two_nodes", "args": [[[1, 2, 1]], 2, 1], "expected": 1},
+      {"name": "unreachable", "args": [[[1, 2, 1]], 2, 2], "expected": -1},
+      {"name": "shorter_indirect", "args": [[[1, 2, 5], [1, 3, 1], [3, 2, 1]], 3, 1], "expected": 2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_cheapest_flights_k_stops",
+    "summary": "Given `n` cities (`0..n-1`), directed flights `[from, to, price]`, `src`, `dst`, and max intermediate stops `k`, return the cheapest price from `src` to `dst` with at most `k` stops, or `-1` if no such route exists.",
+    "examples": ["n = 4, flights = [[0,1,100],[1,2,100],[2,0,100],[1,3,600],[2,3,200]], src = 0, dst = 3, k = 1 -> 700"],
+    "constraints": ["1 <= n <= 100", "0 <= k < n", "1 <= price <= 10^4"],
+    "entrypoint": "find_cheapest_price",
+    "adapter": "function",
+    "starter_code": "def find_cheapest_price(n: int, flights: list[list[int]], src: int, dst: int, k: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "one_stop", "args": [4, [[0, 1, 100], [1, 2, 100], [2, 0, 100], [1, 3, 600], [2, 3, 200]], 0, 3, 1], "expected": 700},
+      {"name": "zero_stops_direct", "args": [3, [[0, 1, 100], [1, 2, 100], [0, 2, 500]], 0, 2, 0], "expected": 500},
+      {"name": "one_stop_cheaper", "args": [3, [[0, 1, 100], [1, 2, 100], [0, 2, 500]], 0, 2, 1], "expected": 200},
+      {"name": "unreachable", "args": [3, [[0, 1, 100]], 0, 2, 1], "expected": -1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "graphs_word_ladder",
+    "summary": "Given `begin_word`, `end_word`, and a `word_list`, return the number of words in the shortest transformation sequence from `begin_word` to `end_word` changing only one letter at a time (each intermediate word must be in `word_list`), or `0` if impossible.",
+    "examples": ["begin = 'hit', end = 'cog', list = ['hot','dot','dog','lot','log','cog'] -> 5"],
+    "constraints": ["1 <= len(word) <= 10", "1 <= len(word_list) <= 5000"],
+    "entrypoint": "ladder_length",
+    "adapter": "function",
+    "starter_code": "def ladder_length(begin_word: str, end_word: str, word_list: list[str]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log", "cog"]], "expected": 5},
+      {"name": "end_missing", "args": ["hit", "cog", ["hot", "dot", "dog", "lot", "log"]], "expected": 0},
+      {"name": "one_step", "args": ["a", "c", ["a", "b", "c"]], "expected": 2},
+      {"name": "disconnected", "args": ["hot", "dog", ["hot", "dog"]], "expected": 0, "hidden": true}
+    ]
+  }
+]

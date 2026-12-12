@@ -1,0 +1,287 @@
+[
+  {
+    "problem_id": "dynamic_programming_maximum_subarray",
+    "summary": "Given an integer array `nums`, find the contiguous non-empty subarray with the largest sum and return its sum.",
+    "examples": ["nums = [-2,1,-3,4,-1,2,1,-5,4] -> 6 ([4,-1,2,1])"],
+    "constraints": ["1 <= len(nums) <= 10^5", "-10^4 <= nums[i] <= 10^4"],
+    "entrypoint": "max_sub_array",
+    "adapter": "function",
+    "starter_code": "def max_sub_array(nums: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[-2, 1, -3, 4, -1, 2, 1, -5, 4]], "expected": 6},
+      {"name": "single", "args": [[1]], "expected": 1},
+      {"name": "all_negative", "args": [[-5, -2, -8]], "expected": -2},
+      {"name": "all_positive", "args": [[5, 4, -1, 7, 8]], "expected": 23, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_house_robber",
+    "summary": "Given an integer array `nums` representing cash in each house along a street, return the maximum amount you can rob tonight without robbing two adjacent houses.",
+    "examples": ["nums = [1,2,3,1] -> 4", "nums = [2,7,9,3,1] -> 12"],
+    "constraints": ["1 <= len(nums) <= 100", "0 <= nums[i] <= 400"],
+    "entrypoint": "rob",
+    "adapter": "function",
+    "starter_code": "def rob(nums: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "four", "args": [[1, 2, 3, 1]], "expected": 4},
+      {"name": "five", "args": [[2, 7, 9, 3, 1]], "expected": 12},
+      {"name": "skip_two", "args": [[2, 1, 1, 2]], "expected": 4},
+      {"name": "single", "args": [[9]], "expected": 9, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_house_robber_ii",
+    "summary": "Houses are arranged in a **circle**, meaning the first house is adjacent to the last house. Return the maximum amount you can rob without robbing two adjacent houses.",
+    "examples": ["nums = [2,3,2] -> 3", "nums = [1,2,3,1] -> 4"],
+    "constraints": ["1 <= len(nums) <= 100", "0 <= nums[i] <= 1000"],
+    "entrypoint": "rob",
+    "adapter": "function",
+    "starter_code": "def rob(nums: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "circle_3", "args": [[2, 3, 2]], "expected": 3},
+      {"name": "circle_4", "args": [[1, 2, 3, 1]], "expected": 4},
+      {"name": "single", "args": [[7]], "expected": 7},
+      {"name": "two_houses", "args": [[5, 9]], "expected": 9, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_best_time_stock_ii",
+    "summary": "Given stock `prices[i]` on day `i`, you may buy and sell multiple times (holding at most one share at a time). Return the maximum total profit achievable.",
+    "examples": ["prices = [7,1,5,3,6,4] -> 7", "prices = [1,2,3,4,5] -> 4"],
+    "constraints": ["1 <= len(prices) <= 3*10^4", "0 <= prices[i] <= 10^4"],
+    "entrypoint": "max_profit",
+    "adapter": "function",
+    "starter_code": "def max_profit(prices: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[7, 1, 5, 3, 6, 4]], "expected": 7},
+      {"name": "rising", "args": [[1, 2, 3, 4, 5]], "expected": 4},
+      {"name": "falling", "args": [[7, 6, 4, 3, 1]], "expected": 0},
+      {"name": "single", "args": [[5]], "expected": 0, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_stock_cooldown",
+    "summary": "Given stock `prices[i]`, you may complete as many transactions as you like (holding at most one share at a time), except **after selling, you cannot buy on the next day** (1-day cooldown). Return maximum profit.",
+    "examples": ["prices = [1,2,3,0,2] -> 3 (buy@1, sell@2, cooldown, buy@0, sell@2)"],
+    "constraints": ["1 <= len(prices) <= 5000", "0 <= prices[i] <= 1000"],
+    "entrypoint": "max_profit",
+    "adapter": "function",
+    "starter_code": "def max_profit(prices: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[1, 2, 3, 0, 2]], "expected": 3},
+      {"name": "single", "args": [[1]], "expected": 0},
+      {"name": "falling", "args": [[5, 4, 3, 2]], "expected": 0},
+      {"name": "two_peaks", "args": [[1, 4, 2, 7]], "expected": 6, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_longest_increasing_subsequence",
+    "summary": "Given an integer array `nums`, return the length of the longest **strictly increasing** subsequence.",
+    "examples": ["nums = [10,9,2,5,3,7,101,18] -> 4 ([2,3,7,101])"],
+    "constraints": ["1 <= len(nums) <= 2500", "-10^4 <= nums[i] <= 10^4"],
+    "entrypoint": "length_of_lis",
+    "adapter": "function",
+    "starter_code": "def length_of_lis(nums: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[10, 9, 2, 5, 3, 7, 101, 18]], "expected": 4},
+      {"name": "mixed", "args": [[0, 1, 0, 3, 2, 3]], "expected": 4},
+      {"name": "all_equal", "args": [[7, 7, 7, 7]], "expected": 1},
+      {"name": "decreasing", "args": [[5, 4, 3, 2, 1]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_unique_paths",
+    "summary": "A robot starts at the top-left of an `m x n` grid and can only move right or down. Return the total number of unique paths to the bottom-right corner.",
+    "examples": ["m = 3, n = 7 -> 28", "m = 3, n = 2 -> 3"],
+    "constraints": ["1 <= m, n <= 100"],
+    "entrypoint": "unique_paths",
+    "adapter": "function",
+    "starter_code": "def unique_paths(m: int, n: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "3x7", "args": [3, 7], "expected": 28},
+      {"name": "3x2", "args": [3, 2], "expected": 3},
+      {"name": "1x5", "args": [1, 5], "expected": 1},
+      {"name": "5x5", "args": [5, 5], "expected": 70, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_minimum_path_sum",
+    "summary": "Given an `m x n` grid of non-negative integers, find a path from top-left to bottom-right (moving only right or down) that minimizes the sum of numbers along the path.",
+    "examples": ["[[1,3,1],[1,5,1],[4,2,1]] -> 7 (1->3->1->1->1)"],
+    "constraints": ["1 <= m, n <= 200", "0 <= grid[i][j] <= 200"],
+    "entrypoint": "min_path_sum",
+    "adapter": "function",
+    "starter_code": "def min_path_sum(grid: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "3x3", "args": [[[1, 3, 1], [1, 5, 1], [4, 2, 1]]], "expected": 7},
+      {"name": "2x3", "args": [[[1, 2, 3], [4, 5, 6]]], "expected": 12},
+      {"name": "1x1", "args": [[[9]]], "expected": 9},
+      {"name": "zeros", "args": [[[0, 0], [0, 0]]], "expected": 0, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_maximal_square",
+    "summary": "Given an `m x n` binary matrix filled with `'0'` and `'1'`, find the largest square containing only `'1'`s and return its **area** (`side * side`).",
+    "examples": ["[['1','0','1','0','0'],['1','0','1','1','1'],['1','1','1','1','1'],['1','0','0','1','0']] -> 4"],
+    "constraints": ["1 <= m, n <= 300"],
+    "entrypoint": "maximal_square",
+    "adapter": "function",
+    "starter_code": "def maximal_square(matrix: list[list[str]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[["1", "0", "1", "0", "0"], ["1", "0", "1", "1", "1"], ["1", "1", "1", "1", "1"], ["1", "0", "0", "1", "0"]]], "expected": 4},
+      {"name": "single_one", "args": [[["0", "1"], ["1", "0"]]], "expected": 1},
+      {"name": "all_zero", "args": [[["0"]]], "expected": 0},
+      {"name": "3x3_ones", "args": [[["1", "1", "1"], ["1", "1", "1"], ["1", "1", "1"]]], "expected": 9, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_dungeon_game",
+    "summary": "A knight starts at top-left `(0, 0)` and moves right or down to rescue the princess at bottom-right. Each cell changes health by `dungeon[r][c]` (negative = damage, positive = orb). Health must stay **at least 1** at every cell. Return the minimum initial health needed.",
+    "examples": ["[[-2,-3,3],[-5,-10,1],[10,30,-5]] -> 7"],
+    "constraints": ["1 <= m, n <= 200", "-1000 <= dungeon[r][c] <= 1000"],
+    "entrypoint": "calculate_minimum_hp",
+    "adapter": "function",
+    "starter_code": "def calculate_minimum_hp(dungeon: list[list[int]]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[[-2, -3, 3], [-5, -10, 1], [10, 30, -5]]], "expected": 7},
+      {"name": "single_zero", "args": [[[0]]], "expected": 1},
+      {"name": "single_damage", "args": [[[-5]]], "expected": 6},
+      {"name": "orb_after_damage", "args": [[[-3, 5]]], "expected": 4, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_longest_common_subsequence",
+    "summary": "Given two strings `text1` and `text2`, return the length of their longest common subsequence (characters in relative order, not necessarily contiguous).",
+    "examples": ["text1 = 'abcde', text2 = 'ace' -> 3", "text1 = 'abc', text2 = 'def' -> 0"],
+    "constraints": ["1 <= len(text1), len(text2) <= 1000"],
+    "entrypoint": "longest_common_subsequence",
+    "adapter": "function",
+    "starter_code": "def longest_common_subsequence(text1: str, text2: str) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": ["abcde", "ace"], "expected": 3},
+      {"name": "identical", "args": ["abc", "abc"], "expected": 3},
+      {"name": "disjoint", "args": ["abc", "def"], "expected": 0},
+      {"name": "interleaved", "args": ["oxcpqrsvwf", "shmtulqrypy"], "expected": 2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_edit_distance",
+    "summary": "Given two strings `word1` and `word2`, return the minimum number of operations (insert, delete, or replace one character) required to convert `word1` into `word2`.",
+    "examples": ["word1 = 'horse', word2 = 'ros' -> 3", "word1 = 'intention', word2 = 'execution' -> 5"],
+    "constraints": ["0 <= len(word1), len(word2) <= 500"],
+    "entrypoint": "min_distance",
+    "adapter": "function",
+    "starter_code": "def min_distance(word1: str, word2: str) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "horse_ros", "args": ["horse", "ros"], "expected": 3},
+      {"name": "intention_execution", "args": ["intention", "execution"], "expected": 5},
+      {"name": "empty_to_word", "args": ["", "abc"], "expected": 3},
+      {"name": "same", "args": ["abc", "abc"], "expected": 0, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_coin_change",
+    "summary": "Given integer coin denominations `coins` (unlimited supply of each) and a target `amount`, return the fewest number of coins needed to make `amount`, or `-1` if impossible.",
+    "examples": ["coins = [1,2,5], amount = 11 -> 3 (5+5+1)", "coins = [1,3,4], amount = 6 -> 2 (3+3)"],
+    "constraints": ["1 <= len(coins) <= 12", "0 <= amount <= 10^4"],
+    "entrypoint": "coin_change",
+    "adapter": "function",
+    "starter_code": "def coin_change(coins: list[int], amount: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [[1, 2, 5], 11], "expected": 3},
+      {"name": "impossible", "args": [[2], 3], "expected": -1},
+      {"name": "zero_amount", "args": [[1], 0], "expected": 0},
+      {"name": "anti_greedy", "args": [[1, 3, 4], 6], "expected": 2, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_partition_equal_subset_sum",
+    "summary": "Given a positive integer array `nums`, return `True` if you can partition the array into two subsets with equal sum, else `False`.",
+    "examples": ["nums = [1,5,11,5] -> True ([1,5,5] and [11])", "nums = [1,2,3,5] -> False"],
+    "constraints": ["1 <= len(nums) <= 200", "1 <= nums[i] <= 100"],
+    "entrypoint": "can_partition",
+    "adapter": "function",
+    "starter_code": "def can_partition(nums: list[int]) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "partitionable", "args": [[1, 5, 11, 5]], "expected": true},
+      {"name": "odd_sum", "args": [[1, 2, 3, 5]], "expected": false},
+      {"name": "even_unpartitionable", "args": [[1, 2, 5]], "expected": false},
+      {"name": "pair", "args": [[4, 4]], "expected": true, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_target_sum",
+    "summary": "Given a non-negative integer array `nums` and an integer `target`, assign either `'+'` or `'-'` before every element in `nums`. Return the number of distinct expressions that evaluate to `target`.",
+    "examples": ["nums = [1,1,1,1,1], target = 3 -> 5"],
+    "constraints": ["1 <= len(nums) <= 20", "0 <= sum(nums) <= 1000"],
+    "entrypoint": "find_target_sum_ways",
+    "adapter": "function",
+    "starter_code": "def find_target_sum_ways(nums: list[int], target: int) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "five_ones", "args": [[1, 1, 1, 1, 1], 3], "expected": 5},
+      {"name": "single", "args": [[1], 1], "expected": 1},
+      {"name": "zeros_double", "args": [[0, 0, 1], 1], "expected": 4},
+      {"name": "impossible", "args": [[1, 2], 10], "expected": 0, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_coin_change_2",
+    "summary": "Given coin denominations `coins` (unlimited supply) and a target `amount`, return the number of **combinations** (order doesn't matter) that make up `amount`.",
+    "examples": ["amount = 5, coins = [1,2,5] -> 4"],
+    "constraints": ["1 <= len(coins) <= 300", "0 <= amount <= 5000"],
+    "entrypoint": "change",
+    "adapter": "function",
+    "starter_code": "def change(amount: int, coins: list[int]) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "classic", "args": [5, [1, 2, 5]], "expected": 4},
+      {"name": "impossible", "args": [3, [2]], "expected": 0},
+      {"name": "zero_amount", "args": [0, [1, 2]], "expected": 1},
+      {"name": "exact_coin", "args": [10, [10]], "expected": 1, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_house_robber_iii",
+    "summary": "Houses form a **binary tree** (`TreeNode(val, left, right)`). Robbing two directly linked parent-child nodes triggers the alarm. Return the maximum amount you can rob.",
+    "examples": ["root = [3,2,3,null,3,null,1] -> 7 (3+3+1)"],
+    "constraints": ["1 <= nodes <= 10^4", "0 <= val <= 10^4"],
+    "entrypoint": "rob",
+    "adapter": "tree_function",
+    "starter_code": "# TreeNode(val=0, left=None, right=None) is provided at runtime.\ndef rob(root) -> int:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "root_plus_leaves", "args": [[3, 2, 3, null, 3, null, 1]], "expected": 7},
+      {"name": "children_win", "args": [[3, 4, 5, 1, 3, null, 1]], "expected": 9},
+      {"name": "single", "args": [[5]], "expected": 5},
+      {"name": "skip_two_levels", "args": [[4, 1, null, 2, null, 3]], "expected": 7, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_longest_palindromic_substring",
+    "summary": "Given a string `s`, return the longest palindromic substring in `s` (if multiple share the maximum length, return any one).",
+    "examples": ["s = 'babad' -> 'bab' or 'aba'", "s = 'cbbd' -> 'bb'"],
+    "constraints": ["1 <= len(s) <= 1000"],
+    "entrypoint": "longest_palindrome",
+    "adapter": "palindrome_len",
+    "starter_code": "def longest_palindrome(s: str) -> str:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "odd_center", "args": ["babad"], "expected": 3},
+      {"name": "even_center", "args": ["cbbd"], "expected": 2},
+      {"name": "single", "args": ["a"], "expected": 1},
+      {"name": "full_palindrome", "args": ["racecar"], "expected": 7, "hidden": true}
+    ]
+  },
+  {
+    "problem_id": "dynamic_programming_word_break",
+    "summary": "Given a string `s` and a dictionary `word_dict`, return `True` if `s` can be segmented into a sequence of one or more dictionary words (words may be reused).",
+    "examples": ["s = 'leetcode', word_dict = ['leet','code'] -> True"],
+    "constraints": ["1 <= len(s) <= 300", "1 <= len(word_dict) <= 1000"],
+    "entrypoint": "word_break",
+    "adapter": "function",
+    "starter_code": "def word_break(s: str, word_dict: list[str]) -> bool:\n    raise NotImplementedError\n",
+    "cases": [
+      {"name": "basic", "args": ["leetcode", ["leet", "code"]], "expected": true},
+      {"name": "reuse", "args": ["applepenapple", ["apple", "pen"]], "expected": true},
+      {"name": "impossible", "args": ["catsandog", ["cats", "dog", "sand", "and", "cat"]], "expected": false},
+      {"name": "overlap_backtrack", "args": ["aaaaaaa", ["aaaa", "aaa"]], "expected": true, "hidden": true}
+    ]
+  }
+]
