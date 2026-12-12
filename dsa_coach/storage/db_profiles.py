@@ -45,13 +45,13 @@ class ProfileMixin:
                     interview_date=row_data.get("interview_date"),
                 )
 
-        # Create new profile
+        # Create new profile (INSERT OR IGNORE prevents concurrent first-boot race)
         now = datetime.now()
         profile = UserProfile(id=user_id, created_at=now, last_active=now)
         async with self._write_guard():
             await self.conn.execute(
                 """
-                INSERT INTO user_profiles (id, name, quests_completed, created_at, last_active)
+                INSERT OR IGNORE INTO user_profiles (id, name, quests_completed, created_at, last_active)
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (

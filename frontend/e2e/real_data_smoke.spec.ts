@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+const nodeEnv = (
+  globalThis as { process?: { env?: Record<string, string | undefined> } }
+).process?.env;
+
 test.describe("Real Production DB Copy Smoke Test", () => {
   test.skip(
-    process.env.E2E_REAL_DATA !== "1",
+    nodeEnv?.E2E_REAL_DATA !== "1",
     "Opt-in via E2E_REAL_DATA=1 with E2E_SEED_DB pointing at a copy of coach.db"
   );
 
