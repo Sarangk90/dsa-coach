@@ -75,6 +75,7 @@ class SDKCoachAgent:
         self._dashboard_state: dict | None = None
         self._student_context: str | None = None
         self._has_friction: bool = False
+        self._latest_user_message: str = ""
         self._token_usage: TokenUsage | None = None
 
     async def initialize(self, *, session_id: str | None = None) -> None:
@@ -270,6 +271,7 @@ class SDKCoachAgent:
             blind_mode=self._is_blind_mode(),
             time_budget_mins=self._time_budget_mins(),
             has_friction=self._has_friction,
+            user_message=self._latest_user_message,
         )
 
     def get_system_prompt(self) -> list[dict]:
@@ -501,7 +503,20 @@ class SDKCoachAgent:
             data={"turn_id": resolved_turn_id, "session_id": session_id},
         )
 
+        self._latest_user_message = user_message
         self.workflow.increment_message_count()
+        # If this is the first user reply on a proactive greeting session, persist
+        # the Coach's instant opening as Turn 0 so the LLM sees what it offered.
+        if (
+            current_session is not None
+            and not self.session.get_messages_for_llm()
+            and isinstance((current_session.metadata or {}).get("opening_message"), str)
+            and current_session.metadata["opening_message"].strip()
+        ):
+            await self.session.add_assistant_message(
+                current_session.metadata["opening_message"],
+                turn_id=f"{resolved_turn_id}-opening",
+            )
         await self.session.add_user_message(user_message, turn_id=resolved_turn_id)
         await self._set_turn_status(resolved_turn_id, "in_progress")
 
@@ -613,6 +628,7 @@ class SDKCoachAgent:
                     )
                     all_tool_errors.extend(tool_errors)
 
+                    rep_logged: dict[str, Any] | None = None
                     for tc, raw_res in zip(
                         response.tool_calls, raw_results, strict=False
                     ):
@@ -634,14 +650,43 @@ class SDKCoachAgent:
                             yield AgentStreamEvent(
                                 type="visual_trace", data=raw_res.data
                             )
+                        if (
+                            tc.name in ("record_review", "complete_quest")
+                            and raw_res.success
+                            and isinstance(raw_res.data, dict)
+                        ):
+                            from ..curriculum import get_problem_name
 
-                    yield AgentStreamEvent(
-                        type="state_updated",
-                        data={
-                            "workflow_state": self._public_workflow_dict(),
-                            "tools": [tc.name for tc in response.tool_calls],
-                        },
-                    )
+                            rqid = str(
+                                raw_res.data.get("quest_id")
+                                or tc.arguments.get("quest_id")
+                                or ""
+                            )
+                            rep_logged = {
+                                "kind": "review"
+                                if tc.name == "record_review"
+                                else "solve",
+                                "quest_id": rqid,
+                                "title": str(
+                                    raw_res.data.get("title") or get_problem_name(rqid)
+                                ),
+                                "next_review_date": raw_res.data.get(
+                                    "next_review_date"
+                                ),
+                                "memory_summary": raw_res.data.get("memory_summary")
+                                or "",
+                                "pattern_progress": raw_res.data.get(
+                                    "pattern_progress"
+                                ),
+                            }
+
+                    state_payload: dict[str, Any] = {
+                        "workflow_state": self._public_workflow_dict(),
+                        "tools": [tc.name for tc in response.tool_calls],
+                    }
+                    if rep_logged is not None:
+                        state_payload["rep_logged"] = rep_logged
+                    yield AgentStreamEvent(type="state_updated", data=state_payload)
 
                     assistant_content: list[dict[str, Any]] = []
                     if response.thinking and response.thinking_signature:
@@ -934,12 +979,112 @@ class SDKCoachAgent:
 
         return " ".join(greeting_parts)
 
+    @staticmethod
+    def _format_title_list(titles: list[str]) -> str:
+        if not titles:
+            return ""
+        bolded = [f"**{t}**" for t in titles]
+        if len(bolded) == 1:
+            return bolded[0]
+        if len(bolded) == 2:
+            return f"{bolded[0]} and {bolded[1]}"
+        return f"{', '.join(bolded[:-1])}, and {bolded[-1]}"
+
     async def get_daily_briefing(self) -> dict[str, Any]:
-        """Return a structured, zero-LLM-cost opening briefing for the browser UI."""
+        """Return a structured, zero-LLM-cost proactive opening briefing for the browser UI."""
+        from ..curriculum import get_problem_name
+        from ..services.dashboard_service import get_dashboard_summary
+
         await self._refresh_dashboard()
         data = self._dashboard_state or {}
         due_reviews = await self.db.get_due_reviews(self.user_id)
         greeting = await self.get_greeting()
+
+        dash_summary = await get_dashboard_summary(
+            self.db, user_id=self.user_id, source="fast_track", daily_cap=3
+        )
+        review_plan = dash_summary.get("smart_review_plan") or {
+            "mode": "fresh_ahead",
+            "items": [],
+        }
+        days_away = dash_summary.get("stats", {}).get("days_since_last_practice")
+        plan_items: list[dict[str, Any]] = list(review_plan.get("items") or [])
+        plan_titles = [str(it["title"]) for it in plan_items if it.get("title")]
+
+        # Detect unfinished quest from the most recent non-empty session (not yet solved).
+        unfinished_title: str | None = None
+        recent_sessions = await self.db.list_sessions(
+            self.user_id, limit=5, include_empty=False
+        )
+        for rs in recent_sessions:
+            q = rs.get("current_quest")
+            if q:
+                comp = await self.db.get_quest_completion(self.user_id, q)
+                if comp is None:
+                    unfinished_title = get_problem_name(q)
+                break
+
+        # Compose a warm, titles-only (no pattern names!) proactive Turn-1 Coach message.
+        plan_mode = review_plan.get("mode", "fresh_ahead")
+        if unfinished_title:
+            opening_message = (
+                f"Welcome back! Last time you were partway through **{unfinished_title}**. "
+                "Want to pick up where we left off"
+                + (
+                    f", or start with a quick blind recall on {self._format_title_list(plan_titles[:2])}?"
+                    if plan_titles
+                    else ", or work on something else today?"
+                )
+            )
+        elif plan_mode == "yesterday" and plan_titles:
+            when = review_plan.get("time_phrase") or "yesterday"
+            noun = "problem" if len(plan_titles) == 1 else "things"
+            opening_message = (
+                f"Welcome back! {when.capitalize()} we worked on {self._format_title_list(plan_titles)}. "
+                f"Want to do a quick blind recall on {'it' if len(plan_titles) == 1 else f'those {len(plan_titles)} {noun}'} "
+                f"starting with **{plan_titles[0]}**, or jump into something else?"
+            )
+        elif plan_mode == "rusty_pattern" and plan_titles:
+            gap_note = (
+                f"It's been {days_away} days, so a few patterns have gone rusty — completely normal, "
+                "relearning clicks back fast."
+                if isinstance(days_away, int) and days_away >= 7
+                else "A few patterns have gone rusty — totally normal, relearning clicks back fast."
+            )
+            opening_message = (
+                f"Welcome back! {gap_note} To reload one mental model cleanly without jumping around, "
+                f"here are {len(plan_titles)} related warm-ups: {self._format_title_list(plan_titles)}. "
+                f"Ready to start with **{plan_titles[0]}**, or want to pick another direction?"
+            )
+        elif plan_mode == "fading_interleaved" and plan_titles:
+            opening_message = (
+                f"Welcome back! {self._format_title_list(plan_titles)} "
+                f"{'is' if len(plan_titles) == 1 else 'are'} in the sweet spot to refresh before fading. "
+                f"Want to run a quick blind recall starting with **{plan_titles[0]}**, or build something new?"
+            )
+        else:
+            next_up = dash_summary.get("next_up")
+            if next_up and next_up.get("title"):
+                opening_message = (
+                    f"You're all caught up on reviews! Ready to work on **{next_up['title']}**, "
+                    "learn a pattern from scratch, or run a mock interview?"
+                )
+            else:
+                opening_message = (
+                    "Ready when you are! Tell me what you feel like doing — a quick blind review, "
+                    "learning a pattern deeply, or a timed mock interview."
+                )
+
+        # Persist opening_message in session metadata (only while session is empty) so
+        # the very first user reply automatically seeds it as Turn 0 for the LLM.
+        active = getattr(self.session, "session", None)
+        if active is not None and not self.session.get_messages_for_llm():
+            with contextlib.suppress(Exception):
+                updated = await self.db.update_session_metadata(
+                    active.id, {"opening_message": opening_message}
+                )
+                if updated is not None:
+                    active.metadata = updated.metadata
 
         blind_mode = bool(
             (
@@ -950,14 +1095,18 @@ class SDKCoachAgent:
         )
 
         suggested_actions: list[dict[str, Any]] = []
-        if due_reviews:
+        if plan_titles:
             suggested_actions.append(
                 {
                     "id": "daily_review",
-                    "label": f"Start Daily Review ({min(len(due_reviews), 4)} due)",
+                    "label": f"Review {plan_titles[0]}"
+                    if len(plan_titles) == 1
+                    else f"Start today's {len(plan_titles)}-item review",
                     "mode": SessionMode.REVIEWING.value,
+                    "quest_id": plan_items[0].get("quest_id"),
+                    "pattern_id": plan_items[0].get("pattern_id"),
                     "blind_mode": True,
-                    "prompt": "Let's start my daily spaced-repetition review in blind mode. Quiz me on the first due problem without naming the pattern.",
+                    "prompt": f"Let's start with {plan_titles[0]}.",
                 }
             )
 
@@ -990,35 +1139,26 @@ class SDKCoachAgent:
                         None if blind_mode else raw_current_quest.get("pattern_id")
                     ),
                     "blind_mode": blind_mode,
-                    "prompt": f"Let's continue working on {raw_current_quest['title']}. Ask me a Socratic check-in question about my current approach.",
+                    "prompt": f"Let's continue working on {raw_current_quest['title']}.",
                 }
             )
-
-        weak_patterns = data.get("weak_patterns") or []
-        if weak_patterns:
-            weak = weak_patterns[0]
-            suggested_actions.append(
-                {
-                    "id": "learn_pattern",
-                    "label": f"Learn {weak['pattern_name']}",
-                    "mode": SessionMode.LEARNING.value,
-                    "pattern_id": weak.get("pattern_id"),
-                    "prompt": f"Teach me the {weak['pattern_name']} pattern from first principles using Socratic questions.",
-                }
-            )
-
-        suggested_actions.append(
-            {
-                "id": "pattern_drill",
-                "label": "3-min Pattern Drill",
-                "mode": SessionMode.REVIEWING.value,
-                "blind_mode": True,
-                "prompt": "Give me a quick 3-minute blind pattern recognition drill with a short problem scenario and ask me to identify the pattern and constraint signal.",
-            }
-        )
 
         return {
             "greeting": greeting,
+            "opening_message": opening_message,
+            "review_plan": {
+                "mode": plan_mode,
+                "time_phrase": review_plan.get("time_phrase"),
+                "items": [
+                    {
+                        "quest_id": it.get("quest_id"),
+                        "title": it.get("title"),
+                        "difficulty": it.get("difficulty"),
+                        "memory_state": it.get("memory_state"),
+                    }
+                    for it in plan_items
+                ],
+            },
             "due_reviews_count": len(due_reviews),
             "current_quest": current_quest_out,
             "current_pattern": None
@@ -1026,7 +1166,7 @@ class SDKCoachAgent:
             else self.workflow.state.current_pattern,
             "mode": self.workflow.state.mode.value,
             "blind_mode": blind_mode,
-            "suggested_actions": suggested_actions[:4],
+            "suggested_actions": suggested_actions[:2],
         }
 
     @property

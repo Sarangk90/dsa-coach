@@ -41,15 +41,45 @@ def load_skill(name: str) -> str:
     return (SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8").strip()
 
 
+_QUICK_INTENT_MARKERS: tuple[str, ...] = (
+    "quick",
+    "fast",
+    "short",
+    "brief",
+    "5 min",
+    "10 min",
+    "15 min",
+    "5m",
+    "10m",
+    "15m",
+    "before standup",
+    "between meetings",
+    "sprint",
+)
+
+_MOCK_INTENT_MARKERS: tuple[str, ...] = (
+    "mock interview",
+    "mock me",
+    "simulate interview",
+    "45m mock",
+    "45-min mock",
+    "45 min mock",
+)
+
+
 def select_skills(
     *,
     mode: SessionMode = SessionMode.GREETING,
     blind_mode: bool = False,
     time_budget_mins: int | None = None,
     has_friction: bool = False,
+    user_message: str = "",
 ) -> list[str]:
     """Deterministically select the minimal set of active coaching skills for a turn."""
     selected: list[str] = []
+    low_msg = (user_message or "").lower()
+    wants_mock = any(m in low_msg for m in _MOCK_INTENT_MARKERS)
+    wants_quick = any(m in low_msg for m in _QUICK_INTENT_MARKERS)
 
     if mode == SessionMode.LEARNING:
         selected.append("learn_pattern")
@@ -60,18 +90,18 @@ def select_skills(
             selected.append("blind_review")
         else:
             selected.append("guided_practice")
-        if time_budget_mins is None or time_budget_mins > 20:
+        if (time_budget_mins is None or time_budget_mins > 20) and not wants_quick:
             selected.append("code_review")
-    elif mode == SessionMode.SIMULATING:
+    elif mode == SessionMode.SIMULATING or wants_mock:
         selected.extend(["mock_interview", "code_review"])
     else:
         selected.append("guided_practice")
 
-    if time_budget_mins is not None and time_budget_mins <= 20:
+    if (time_budget_mins is not None and time_budget_mins <= 20) or wants_quick:
         selected.append("sprint_15m")
 
     # Never inject recovery coddling into a strict mock interview.
-    if has_friction and mode != SessionMode.SIMULATING:
+    if has_friction and mode != SessionMode.SIMULATING and not wants_mock:
         selected.append("stuck_recovery")
 
     # Deduplicate while preserving order.
