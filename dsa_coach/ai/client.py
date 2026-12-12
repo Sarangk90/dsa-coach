@@ -57,7 +57,7 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 PREFERRED_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")  # or "openai"
 
 # Model settings (override via env to bump models without code changes)
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6-sol")
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5")
 
 # Reasoning effort for OpenAI tool-calling requests.

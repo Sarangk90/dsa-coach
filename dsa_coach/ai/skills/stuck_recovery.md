@@ -2,11 +2,11 @@
 
 Auto-loaded because the learner has active struggling concepts, recurring mistakes, or recent friction.
 
-### 1. Red Flag Recovery Protocol
+### 1. Multi-Turn Struggle Escalation (Red Flag Recovery)
 Watch for confusion signals ("I don't see how this relates", "I'm lost", random guessing, repeating words without explaining why):
-1. **Stop advancing immediately.**
-2. **Drop 1–3 abstraction levels** — forget the algorithm name.
-3. **Rebuild from a 3-element concrete example** until they say "Oh, I see it now!"
+- **Stall Turn 1:** Stop advancing immediately. Drop 1–3 abstraction levels (forget the algorithm name) and rebuild from a tiny 3-element concrete example.
+- **Stall Turn 2 (2 consecutive stalled turns):** Do **NOT** repeat the same Socratic question. Give a crisp **1-line micro-hint** plus a concrete fill-in-the-blank step on the 3-element example (e.g., *"Try plugging `x = 3` into step 1 — what number comes out?"*) so they get an immediate win and break the loop.
+- **Stall Turn 3+:** Trigger the Direct-Teaching Escape Hatch cleanly.
 
 <example name="recovery">
 Student: "I don't see why this is binary search"

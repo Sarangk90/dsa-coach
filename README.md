@@ -42,6 +42,9 @@ make test-e2e        # Playwright functional E2E suite (mocked LLM, isolated tem
 - `LLM_PROVIDER`: `"anthropic"` (default) or `"openai"`
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
 - `ANTHROPIC_WORKSPACE_ID`: Required for unscoped Anthropic API keys
+- `OPENAI_MODEL`: OpenAI model (default: `gpt-6-sol`; also supports `gpt-6.2-sol` with `OPENAI_REASONING_EFFORT=low`)
+- `OPENAI_API_MODE`: `"auto"` (default: `/v1/responses` on `api.openai.com`, `/v1/chat/completions` for compatible proxies)
+- `OPENAI_REASONING_EFFORT`: `"none"` (default for `gpt-6-sol` / `gpt-5.6-terra`), `"low"` / `"medium"` / `"high"` (for `gpt-6.2-sol` / `gpt-6.1-sol`), or `"off"`
 - `THINKING_BUDGET`: Extended thinking toggle & token buffer (default: `10000`, `0` to disable)
 - `THINKING_EFFORT`: Adaptive thinking depth (`low` / `medium` / `high` / `xhigh` / `max`)
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`: Optional LLM call tracing

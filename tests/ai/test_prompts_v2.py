@@ -51,3 +51,26 @@ def test_skill_library_preserves_every_named_protocol_and_example():
     assert "forget the algorithm name" in load_skill("stuck_recovery").lower()
     assert "Even better if" in load_skill("code_review")
     assert "15-minute" in load_skill("sprint_15m").lower()
+
+
+def test_behavioral_contracts_from_eval_findings():
+    """Guard the first-principles coaching contracts uncovered by live evals."""
+    core_low = load_core_prompt().lower()
+    assert "get_dashboard" in core_low and "already" in core_low
+
+    sprint_low = load_skill("sprint_15m").lower()
+    assert "do not stall" in sprint_low or "immediately" in sprint_low
+    assert "1-sentence takeaway" in sprint_low
+
+    review_low = load_skill("code_review").lower()
+    assert "record_learning" in review_low
+    assert "mistake" in review_low
+
+    blind_low = load_skill("blind_review").lower()
+    learn_low = load_skill("learn_pattern").lower()
+    assert "contrastive" in blind_low
+    assert "contrastive" in learn_low or "anti-pattern" in learn_low
+
+    stuck_low = load_skill("stuck_recovery").lower()
+    assert "turn 2" in stuck_low or "2 consecutive" in stuck_low
+    assert "micro-hint" in stuck_low
