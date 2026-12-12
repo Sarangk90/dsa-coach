@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { isValidElement, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChevronRight, Wrench } from "lucide-react";
+import { MessageVisualization } from "./MessageVisualizations";
 
 interface MessageTurnProps {
   role: "user" | "assistant";
@@ -96,7 +97,41 @@ export function MessageTurn({
       {/* Main coach prose */}
       {content ? (
         <div className="coach-prose">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              code({ className, children, ...props }) {
+                const language = className?.replace("language-", "");
+                if (language === "mermaid" || language === "dsviz") {
+                  return (
+                    <div data-coach-visualization="true">
+                      <MessageVisualization
+                        language={language}
+                        source={String(children).replace(/\n$/, "")}
+                        isStreaming={isStreaming}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <code className={className} {...props}>
+                    {children}
+                  </code>
+                );
+              },
+              pre({ children }) {
+                if (
+                  isValidElement<{ "data-coach-visualization"?: string }>(children) &&
+                  children.props["data-coach-visualization"]
+                ) {
+                  return children;
+                }
+                return <pre>{children}</pre>;
+              },
+            }}
+          >
+            {content}
+          </ReactMarkdown>
         </div>
       ) : isStreaming ? (
         <div

@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..ai.client import PREFERRED_PROVIDER, LLMConfig, LLMResponse, TokenUsage
@@ -60,12 +61,14 @@ class SDKCoachAgent:
         max_tool_iterations: int = 5,
         allow_browser: bool = True,
         enable_mcp: bool = True,
+        solutions_dir: Path | None = None,
     ):
         self.db = db
         self.user_id = user_id
         self.max_tool_iterations = max_tool_iterations
         self.allow_browser = allow_browser
         self.enable_mcp = enable_mcp
+        self.solutions_dir = solutions_dir
 
         self.tools = ToolRegistry()
         self.session = SessionManager(db, user_id)
@@ -174,6 +177,21 @@ class SDKCoachAgent:
     async def refresh_student_context(self) -> None:
         """Refresh the comprehensive student context for system prompt."""
         await self._refresh_student_context()
+
+    def _is_blind_mode(self) -> bool:
+        """Return True when the active session or workflow state has Blind Mode enabled."""
+        active = getattr(self.session, "session", None)
+        return bool(
+            (active and (active.metadata or {}).get("blind_mode"))
+            or self.workflow.state.metadata.get("blind_mode")
+        )
+
+    def _public_workflow_dict(self) -> dict[str, Any]:
+        """Serialize workflow state for external events, masking pattern in Blind Mode."""
+        wf = dict(self.workflow.state.to_dict())
+        if self._is_blind_mode():
+            wf["current_pattern"] = None
+        return wf
 
     def _active_session_id(self) -> str | None:
         """Return the active session ID if a session is loaded."""
@@ -476,6 +494,7 @@ class SDKCoachAgent:
         tool_calls_made: list[dict[str, Any]] = []
         all_tool_errors: list[dict[str, Any]] = []
         accumulated_text = ""
+        turn_text_parts: list[str] = []
 
         async def _persist_cancelled() -> None:
             if accumulated_text.strip():
@@ -499,6 +518,7 @@ class SDKCoachAgent:
 
                 while True:
                     iteration_text = ""
+                    inserted_separator = False
                     response: LLMResponse | None = None
 
                     async for chunk in stream_ai_response_with_tools(
@@ -515,6 +535,16 @@ class SDKCoachAgent:
                                 type="thinking_delta", data={"text": chunk.text}
                             )
                         elif chunk.type == "text_delta":
+                            if (
+                                not inserted_separator
+                                and turn_text_parts
+                                and chunk.text
+                            ):
+                                inserted_separator = True
+                                accumulated_text += "\n\n"
+                                yield AgentStreamEvent(
+                                    type="text_delta", data={"text": "\n\n"}
+                                )
                             iteration_text += chunk.text
                             accumulated_text += chunk.text
                             yield AgentStreamEvent(
@@ -532,6 +562,10 @@ class SDKCoachAgent:
                     final_response = response
                     if self._token_usage:
                         self._token_usage.set_from_response(response)
+
+                    iter_content = (response.content or iteration_text).strip()
+                    if iter_content:
+                        turn_text_parts.append(iter_content)
 
                     if (
                         not response.has_tool_calls
@@ -553,6 +587,9 @@ class SDKCoachAgent:
                     ) = await self._execute_tool_calls_with_hooks_detailed(
                         response.tool_calls, turn_id=resolved_turn_id
                     )
+                    # Refresh student context immediately so subsequent tool iterations see mutations.
+                    await self._refresh_student_context()
+
                     tool_calls_made.extend(
                         [
                             {"id": tc.id, "name": tc.name, "args": tc.arguments}
@@ -586,7 +623,7 @@ class SDKCoachAgent:
                     yield AgentStreamEvent(
                         type="state_updated",
                         data={
-                            "workflow_state": self.workflow.state.to_dict(),
+                            "workflow_state": self._public_workflow_dict(),
                             "tools": [tc.name for tc in response.tool_calls],
                         },
                     )
@@ -621,7 +658,7 @@ class SDKCoachAgent:
                         }
                     )
 
-                final_text = (final_response.content if final_response else "") or ""
+                final_text = "\n\n".join(turn_text_parts)
                 if not final_text and tool_calls_made:
                     final_text = (
                         "I've updated your progress. What would you like to do next?"
@@ -652,7 +689,7 @@ class SDKCoachAgent:
                         "tool_calls_made": tool_calls_made,
                         "tool_errors": all_tool_errors,
                         "state_updated": bool(tool_calls_made),
-                        "workflow_state": self.workflow.state.to_dict(),
+                        "workflow_state": self._public_workflow_dict(),
                         "token_usage": {
                             "input_tokens": self._token_usage.input_tokens,
                             "output_tokens": self._token_usage.output_tokens,
@@ -767,6 +804,8 @@ class SDKCoachAgent:
                 "user_id": self.user_id,
                 "session_id": self._active_session_id(),
                 "allow_browser": self.allow_browser,
+                "solutions_dir": self.solutions_dir,
+                "blind_mode": self._is_blind_mode(),
             }
 
             try:

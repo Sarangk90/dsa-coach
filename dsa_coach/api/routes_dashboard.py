@@ -69,7 +69,7 @@ async def practice_matrix(
     request: Request,
     source: str = Query(default="fast_track"),
     window_days: int = Query(default=21, ge=7, le=90),
-    future_days: int = Query(default=7, ge=1, le=30),
+    future_days: int | None = Query(default=None, ge=1, le=30),
 ) -> dict:
     st = _state(request)
     return await get_practice_matrix_async(

@@ -189,6 +189,9 @@ The coach works without AI, but for the best experience:
    LLM_PROVIDER=anthropic
    ANTHROPIC_API_KEY=sk-ant-your-key-here
    ```
+   If your Anthropic API key is not scoped to a workspace, also set
+   `ANTHROPIC_WORKSPACE_ID` to the ID of the workspace to use. Restart the
+   coach after changing `.env`. Alternatively, use a workspace-scoped key.
 3. The agent will now provide:
    - Intelligent hints based on your history
    - Code reviews with actionable feedback

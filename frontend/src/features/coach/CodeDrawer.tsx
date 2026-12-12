@@ -73,52 +73,23 @@ export function CodeDrawer({
   const etagRef = useRef("");
   const questIdRef = useRef<string | null>(questId);
   const blindModeRef = useRef(blindMode);
+  const loadedQuestIdRef = useRef<string | null>(null);
+  const loadedBlindModeRef = useRef(blindMode);
   const savingRef = useRef(false);
   const pendingCodeRef = useRef<string | null>(null);
+  const dirtyCodeRef = useRef<string | null>(null);
 
   questIdRef.current = questId;
   blindModeRef.current = blindMode;
 
-  useEffect(() => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    pendingCodeRef.current = null;
-
-    if (!open || !questId) return;
-    let cancelled = false;
-    setLoading(true);
-    setSolution(null);
-    setRunResult(null);
-    setConflictDisk(null);
-    api
-      .getSolution(questId, blindMode)
-      .then((res) => {
-        if (cancelled) return;
-        setSolution(res);
-        setCode(res.content);
-        etagRef.current = res.etag;
-        setSaveState("idle");
-      })
-      .catch((err: Error) => {
-        if (!cancelled) onNotify(err.message, "error");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      pendingCodeRef.current = null;
-    };
-  }, [open, questId, blindMode]);
-
-  const persistCode = async (nextCode: string, explicitEtag?: string) => {
-    const targetQuestId = questIdRef.current;
+  const persistCode = async (
+    nextCode: string,
+    explicitEtag?: string,
+    overrideQuestId?: string,
+    overrideBlindMode?: boolean
+  ) => {
+    const targetQuestId = overrideQuestId ?? questIdRef.current;
+    const targetBlind = overrideBlindMode ?? blindModeRef.current;
     const activeEtag = explicitEtag ?? etagRef.current;
     if (!targetQuestId || !activeEtag) return;
 
@@ -134,10 +105,13 @@ export function CodeDrawer({
         targetQuestId,
         nextCode,
         activeEtag,
-        blindModeRef.current
+        targetBlind
       );
       if (questIdRef.current !== targetQuestId) return;
       etagRef.current = saved.etag;
+      if (dirtyCodeRef.current === nextCode) {
+        dirtyCodeRef.current = null;
+      }
       setSaveState("saved");
       setConflictDisk(null);
     } catch (err) {
@@ -146,6 +120,7 @@ export function CodeDrawer({
         setSaveState("conflict");
         setConflictDisk({ etag: err.etag, content: err.content });
         pendingCodeRef.current = null;
+        dirtyCodeRef.current = null;
       } else if (err instanceof Error) {
         setSaveState("idle");
         onNotify(err.message, "error");
@@ -160,8 +135,71 @@ export function CodeDrawer({
     }
   };
 
+  useEffect(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    const prevQuestId = loadedQuestIdRef.current;
+    const prevBlindMode = loadedBlindModeRef.current;
+    const unsaved = dirtyCodeRef.current;
+
+    if (!open || !questId) {
+      if (unsaved !== null && prevQuestId && etagRef.current) {
+        dirtyCodeRef.current = null;
+        void persistCode(unsaved, etagRef.current, prevQuestId, prevBlindMode);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setConflictDisk(null);
+
+    const loadSolution = async () => {
+      try {
+        // Flush any debounced edits before reloading (e.g. toggling Blind Mode or switching quests).
+        if (unsaved !== null && prevQuestId && etagRef.current) {
+          dirtyCodeRef.current = null;
+          await persistCode(unsaved, etagRef.current, prevQuestId, prevBlindMode);
+          if (cancelled) return;
+        }
+        if (prevQuestId !== questId) {
+          setSolution(null);
+          setRunResult(null);
+        }
+        const res = await api.getSolution(questId, blindMode);
+        if (cancelled) return;
+        loadedQuestIdRef.current = questId;
+        loadedBlindModeRef.current = blindMode;
+        setSolution(res);
+        setCode(res.content);
+        etagRef.current = res.etag;
+        setSaveState("idle");
+      } catch (err) {
+        if (!cancelled) {
+          onNotify(err instanceof Error ? err.message : "Failed to load solution", "error");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void loadSolution();
+
+    return () => {
+      cancelled = true;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [open, questId, blindMode]);
+
   const handleCodeChange = (nextCode: string) => {
     setCode(nextCode);
+    dirtyCodeRef.current = nextCode;
     setSaveState("idle");
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {

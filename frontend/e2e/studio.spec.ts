@@ -43,10 +43,20 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     ).toBeVisible();
 
     // Workbench Trace drawer auto-opened with Array Trace
-    const traceDrawer = page.getByTestId("visual-trace-drawer");
+    const traceDrawer = page
+      .getByRole("complementary", { name: "Workbench drawer" })
+      .getByTestId("visual-trace-drawer");
     await expect(traceDrawer).toBeVisible();
     await expect(traceDrawer.getByText("Sliding Window Trace")).toBeVisible();
     await expect(traceDrawer.getByText("Step 1 / 2")).toBeVisible();
+
+    // Fenced dsviz and Mermaid blocks render directly in the conversational answer.
+    const inlineTrace = page.getByTestId("inline-dsviz");
+    await expect(inlineTrace.getByText("Inline pointer trace")).toBeVisible();
+    await expect(inlineTrace.getByText("Step 1 / 2")).toBeVisible();
+    await inlineTrace.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(inlineTrace.getByText("Move right pointer")).toBeVisible();
+    await expect(page.getByTestId("mermaid-diagram").locator("svg")).toBeVisible();
 
     // Enable Predict Next and advance -> must pause before revealing Step 2
     await traceDrawer.getByRole("button", { name: "Predict Next", exact: true }).click();
@@ -130,12 +140,16 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText(/5\/5 tests passed/i)).toBeVisible();
 
-    // 6. Toggle Blind Mode -> verify pattern prefix is masked and Reveal Pattern appears
+    // 6. Edit immediately then toggle Blind Mode within debounce window -> edits must NOT be lost!
+    await cmContent.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("\n# kept across blind toggle");
     await page.getByRole("button", { name: /^Blind$/i }).click();
     await expect(
       page.getByRole("button", { name: /Reveal Pattern/i })
     ).toBeVisible();
     await expect(page.getByText("solutions/two_sum.py")).toBeVisible();
+    await expect(editor).toContainText("# kept across blind toggle");
 
     // 7. Mark Solved (0 hints = Cold Verified) -> check Progress reflects Cold Verified!
     await page.getByRole("button", { name: "Mark Solved" }).click();

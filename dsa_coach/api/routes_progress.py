@@ -15,6 +15,7 @@ from dsa_coach.api.schemas import (
 )
 from dsa_coach.api.state import AppState
 from dsa_coach.curriculum import resolve_canonical_quest_id
+from dsa_coach.domain.review_scheduling import anchor_relative_interval
 from dsa_coach.services.progress_recorder import record_review_result, record_solve
 
 router = APIRouter(prefix="/api", tags=["progress"])
@@ -105,6 +106,7 @@ async def review_quest(
 async def reschedule_review(payload: RescheduleReviewRequest, request: Request) -> dict:
     st = _state(request)
     canonical = resolve_canonical_quest_id(payload.quest_id)
+    today = datetime.now().date()
     async with st.db.transaction():
         comp = await st.db.get_quest_completion(st.user_id, canonical)
         if comp is None:
@@ -112,11 +114,13 @@ async def reschedule_review(payload: RescheduleReviewRequest, request: Request) 
                 status_code=404,
                 detail=f"Quest has not been completed yet: {payload.quest_id}",
             )
-        comp.last_reviewed = datetime.now()
-        comp.next_review_in = payload.days_from_now
+        anchor = (comp.last_reviewed or comp.completed_at).date()
+        comp.next_review_in = anchor_relative_interval(
+            payload.days_from_now, anchor=anchor, today=today
+        )
         await st.db.upsert_quest_completion(comp)
 
-    next_date = (datetime.now() + timedelta(days=payload.days_from_now)).date()
+    next_date = today + timedelta(days=payload.days_from_now)
     return {
         "quest_id": canonical,
         "next_review_in_days": payload.days_from_now,

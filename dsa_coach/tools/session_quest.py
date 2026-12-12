@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import webbrowser
+from pathlib import Path
 
 from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
@@ -43,6 +44,7 @@ async def get_dashboard(
     db: Database,
     user_id: str = "default",
     session_id: str | None = None,
+    blind_mode: bool = False,
 ) -> ToolResult:
     """
     Comprehensive dashboard for session start.
@@ -59,6 +61,9 @@ async def get_dashboard(
 
     # Get session state
     session = await _resolve_session(db, user_id, session_id)
+    effective_blind = blind_mode or bool(
+        session and (session.metadata or {}).get("blind_mode", False)
+    )
     current_quest = None
     if session and session.current_quest:
         quest = _find_quest(session.current_quest)
@@ -66,14 +71,16 @@ async def get_dashboard(
             current_quest = {
                 "id": session.current_quest,
                 "title": quest.get("title", session.current_quest),
-                "pattern_id": quest.get("pattern", "unknown"),
-                "pattern_name": quest.get("pattern_name", "Unknown"),
+                "pattern_id": None if effective_blind else quest.get("pattern", "unknown"),
+                "pattern_name": None
+                if effective_blind
+                else quest.get("pattern_name", "Unknown"),
                 "difficulty": quest.get("difficulty", "medium"),
             }
 
     # Get weak patterns (sorted by progress, lowest first)
     all_progress = await db.get_all_pattern_progress(user_id)
-    weak_patterns = sorted(all_progress, key=lambda p: p.progress)[:5]
+    weak_patterns = [] if effective_blind else sorted(all_progress, key=lambda p: p.progress)[:5]
 
     # Get due reviews
     due_reviews = await db.get_due_reviews(user_id)
@@ -135,6 +142,8 @@ async def start_quest(
     user_id: str = "default",
     session_id: str | None = None,
     allow_browser: bool = True,
+    solutions_dir: Path | None = None,
+    blind_mode: bool = False,
 ) -> ToolResult:
     """
     Smart quest assignment.
@@ -208,12 +217,22 @@ async def start_quest(
             )
         quest_id = quest["id"]
 
-    # Update session with current quest
+    # Update session with current quest (preserving metadata via targeted focus update)
     session = await _resolve_session(db, user_id, session_id)
+    effective_blind = blind_mode or bool(
+        session and (session.metadata or {}).get("blind_mode", False)
+    )
     if session:
-        session.current_quest = quest_id
-        session.current_pattern = quest.get("pattern")
-        await db.update_session(session)
+        if hasattr(db, "update_session_focus"):
+            await db.update_session_focus(
+                session.id,
+                current_quest=quest_id,
+                current_pattern=quest.get("pattern"),
+            )
+        else:
+            session.current_quest = quest_id
+            session.current_pattern = quest.get("pattern")
+            await db.update_session(session)
     else:
         session = await db.create_session(
             user_id=user_id,
@@ -223,8 +242,9 @@ async def start_quest(
         )
 
     # Create solution file
+    target_solutions_dir = solutions_dir or _get_solutions_dir()
     solution_file, _ = ensure_quest_solution_file(
-        quest, quest_id, solutions_dir=_get_solutions_dir()
+        quest, quest_id, solutions_dir=target_solutions_dir
     )
 
     # Open in browser if requested and runtime is interactive (not headless/web backend)
@@ -239,10 +259,14 @@ async def start_quest(
             "quest_id": quest_id,
             "title": quest.get("title", quest_id),
             "difficulty": quest.get("difficulty", "medium"),
-            "pattern_id": quest.get("pattern", "unknown"),
-            "pattern_name": quest.get("pattern_name", "Unknown"),
+            "pattern_id": None if effective_blind else quest.get("pattern", "unknown"),
+            "pattern_name": None
+            if effective_blind
+            else quest.get("pattern_name", "Unknown"),
             "link": quest.get("link", ""),
-            "solution_file": str(solution_file),
+            "solution_file": (
+                f"solutions/{quest_id}.py" if effective_blind else str(solution_file)
+            ),
             "hints_available": list(quest.get("hints", {}).keys()),
         },
         message=f"Quest assigned: {quest.get('title', quest_id)}",
@@ -323,8 +347,11 @@ async def complete_quest(
             f"original_completion={outcome.completed_at.isoformat()}"
         )
         # Clear current quest since they're "done" with it
-        session.current_quest = None
-        await db.update_session(session)
+        if hasattr(db, "update_session_focus"):
+            await db.update_session_focus(session.id, current_quest=None)
+        else:
+            session.current_quest = None
+            await db.update_session(session)
 
         return ToolResult(
             success=True,  # Not an error, just already done
@@ -339,9 +366,12 @@ async def complete_quest(
             "No changes made to progress.",
         )
 
-    # Clear current quest
-    session.current_quest = None
-    await db.update_session(session)
+    # Clear current quest without clobbering metadata
+    if hasattr(db, "update_session_focus"):
+        await db.update_session_focus(session.id, current_quest=None)
+    else:
+        session.current_quest = None
+        await db.update_session(session)
 
     # ============================================
     # HOOK 1: Log Session Activity (ALWAYS - the write itself happens inside

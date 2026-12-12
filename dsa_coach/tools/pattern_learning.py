@@ -46,6 +46,8 @@ async def list_patterns(
     """
     data = get_curriculum_data()
     curriculum = data.get("curriculum", {}).get(mode, [])
+    all_progress = await db.get_all_pattern_progress(user_id)
+    progress_by_id = {p.pattern_id: p for p in all_progress}
 
     result = []
     for pattern_data in curriculum:
@@ -53,7 +55,7 @@ async def list_patterns(
         if not pattern_id:
             continue
 
-        progress = await db.get_pattern_progress(user_id, pattern_id)
+        progress = progress_by_id.get(pattern_id)
         all_quests = _get_all_quests_for_pattern(pattern_id, mode)
 
         result.append(

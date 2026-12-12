@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from ..curriculum import get_pattern_name, get_problem_name
@@ -248,6 +249,8 @@ async def manage_solution(
     db: Database,
     action: Literal["create", "read", "list", "template"],
     quest_id: str | None = None,
+    solutions_dir: Path | None = None,
+    blind_mode: bool = False,
 ) -> ToolResult:
     """
     Unified solution file management.
@@ -256,10 +259,10 @@ async def manage_solution(
     :param quest_id: Quest ID (required for create/read/template)
     :return: Action result
     """
-    solutions_dir = _get_solutions_dir()
+    target_dir = solutions_dir or _get_solutions_dir()
 
     if action == "list":
-        if not solutions_dir.exists():
+        if not target_dir.exists():
             return ToolResult(
                 success=True,
                 data=[],
@@ -267,7 +270,7 @@ async def manage_solution(
             )
 
         files = []
-        for solution_file in sorted(solutions_dir.glob("**/*.py")):
+        for solution_file in sorted(target_dir.glob("**/*.py")):
             if solution_file.is_file():
                 q_id = solution_file.stem
                 parent_dir = solution_file.parent.name
@@ -276,8 +279,10 @@ async def manage_solution(
                 files.append(
                     {
                         "quest_id": q_id,
-                        "category": parent_dir,
-                        "path": str(solution_file),
+                        "category": None if blind_mode else parent_dir,
+                        "path": f"solutions/{q_id}.py"
+                        if blind_mode
+                        else str(solution_file),
                         "lines": len(content.split("\n")),
                         "size_bytes": len(content.encode("utf-8")),
                     }
@@ -313,17 +318,17 @@ async def manage_solution(
             data={
                 "quest_id": quest_id,
                 "title": quest.get("title", quest_id),
-                "pattern": quest.get("pattern", "unknown"),
+                "pattern": None if blind_mode else quest.get("pattern", "unknown"),
                 "template": template,
             },
         )
 
     pattern = quest.get("pattern", "unknown")
-    solution_file = solutions_dir / pattern / f"{quest_id}.py"
+    solution_file = target_dir / pattern / f"{quest_id}.py"
 
     # Fallback search for read
     if action == "read" and not solution_file.exists():
-        found = list(solutions_dir.glob(f"**/{quest_id}.py"))
+        found = list(target_dir.glob(f"**/{quest_id}.py"))
         if found:
             solution_file = found[0]
 
@@ -335,10 +340,18 @@ async def manage_solution(
             )
 
         content = solution_file.read_text()
+        if blind_mode:
+            content = "".join(
+                line
+                for line in content.splitlines(keepends=True)
+                if not line.lstrip().startswith("Pattern:")
+            )
         return ToolResult(
             success=True,
             data={
-                "path": str(solution_file),
+                "path": f"solutions/{quest_id}.py"
+                if blind_mode
+                else str(solution_file),
                 "content": content,
                 "lines": len(content.split("\n")),
                 "size_bytes": len(content.encode("utf-8")),
@@ -347,17 +360,20 @@ async def manage_solution(
 
     if action == "create":
         solution_file, existed = ensure_quest_solution_file(
-            quest, quest_id, solutions_dir=solutions_dir
+            quest, quest_id, solutions_dir=target_dir
+        )
+        display_path = (
+            f"solutions/{quest_id}.py" if blind_mode else str(solution_file)
         )
         msg = (
-            f"Solution file already exists: {solution_file}"
+            f"Solution file already exists: {display_path}"
             if existed
-            else f"Created solution file: {solution_file}"
+            else f"Created solution file: {display_path}"
         )
         return ToolResult(
             success=True,
             data={
-                "path": str(solution_file),
+                "path": display_path,
                 "existed": existed,
             },
             message=msg,
@@ -378,6 +394,7 @@ async def review_code(
     db: Database,
     code: str,
     quest_id: str,
+    blind_mode: bool = False,
 ) -> ToolResult:
     """
     Get context for code review.
@@ -400,7 +417,7 @@ async def review_code(
         data={
             "quest_id": quest_id,
             "title": quest.get("title", quest_id),
-            "pattern": quest.get("pattern", "unknown"),
+            "pattern": None if blind_mode else quest.get("pattern", "unknown"),
             "difficulty": quest.get("difficulty", "medium"),
             "code_to_review": code,
             "review_aspects": [
@@ -411,7 +428,7 @@ async def review_code(
                 "Code Style: Readability, naming, structure",
                 "Pattern Usage: Does it properly use the intended pattern?",
             ],
-            "hints": quest.get("hints", {}),
+            "hints": {} if blind_mode else quest.get("hints", {}),
         },
         message="Ready for code review. Use the context to provide feedback.",
     )

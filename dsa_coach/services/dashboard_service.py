@@ -643,7 +643,7 @@ async def get_practice_matrix_async(
     user_id: str = "default",
     source: str | None = "fast_track",
     window_days: int = 21,
-    future_days: int = 7,
+    future_days: int | None = None,
 ) -> dict[str, Any]:
     """Async practice matrix builder for the browser Progress -> Matrix view."""
     norm_source = _normalize_source(source)
@@ -663,13 +663,16 @@ async def get_practice_matrix_async(
             events_by_quest[ev.quest_id].append(ev)
 
     today = date.today()
-    if interview_date:
-        with contextlib.suppress(ValueError):
-            future_days = min(
-                30, max(7, (date.fromisoformat(interview_date) - today).days)
-            )
+    resolved_future_days = future_days
+    if resolved_future_days is None:
+        resolved_future_days = 7
+        if interview_date:
+            with contextlib.suppress(ValueError):
+                resolved_future_days = min(
+                    30, max(7, (date.fromisoformat(interview_date) - today).days)
+                )
     past = [today - timedelta(days=i) for i in range(window_days - 1, -1, -1)]
-    future = [today + timedelta(days=i + 1) for i in range(future_days)]
+    future = [today + timedelta(days=i + 1) for i in range(resolved_future_days)]
     day_keys = [d.isoformat() for d in (past + future)]
     day_key_set = set(day_keys)
 

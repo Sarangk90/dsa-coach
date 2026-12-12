@@ -75,6 +75,11 @@ THINKING_EFFORT = os.getenv("THINKING_EFFORT")  # "low"/"medium"/"high"/"xhigh"/
 DEFAULT_MAX_TOKENS = 4096  # Raised from 4096. (20k is possible for high-context models like Claude 2/3 and GPT-4o)
 
 
+def _anthropic_headers() -> dict[str, str] | None:
+    workspace_id = os.getenv("ANTHROPIC_WORKSPACE_ID")
+    return {"anthropic-workspace-id": workspace_id} if workspace_id else None
+
+
 @dataclass
 class LLMConfig:
     """Per-call LLM configuration overriding module/env defaults."""
@@ -284,7 +289,9 @@ def call_anthropic(messages: list[dict], system: str, max_tokens: int = 1000) ->
             "Anthropic not available. Install anthropic and set ANTHROPIC_API_KEY."
         )
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(
+        api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
+    )
 
     response = client.messages.create(
         model=ANTHROPIC_MODEL, max_tokens=max_tokens, system=system, messages=messages
@@ -354,7 +361,9 @@ def get_ai_response_with_usage(
     messages = [{"role": "user", "content": user_message}]
 
     def _anthropic() -> tuple[str, int, int]:
-        c = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        c = anthropic.Anthropic(
+            api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
+        )
         r = c.messages.create(
             model=ANTHROPIC_MODEL,
             max_tokens=max_tokens,
@@ -471,7 +480,9 @@ async def call_anthropic_with_tools(
             "tool_count": len(tools) if tools else 0,
         },
     ) as generation:
-        async with anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) as client:
+        async with anthropic.AsyncAnthropic(
+            api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
+        ) as client:
             response = await client.messages.create(**kwargs)
 
         usage = response.usage
@@ -768,7 +779,9 @@ async def stream_anthropic_with_tools(
         },
     ) as generation:
         async with (
-            anthropic.AsyncAnthropic(api_key=api_key) as client,
+            anthropic.AsyncAnthropic(
+                api_key=api_key, default_headers=_anthropic_headers()
+            ) as client,
             client.messages.stream(**kwargs) as stream,
         ):
             async for event in stream:

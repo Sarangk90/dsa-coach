@@ -72,28 +72,29 @@ class LearningMixin:
     async def upsert_concept_understanding(self, concept: ConceptUnderstanding) -> None:
         """Create or update concept understanding."""
         concept.id = f"{concept.user_id}_{concept.pattern_id}_{concept.concept}"
-        await self.conn.execute(
-            """
-            INSERT INTO concept_understanding (id, user_id, pattern_id, concept, understood, diagnosed_at, taught_at, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, pattern_id, concept) DO UPDATE SET
-                understood = excluded.understood,
-                diagnosed_at = excluded.diagnosed_at,
-                taught_at = excluded.taught_at,
-                notes = excluded.notes
-            """,
-            (
-                concept.id,
-                concept.user_id,
-                concept.pattern_id,
-                concept.concept,
-                1 if concept.understood else 0,
-                concept.diagnosed_at.isoformat() if concept.diagnosed_at else None,
-                concept.taught_at.isoformat() if concept.taught_at else None,
-                concept.notes,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO concept_understanding (id, user_id, pattern_id, concept, understood, diagnosed_at, taught_at, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, pattern_id, concept) DO UPDATE SET
+                    understood = excluded.understood,
+                    diagnosed_at = excluded.diagnosed_at,
+                    taught_at = excluded.taught_at,
+                    notes = excluded.notes
+                """,
+                (
+                    concept.id,
+                    concept.user_id,
+                    concept.pattern_id,
+                    concept.concept,
+                    1 if concept.understood else 0,
+                    concept.diagnosed_at.isoformat() if concept.diagnosed_at else None,
+                    concept.taught_at.isoformat() if concept.taught_at else None,
+                    concept.notes,
+                ),
+            )
+            await self._commit_if_needed()
 
     def _row_to_concept_understanding(self, row: aiosqlite.Row) -> ConceptUnderstanding:
         """Convert database row to ConceptUnderstanding model."""
@@ -131,50 +132,51 @@ class LearningMixin:
         ``get_recurring_mistake_types`` aggregates recurrence across the pattern.
         """
         now = datetime.now().isoformat()
-        async with self.conn.execute(
-            """
-            SELECT id FROM mistakes
-            WHERE user_id = ? AND quest_id = ? AND mistake_type = ?
-            LIMIT 1
-            """,
-            (user_id, quest_id, mistake_type),
-        ) as cursor:
-            row = await cursor.fetchone()
+        async with self._write_guard():
+            async with self.conn.execute(
+                """
+                SELECT id FROM mistakes
+                WHERE user_id = ? AND quest_id = ? AND mistake_type = ?
+                LIMIT 1
+                """,
+                (user_id, quest_id, mistake_type),
+            ) as cursor:
+                row = await cursor.fetchone()
 
-        if row:
+            if row:
+                await self.conn.execute(
+                    """
+                    UPDATE mistakes
+                    SET recurrence_count = recurrence_count + 1,
+                        description = ?,
+                        lesson_learned = COALESCE(?, lesson_learned),
+                        logged_at = ?
+                    WHERE id = ?
+                    """,
+                    (description, lesson_learned, now, row["id"]),
+                )
+                await self._commit_if_needed()
+                return str(row["id"])
+
+            mistake_id = str(uuid.uuid4())
             await self.conn.execute(
                 """
-                UPDATE mistakes
-                SET recurrence_count = recurrence_count + 1,
-                    description = ?,
-                    lesson_learned = COALESCE(?, lesson_learned),
-                    logged_at = ?
-                WHERE id = ?
+                INSERT INTO mistakes (id, user_id, quest_id, pattern_id, mistake_type, description, lesson_learned, logged_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (description, lesson_learned, now, row["id"]),
+                (
+                    mistake_id,
+                    user_id,
+                    quest_id,
+                    pattern_id,
+                    mistake_type,
+                    description,
+                    lesson_learned,
+                    now,
+                ),
             )
             await self._commit_if_needed()
-            return str(row["id"])
-
-        mistake_id = str(uuid.uuid4())
-        await self.conn.execute(
-            """
-            INSERT INTO mistakes (id, user_id, quest_id, pattern_id, mistake_type, description, lesson_learned, logged_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                mistake_id,
-                user_id,
-                quest_id,
-                pattern_id,
-                mistake_type,
-                description,
-                lesson_learned,
-                now,
-            ),
-        )
-        await self._commit_if_needed()
-        return mistake_id
+            return mistake_id
 
     async def get_recent_mistakes(self, user_id: str, limit: int = 5) -> list[dict]:
         """Get most recent mistakes."""
@@ -283,41 +285,42 @@ class LearningMixin:
         today = datetime.now().date().isoformat()
         log_id = f"{user_id}_{today}"
 
-        # Get existing patterns
-        async with self.conn.execute(
-            "SELECT patterns_worked FROM daily_logs WHERE id = ?", (log_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            patterns = json.loads(row["patterns_worked"]) if row else []
+        async with self._write_guard():
+            # Get existing patterns
+            async with self.conn.execute(
+                "SELECT patterns_worked FROM daily_logs WHERE id = ?", (log_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                patterns = json.loads(row["patterns_worked"]) if row else []
 
-        if pattern_worked and pattern_worked not in patterns:
-            patterns.append(pattern_worked)
+            if pattern_worked and pattern_worked not in patterns:
+                patterns.append(pattern_worked)
 
-        await self.conn.execute(
-            """
-            INSERT INTO daily_logs (id, user_id, date, problems_solved, time_spent_mins, hints_used, patterns_worked)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, date) DO UPDATE SET
-                problems_solved = problems_solved + ?,
-                time_spent_mins = time_spent_mins + ?,
-                hints_used = hints_used + ?,
-                patterns_worked = ?
-            """,
-            (
-                log_id,
-                user_id,
-                today,
-                problems_delta,
-                time_delta_mins,
-                hints_delta,
-                json.dumps(patterns),
-                problems_delta,
-                time_delta_mins,
-                hints_delta,
-                json.dumps(patterns),
-            ),
-        )
-        await self._commit_if_needed()
+            await self.conn.execute(
+                """
+                INSERT INTO daily_logs (id, user_id, date, problems_solved, time_spent_mins, hints_used, patterns_worked)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, date) DO UPDATE SET
+                    problems_solved = problems_solved + ?,
+                    time_spent_mins = time_spent_mins + ?,
+                    hints_used = hints_used + ?,
+                    patterns_worked = ?
+                """,
+                (
+                    log_id,
+                    user_id,
+                    today,
+                    problems_delta,
+                    time_delta_mins,
+                    hints_delta,
+                    json.dumps(patterns),
+                    problems_delta,
+                    time_delta_mins,
+                    hints_delta,
+                    json.dumps(patterns),
+                ),
+            )
+            await self._commit_if_needed()
 
     async def get_weekly_activity(self, user_id: str) -> dict:
         """Get activity summary for current week."""
@@ -360,37 +363,38 @@ class LearningMixin:
     ) -> str:
         """Add a milestone achievement (idempotent on duplicate milestone)."""
         milestone_id = str(uuid.uuid4())
-        cursor = await self.conn.execute(
-            """
-            INSERT OR IGNORE INTO milestones
-                (id, user_id, milestone_type, pattern_id, quest_id, description, achieved_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                milestone_id,
-                user_id,
-                milestone_type,
-                pattern_id,
-                quest_id,
-                description,
-                datetime.now().isoformat(),
-            ),
-        )
-        await self._commit_if_needed()
-        if cursor.rowcount == 0:
-            async with self.conn.execute(
+        async with self._write_guard():
+            cursor = await self.conn.execute(
                 """
-                SELECT id FROM milestones
-                WHERE user_id = ?
-                  AND milestone_type = ?
-                  AND COALESCE(pattern_id, '') = COALESCE(?, '')
-                  AND COALESCE(quest_id, '') = COALESCE(?, '')
+                INSERT OR IGNORE INTO milestones
+                    (id, user_id, milestone_type, pattern_id, quest_id, description, achieved_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user_id, milestone_type, pattern_id, quest_id),
-            ) as existing:
-                row = await existing.fetchone()
-                if row:
-                    return str(row["id"])
+                (
+                    milestone_id,
+                    user_id,
+                    milestone_type,
+                    pattern_id,
+                    quest_id,
+                    description,
+                    datetime.now().isoformat(),
+                ),
+            )
+            await self._commit_if_needed()
+            if cursor.rowcount == 0:
+                async with self.conn.execute(
+                    """
+                    SELECT id FROM milestones
+                    WHERE user_id = ?
+                      AND milestone_type = ?
+                      AND COALESCE(pattern_id, '') = COALESCE(?, '')
+                      AND COALESCE(quest_id, '') = COALESCE(?, '')
+                    """,
+                    (user_id, milestone_type, pattern_id, quest_id),
+                ) as existing:
+                    row = await existing.fetchone()
+                    if row:
+                        return str(row["id"])
         return milestone_id
 
     async def get_recent_milestones(self, user_id: str, days: int = 7) -> list[dict]:
@@ -432,27 +436,28 @@ class LearningMixin:
         record_id = f"{user_id}_{pattern_id}_{concept}"
         now = datetime.now().isoformat()
 
-        await self.conn.execute(
-            """
-            INSERT INTO teaching_history (id, user_id, pattern_id, concept, explanation_count, last_explained, student_response)
-            VALUES (?, ?, ?, ?, 1, ?, ?)
-            ON CONFLICT(user_id, pattern_id, concept) DO UPDATE SET
-                explanation_count = explanation_count + 1,
-                last_explained = ?,
-                student_response = ?
-            """,
-            (
-                record_id,
-                user_id,
-                pattern_id,
-                concept,
-                now,
-                student_response,
-                now,
-                student_response,
-            ),
-        )
-        await self._commit_if_needed()
+        async with self._write_guard():
+            await self.conn.execute(
+                """
+                INSERT INTO teaching_history (id, user_id, pattern_id, concept, explanation_count, last_explained, student_response)
+                VALUES (?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT(user_id, pattern_id, concept) DO UPDATE SET
+                    explanation_count = explanation_count + 1,
+                    last_explained = ?,
+                    student_response = ?
+                """,
+                (
+                    record_id,
+                    user_id,
+                    pattern_id,
+                    concept,
+                    now,
+                    student_response,
+                    now,
+                    student_response,
+                ),
+            )
+            await self._commit_if_needed()
 
     async def get_teaching_history(
         self, user_id: str, pattern_id: str | None = None
@@ -503,7 +508,19 @@ class LearningMixin:
                     }
                 )
 
-        # From teaching_history: explained 2+ times
+        # Collect already-mastered concepts so resolved struggles drop off cleanly.
+        mastered_pairs: set[tuple[str, str]] = set()
+        async with self.conn.execute(
+            """
+            SELECT pattern_id, concept FROM concept_understanding
+            WHERE user_id = ? AND understood = 1
+            """,
+            (user_id,),
+        ) as cursor:
+            async for row in cursor:
+                mastered_pairs.add((row["pattern_id"], row["concept"]))
+
+        # From teaching_history: explained 2+ times (excluding concepts already mastered)
         async with self.conn.execute(
             """
             SELECT pattern_id, concept, explanation_count FROM teaching_history
@@ -512,6 +529,8 @@ class LearningMixin:
             (user_id,),
         ) as cursor:
             async for row in cursor:
+                if (row["pattern_id"], row["concept"]) in mastered_pairs:
+                    continue
                 # Avoid duplicates
                 if not any(
                     c["pattern_id"] == row["pattern_id"]

@@ -149,6 +149,8 @@ def tool(
                     "user_id",
                     "session_id",
                     "allow_browser",
+                    "solutions_dir",
+                    "blind_mode",
                 ):
                     continue
 
@@ -264,7 +266,15 @@ class ToolRegistry:
         try:
             # Validate LLM arguments against args_schema when declared.
             if tool.args_schema is not None:
-                context_keys = {"db", "ctx", "user_id", "session_id", "allow_browser"}
+                context_keys = {
+                    "db",
+                    "ctx",
+                    "user_id",
+                    "session_id",
+                    "allow_browser",
+                    "solutions_dir",
+                    "blind_mode",
+                }
                 llm_args = {k: v for k, v in kwargs.items() if k not in context_keys}
                 try:
                     validated = tool.args_schema.model_validate(llm_args)

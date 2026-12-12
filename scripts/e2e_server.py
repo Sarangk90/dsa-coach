@@ -38,7 +38,22 @@ async def _mock_stream_ai_response_with_tools(
     if is_tool_followup:
         yield StreamChunk(
             type="text_delta",
-            text="I opened an interactive step-by-step trace in your Workbench drawer. ",
+            text=(
+                "I opened an interactive step-by-step trace in your Workbench drawer. "
+                "Here is the same idea inline:\n\n"
+                "```dsviz\n"
+                '{"kind":"array","title":"Inline pointer trace","steps":['
+                '{"label":"Start","explanation":"Compare both ends.","values":[2,7,11,15],'
+                '"pointers":{"L":0,"R":3}},'
+                '{"label":"Move right pointer","explanation":"The sum is too large, so R moves left.",'
+                '"values":[2,7,11,15],"pointers":{"L":0,"R":2}}]}\n'
+                "```\n\n"
+                "```mermaid\n"
+                "graph TD\n"
+                "  A[Compare ends] --> B{Sum matches?}\n"
+                "  B -- No --> C[Move a pointer]\n"
+                "```\n\n"
+            ),
         )
         yield StreamChunk(
             type="text_delta",
@@ -49,6 +64,19 @@ async def _mock_stream_ai_response_with_tools(
             response=LLMResponse(
                 content=(
                     "I opened an interactive step-by-step trace in your Workbench drawer. "
+                    "Here is the same idea inline:\n\n"
+                    "```dsviz\n"
+                    '{"kind":"array","title":"Inline pointer trace","steps":['
+                    '{"label":"Start","explanation":"Compare both ends.","values":[2,7,11,15],'
+                    '"pointers":{"L":0,"R":3}},'
+                    '{"label":"Move right pointer","explanation":"The sum is too large, so R moves left.",'
+                    '"values":[2,7,11,15],"pointers":{"L":0,"R":2}}]}\n'
+                    "```\n\n"
+                    "```mermaid\n"
+                    "graph TD\n"
+                    "  A[Compare ends] --> B{Sum matches?}\n"
+                    "  B -- No --> C[Move a pointer]\n"
+                    "```\n\n"
                     "Before advancing to step 2, which pointer moves and why?"
                 ),
                 thinking="",

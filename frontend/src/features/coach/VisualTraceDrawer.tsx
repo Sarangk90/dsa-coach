@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ChevronLeft, ChevronRight, Eye, HelpCircle } from "lucide-react";
 import type { VisualTracePayload } from "../../api/types";
 
 interface VisualTraceDrawerProps {
   trace: VisualTracePayload;
+  keyboardNavigation?: boolean;
 }
 
 interface TraceStepData {
@@ -24,7 +25,10 @@ interface TraceStepData {
   frontier_label?: string;
 }
 
-export function VisualTraceDrawer({ trace }: VisualTraceDrawerProps) {
+export function VisualTraceDrawer({
+  trace,
+  keyboardNavigation = true,
+}: VisualTraceDrawerProps) {
   const steps = (trace.steps || []) as TraceStepData[];
   const [idx, setIdx] = useState(0);
   const [predictMode, setPredictMode] = useState(false);
@@ -46,6 +50,7 @@ export function VisualTraceDrawer({ trace }: VisualTraceDrawerProps) {
   };
 
   useEffect(() => {
+    if (!keyboardNavigation) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -64,7 +69,7 @@ export function VisualTraceDrawer({ trace }: VisualTraceDrawerProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [idx, keyboardNavigation, revealed, predictMode]);
 
   if (steps.length === 0) {
     return (
@@ -349,6 +354,7 @@ function GridRenderer({ step }: { step: TraceStepData }) {
 }
 
 function GraphRenderer({ step }: { step: TraceStepData }) {
+  const markerId = `trace-arrow-${useId().replaceAll(":", "")}`;
   const nodes = step.nodes || [];
   const edges = step.edges || [];
   const frontier = step.frontier || [];
@@ -383,7 +389,7 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full max-w-[380px] mx-auto block">
         <defs>
           <marker
-            id="trace-arrow"
+            id={markerId}
             viewBox="0 0 10 10"
             refX="22"
             refY="5"
@@ -407,7 +413,7 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
               y2={p2.y}
               stroke={e.highlighted ? "var(--accent)" : "var(--border-strong)"}
               strokeWidth={e.highlighted ? 2.2 : 1.5}
-              markerEnd={e.directed === false ? undefined : "url(#trace-arrow)"}
+              markerEnd={e.directed === false ? undefined : `url(#${markerId})`}
             />
           );
         })}

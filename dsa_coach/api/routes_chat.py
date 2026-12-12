@@ -34,17 +34,20 @@ def _state(request: Request) -> AppState:
 
 
 def _serialize_session(session: Session) -> dict[str, Any]:
-    meta = session.metadata or {}
+    meta = dict(session.metadata or {})
+    blind_mode = bool(meta.get("blind_mode", False))
+    if blind_mode:
+        meta["current_pattern"] = None
     return {
         "id": session.id,
         "user_id": session.user_id,
         "created_at": session.created_at.isoformat(),
         "updated_at": session.updated_at.isoformat(),
         "session_type": session.session_type,
-        "current_pattern": session.current_pattern,
+        "current_pattern": None if blind_mode else session.current_pattern,
         "current_quest": session.current_quest,
         "mode": meta.get("mode", SessionMode.GREETING.value),
-        "blind_mode": bool(meta.get("blind_mode", False)),
+        "blind_mode": blind_mode,
         "metadata": meta,
     }
 
@@ -59,6 +62,7 @@ async def _load_agent_for_session(st: AppState, session_id: str) -> SDKCoachAgen
         user_id=st.user_id,
         allow_browser=False,
         enable_mcp=False,
+        solutions_dir=st.solutions_dir,
     )
     resumed = await agent.resume_session(session_id)
     if resumed is None:
@@ -89,6 +93,7 @@ async def create_session_endpoint(
         user_id=st.user_id,
         allow_browser=False,
         enable_mcp=False,
+        solutions_dir=st.solutions_dir,
     )
     await agent.initialize()
     mode_enum = SessionMode(payload.mode)

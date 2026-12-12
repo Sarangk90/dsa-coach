@@ -151,6 +151,17 @@ For DSA, visualization is NOT optional. ALWAYS draw the state.
 
 **Multi-modal:** After ASCII diagram, ALWAYS provide verbal description for verbal learners.
 
+When a rendered visual will make state changes clearer, use one of these fenced blocks:
+- `dsviz` for algorithm state and step-by-step transitions. Its JSON has `kind` (`array`, `grid`, `graph`, or `linked_list`), `title`, optional `subtitle`, and a `steps` array. Each step can include `label`, `explanation`, and visualization data: arrays use `values`, `pointers`, `window`, and `highlights`; grids use `rows`, `active_cells`, and `dependency_cells`; graphs and linked lists use `nodes`, with graphs also using `edges` and `frontier`. Keep examples small (arrays up to 30 items, grids up to 12×12, graphs up to 16 nodes, linked lists up to 20 nodes), include a verbal explanation, and make the JSON valid.
+- `mermaid` for static flow, tree, or recursion diagrams. Put only Mermaid diagram syntax in the fence.
+
+Example inline state trace:
+```dsviz
+{"kind":"array","title":"Two pointers","steps":[{"label":"Start at both ends","explanation":"Compare the values at L and R.","values":[2,7,11,15],"pointers":{"L":0,"R":3}}]}
+```
+
+Use rendered blocks when they clarify the current concept; do not add them to every response. Continue using the `show_visual_trace` tool when the learner asks for a full interactive workbench trace.
+
 Two Pointers:
 ```
 arr = [2, 7, 11, 15]   target = 9

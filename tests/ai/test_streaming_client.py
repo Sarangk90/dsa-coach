@@ -33,6 +33,67 @@ class _FakeAnthropicStream:
         return self._final_message
 
 
+@pytest.mark.parametrize("workspace_id", [None, "workspace-test"])
+@pytest.mark.asyncio
+async def test_anthropic_workspace_header_on_all_request_paths(
+    monkeypatch, workspace_id
+):
+    if workspace_id is None:
+        monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID", raising=False)
+    else:
+        monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", workspace_id)
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "anthropic")
+
+    constructors = []
+    response = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="hello")],
+        stop_reason="end_turn",
+        usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+    )
+
+    class SyncClient:
+        def __init__(self, **kwargs):
+            constructors.append(kwargs)
+            self.messages = SimpleNamespace(create=lambda **_: response)
+
+    class AsyncClient:
+        def __init__(self, **kwargs):
+            constructors.append(kwargs)
+            self.messages = SimpleNamespace(
+                create=self.create,
+                stream=lambda **_: _FakeAnthropicStream([], response),
+            )
+
+        async def create(self, **kwargs):
+            return response
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        client,
+        "anthropic",
+        SimpleNamespace(Anthropic=SyncClient, AsyncAnthropic=AsyncClient),
+    )
+    messages = [{"role": "user", "content": "hi"}]
+    client.call_anthropic(messages, "system")
+    client.get_ai_response_with_usage("hi", "system")
+    await client.call_anthropic_with_tools(messages, "system", [])
+    _ = [
+        chunk
+        async for chunk in client.stream_anthropic_with_tools(messages, "system", [])
+    ]
+
+    expected = {"anthropic-workspace-id": workspace_id} if workspace_id else None
+    assert len(constructors) == 4
+    assert all(kwargs.get("default_headers") == expected for kwargs in constructors)
+
+
 @pytest.mark.asyncio
 async def test_stream_anthropic_with_tools_yields_deltas_and_preserves_signature(
     monkeypatch,

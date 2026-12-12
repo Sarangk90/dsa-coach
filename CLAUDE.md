@@ -184,6 +184,7 @@ async def my_tool(db: Database, user_id: str = "default", my_param: str = "") ->
 
 - `LLM_PROVIDER`: "anthropic" (default) or "openai"
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
+- `ANTHROPIC_WORKSPACE_ID`: Workspace ID required for unscoped Anthropic API keys
 - `COACH_WIDTH`: Terminal width (default: 88)
 - `COACH_HEADLESS`: Set to `1`/`true` to suppress `webbrowser.open()` side effects (for headless/web server backends)
 - `THINKING_BUDGET`: Toggles extended (adaptive) thinking on/off and sizes the `max_tokens` buffer (default: 10000, set to 0 to disable)

@@ -169,18 +169,23 @@ def _format_activity(activity: dict) -> str:
 
 
 async def _compute_slice_progress(db: Database, user_id: str) -> dict:
-    """Compute Google L6 slice progress from completed quests."""
+    """Compute Google L6 slice progress from completed quests using cached curriculum."""
     import json
     from pathlib import Path
+
+    from .. import paths
+    from ..curriculum import get_curriculum_data
 
     completed_quests = await db.get_completed_quests(user_id)
     completed_ids = {q.quest_id for q in completed_quests}
 
-    # Load quests.json to get slice tags
     quests_path = Path(__file__).parent.parent.parent / "quests.json"
     try:
-        with quests_path.open() as f:
-            quests = json.load(f)
+        if quests_path.resolve() == paths.QUESTS_FILE.resolve():
+            quests = get_curriculum_data()
+        else:
+            with quests_path.open() as f:
+                quests = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "slice-1": {"total": 0, "done": 0},
