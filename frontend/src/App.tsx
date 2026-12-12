@@ -13,6 +13,7 @@ import type {
   SurfaceView,
   VisualTracePayload,
 } from "./api/types";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
@@ -90,6 +91,12 @@ export function App() {
   const [learnerTurnsCount, setLearnerTurnsCount] = useState(0);
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
   const [repClosure, setRepClosure] = useState<RepClosureBanner | null>(null);
+  const [pendingLaunch, setPendingLaunch] = useState<{
+    title: string;
+    description: string;
+    confirmLabel?: string;
+    action: () => void;
+  } | null>(null);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -642,6 +649,42 @@ export function App() {
     );
   };
 
+  const confirmStartReview = (item: ReviewItem, blind: boolean) => {
+    setPendingLaunch({
+      title: `Start ${blind ? "Blind Review" : "Review"}?`,
+      description: `Open "${item.title}" in a new Coach thread for a ${
+        blind ? "blind cold recall" : "guided review"
+      }.`,
+      confirmLabel: "Start Session",
+      action: () => void handleStartReview(item, blind),
+    });
+  };
+
+  const confirmStartQuest = (
+    questId: string,
+    patternId: string,
+    title: string,
+    blind = false
+  ) => {
+    setPendingLaunch({
+      title: `Start ${blind ? "Blind Review" : "Practice"}?`,
+      description: `Open "${title}" in a new Coach thread${
+        blind ? " (Blind Mode, blank recall slate)" : " with the Python Code Workbench"
+      }.`,
+      confirmLabel: "Start Session",
+      action: () => void handleStartQuest(questId, patternId, title, blind),
+    });
+  };
+
+  const confirmLearnPattern = (patternId: string, patternName: string) => {
+    setPendingLaunch({
+      title: `Learn ${patternName}?`,
+      description: `Start a new Coach thread to learn "${patternName}" from first principles.`,
+      confirmLabel: "Start Session",
+      action: () => void handleLearnPattern(patternId, patternName),
+    });
+  };
+
   const handleReviewCode = (questTitle: string, code: string) => {
     void sendMessage(
       `Please review my current Python solution for "${questTitle}" Socratically (edge cases, invariant, complexity — don't hand me a full rewrite unless I'm stuck):\n\n\`\`\`python\n${code}\n\`\`\``
@@ -779,7 +822,7 @@ export function App() {
             onStartSuggestedReview={() => void handleStartSuggestedReview()}
             onStartMock={() => void handleStartMock()}
             onPracticeFromDrill={(qid, pid, title) =>
-              void handleStartQuest(qid, pid, title, true)
+              confirmStartQuest(qid, pid, title, true)
             }
             onDrillRecorded={invalidateProgress}
             onFinishSession={() => void handleFinishSession()}
@@ -835,11 +878,11 @@ export function App() {
                 "success"
               );
             }}
-            onStartReview={(item, blind) => void handleStartReview(item, blind)}
+            onStartReview={(item, blind) => confirmStartReview(item, blind)}
             onStartQuest={(qid, pid, title, blind) =>
-              void handleStartQuest(qid, pid, title, blind)
+              confirmStartQuest(qid, pid, title, blind)
             }
-            onLearnPattern={(pid, pname) => void handleLearnPattern(pid, pname)}
+            onLearnPattern={(pid, pname) => confirmLearnPattern(pid, pname)}
             onReschedule={async (qid, days) => {
               const r = await api.rescheduleReview({
                 quest_id: qid,
@@ -873,6 +916,20 @@ export function App() {
         onNewSession={() => {
           void startFreshSession({ mode: "greeting" });
           setView("coach");
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingLaunch !== null}
+        title={pendingLaunch?.title || "Start new Coach session?"}
+        description={pendingLaunch?.description || ""}
+        detail="Creates a new Coach thread and invokes the AI Coach."
+        confirmLabel={pendingLaunch?.confirmLabel || "Start Session"}
+        onCancel={() => setPendingLaunch(null)}
+        onConfirm={() => {
+          const run = pendingLaunch?.action;
+          setPendingLaunch(null);
+          run?.();
         }}
       />
 

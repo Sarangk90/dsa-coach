@@ -130,8 +130,23 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
       page.getByText("Store seen complements in a hash map for O(1) lookup.")
     ).toBeVisible();
 
-    // 3. Practice Two Sum -> opens Coach + Code drawer with starter code
+    // 3. Practice Two Sum -> asks for confirmation first! Cancel keeps us on Progress (zero new thread),
+    //    then confirming opens Coach + Code drawer with starter code.
     await page.getByRole("button", { name: "Practice Two Sum", exact: true }).click();
+    const confirmDialog = page.getByTestId("confirm-session-dialog");
+    await expect(confirmDialog).toBeVisible();
+    await expect(confirmDialog).toContainText("Two Sum");
+    await confirmDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(confirmDialog).not.toBeVisible();
+    // Still on Progress -> Patterns (no accidental session created)
+    await expect(page.getByRole("tab", { name: "Patterns" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    await page.getByRole("button", { name: "Practice Two Sum", exact: true }).click();
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole("button", { name: "Start Session", exact: true }).click();
     const editor = page.getByTestId("python-code-editor");
     await expect(editor).toBeVisible();
     await expect(editor).toContainText("def two_sum");
