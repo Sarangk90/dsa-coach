@@ -246,20 +246,44 @@ export function UpNextTab({
                     <p style={{ color: "var(--text-secondary)" }}>
                       {activeDrill.signal_explanation}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedChoice(null);
-                        setDrillIdx((i) => i + 1);
-                      }}
-                      className="px-3 py-1 rounded-md text-[0.78rem] font-medium cursor-pointer shrink-0"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-text)",
-                      }}
-                    >
-                      Next →
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedChoice !== activeDrill.correct_pattern_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDrillOpen(false);
+                            onStartQuest(
+                              activeDrill.quest_id,
+                              activeDrill.correct_pattern_id,
+                              activeDrill.title,
+                              true
+                            );
+                          }}
+                          className="px-2.5 py-1 rounded-md border text-[0.76rem] font-medium cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text-primary)",
+                            backgroundColor: "var(--bg-surface)",
+                          }}
+                        >
+                          Practice Blind →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedChoice(null);
+                          setDrillIdx((i) => i + 1);
+                        }}
+                        className="px-3 py-1 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-text)",
+                        }}
+                      >
+                        Next →
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

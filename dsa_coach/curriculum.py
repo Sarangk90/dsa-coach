@@ -285,6 +285,63 @@ def get_all_quests_for_pattern(
     return result
 
 
+def load_all_problems(source: str | None = None) -> list[dict[str, Any]]:
+    """Load deduped curriculum problems with metadata across fast_track + neetcode_150.
+
+    Args:
+        source: Optional viewing lens (``"fast_track"`` or ``"neetcode_150"``).
+            ``None`` returns the full deduped union (fast_track winning ties).
+    """
+    quests = get_curriculum_data()
+    problems: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for mode in ("fast_track", "neetcode_150"):
+        for pattern in quests.get("curriculum", {}).get(mode, []):
+            pattern_id = pattern.get("pattern_id", "")
+            pattern_name = pattern.get("pattern_name", "")
+            for concept in pattern.get("concepts", []):
+                concept_name = concept.get("concept_name", "")
+                for problem in concept.get("practice_problems", []):
+                    problem_id = problem.get("problem_id", "")
+                    if not problem_id or problem_id in seen:
+                        continue
+                    seen.add(problem_id)
+
+                    tags = problem.get("tags", [])
+                    slice_num = 0
+                    for i in (1, 2, 3):
+                        if f"slice-{i}" in tags:
+                            slice_num = i
+                            break
+
+                    problems.append(
+                        {
+                            "problem_id": problem_id,
+                            "problem_name": problem.get("problem_name", ""),
+                            "pattern_id": pattern_id,
+                            "pattern_name": pattern_name,
+                            "concept_name": concept_name,
+                            "difficulty": problem.get("difficulty", "medium"),
+                            "leetcode_url": (
+                                problem.get("leetcode_url") or problem.get("url") or ""
+                            ),
+                            "reason_for_selection": problem.get(
+                                "reason_for_selection", ""
+                            ),
+                            "tags": tags,
+                            "slice": slice_num,
+                            "is_google_l6": "google-l6" in tags,
+                            "source": mode,
+                        }
+                    )
+
+    if source:
+        problems = [p for p in problems if p["source"] == source]
+
+    return problems
+
+
 def count_total_quests_for_pattern(
     pattern_id: str, mode: str = DEFAULT_CURRICULUM_MODE
 ) -> int:

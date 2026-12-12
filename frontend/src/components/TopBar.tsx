@@ -1,4 +1,5 @@
-import { Code2, EyeOff, History, Moon, Sparkles, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Clock, Code2, EyeOff, History, Moon, Sparkles, Sun } from "lucide-react";
 import type { SessionMode, SurfaceView } from "../api/types";
 
 interface TopBarProps {
@@ -14,6 +15,8 @@ interface TopBarProps {
   mode: SessionMode;
   blindMode: boolean;
   onToggleBlindMode: () => void;
+  timeBudgetMins?: number | null;
+  sessionStartedAt?: number | null;
 }
 
 const MODE_LABELS: Record<SessionMode, string> = {
@@ -37,7 +40,27 @@ export function TopBar({
   mode,
   blindMode,
   onToggleBlindMode,
+  timeBudgetMins,
+  sessionStartedAt,
 }: TopBarProps) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!timeBudgetMins || !sessionStartedAt) {
+      setElapsedSec(0);
+      return;
+    }
+    const tick = () =>
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - sessionStartedAt) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [timeBudgetMins, sessionStartedAt]);
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+  const formattedClock = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const isOverBudget = Boolean(timeBudgetMins && mins >= timeBudgetMins);
   return (
     <header
       className="h-[52px] shrink-0 flex items-center justify-between px-4 sm:px-6 border-b"
@@ -145,6 +168,29 @@ export function TopBar({
             }}
           >
             {MODE_LABELS[mode]}
+          </span>
+        )}
+
+        {view === "coach" && timeBudgetMins && sessionStartedAt && (
+          <span
+            data-testid="session-timer-pill"
+            className="hidden sm:inline-flex items-center gap-1 text-[0.73rem] font-mono tabular-nums px-2 py-0.5 rounded-md border"
+            style={
+              isOverBudget
+                ? {
+                    backgroundColor: "var(--status-warn-bg)",
+                    borderColor: "var(--status-warn)",
+                    color: "var(--status-warn)",
+                  }
+                : {
+                    backgroundColor: "var(--bg-subtle)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-secondary)",
+                  }
+            }
+          >
+            <Clock className="w-3 h-3" aria-hidden="true" />
+            {formattedClock} / {timeBudgetMins}m
           </span>
         )}
       </div>

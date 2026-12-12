@@ -53,6 +53,8 @@ htmlcov/
 # Project specific - User data (never commit)
 /progress.json
 /coach.db
+/coach.db-shm
+/coach.db-wal
 /solutions/
 /conversations/
 /notes/

@@ -1,0 +1,189 @@
+"""TDD tests for Milestone 4: 4-Dimension DSA Mastery & Curriculum-Backed Pattern Drill."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from dsa_coach.domain.mastery import (
+    classify_problem_mastery,
+    compute_pattern_mastery,
+)
+from dsa_coach.services.dashboard_service import (
+    get_dashboard_summary,
+    get_pattern_roadmaps,
+)
+from dsa_coach.services.drill_service import generate_pattern_drill
+from dsa_coach.storage.db import Database
+from dsa_coach.storage.models import PracticeEvent, QuestCompletion
+
+
+def _comp(
+    qid: str,
+    *,
+    days_ago: int = 1,
+    next_review_in: int = 7,
+    hints_used: int = 0,
+    success: bool = True,
+    review_count: int = 0,
+) -> QuestCompletion:
+    now = datetime.now()
+    when = now - timedelta(days=days_ago)
+    return QuestCompletion(
+        id=f"default_{qid}",
+        user_id="default",
+        quest_id=qid,
+        pattern_id="sliding_window",
+        completed_at=when,
+        last_reviewed=when,
+        next_review_in=next_review_in,
+        hints_used=hints_used,
+        success=success,
+        review_count=review_count,
+    )
+
+
+def _ev(
+    qid: str,
+    *,
+    event_type: str = "solve",
+    success: bool = True,
+    hints_used: int = 0,
+    assistance_tracked: bool = True,
+    days_ago: int = 0,
+) -> PracticeEvent:
+    return PracticeEvent(
+        id=f"ev_{qid}_{event_type}_{days_ago}",
+        user_id="default",
+        quest_id=qid,
+        pattern_id="sliding_window",
+        event_type=event_type,
+        event_date=datetime.now() - timedelta(days=days_ago),
+        success=success,
+        hints_used=hints_used,
+        assistance_tracked=assistance_tracked,
+    )
+
+
+def test_problem_mastery_distinguishes_cold_verified_from_interview_proof():
+    today = date.today()
+    # Fresh cold solve (interval 1d) -> cold_verified, NOT yet interview_proof.
+    c1 = _comp("q1", days_ago=0, next_review_in=1)
+    assert (
+        classify_problem_mastery(c1, [_ev("q1", event_type="solve")], today)
+        == "cold_verified"
+    )
+
+    # Passed cold spaced recall with >= 7d interval and not overdue -> interview_proof!
+    c2 = _comp("q2", days_ago=1, next_review_in=14, review_count=3)
+    ev2 = [
+        _ev("q2", event_type="solve", days_ago=10),
+        _ev("q2", event_type="review", days_ago=1, hints_used=0, success=True),
+    ]
+    assert classify_problem_mastery(c2, ev2, today) == "interview_proof"
+
+    # If that same problem goes overdue, it steps down from interview_proof to cold_verified (honest decay).
+    c2_overdue = _comp("q2", days_ago=20, next_review_in=14, review_count=3)
+    assert classify_problem_mastery(c2_overdue, ev2, today) == "cold_verified"
+
+    # Pre-v8 legacy completion stays honest "legacy".
+    c3 = _comp("q3", days_ago=5, next_review_in=7)
+    assert (
+        classify_problem_mastery(
+            c3, [_ev("q3", event_type="solve", assistance_tracked=False)], today
+        )
+        == "legacy"
+    )
+
+
+def test_4d_pattern_mastery_rewards_retention_and_decays_gently_when_overdue():
+    fresh = compute_pattern_mastery(
+        total_problems=4,
+        problem_states=[
+            "interview_proof",
+            "interview_proof",
+            "cold_verified",
+            "cold_verified",
+        ],
+        overdue_count=0,
+        concepts_understood=3,
+        concepts_total=3,
+        recurring_mistakes=0,
+        blind_passes=3,
+        blind_attempts=3,
+    )
+    assert fresh.overall >= 85
+    assert fresh.tier == "interview_proof"
+    assert fresh.coverage <= 40
+    assert fresh.retention <= 30
+    assert fresh.recognition <= 20
+    assert fresh.concepts <= 10
+
+    # When 3 of 4 go overdue, retention softens gently (not wiped to 0) and tier drops below interview_proof.
+    stale = compute_pattern_mastery(
+        total_problems=4,
+        problem_states=[
+            "cold_verified",
+            "cold_verified",
+            "cold_verified",
+            "cold_verified",
+        ],
+        overdue_count=3,
+        concepts_understood=3,
+        concepts_total=3,
+        recurring_mistakes=0,
+        blind_passes=3,
+        blind_attempts=3,
+    )
+    assert 40 < stale.overall < fresh.overall
+    assert stale.retention < fresh.retention
+    assert stale.tier != "interview_proof"
+
+
+def test_curriculum_backed_pattern_drill_covers_many_patterns_and_never_leaks_pattern_name():
+    # Requesting 10 items works across curriculum (previously capped at 8 hardcoded cards!).
+    items = generate_pattern_drill(count=10, weak_patterns=["sliding_window", "graphs"])
+    assert len(items) == 10
+    seen_qids = set()
+    for item in items:
+        assert item["quest_id"]
+        assert item["quest_id"] not in seen_qids
+        seen_qids.add(item["quest_id"])
+        assert len(item["choices"]) == 4
+        choice_ids = {c["pattern_id"] for c in item["choices"]}
+        assert item["correct_pattern_id"] in choice_ids
+        # Prompt snippet must never leak the correct pattern name verbatim.
+        correct_name = next(
+            c["pattern_name"]
+            for c in item["choices"]
+            if c["pattern_id"] == item["correct_pattern_id"]
+        )
+        assert correct_name.lower() not in item["prompt_snippet"].lower()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_and_roadmaps_expose_4d_mastery_and_readiness(tmp_path: Path):
+    async with Database(tmp_path / "mastery_api.db") as db:
+        summary = await get_dashboard_summary(
+            db, user_id="default", source="fast_track"
+        )
+        assert "readiness_score" in summary["stats"]
+        assert "interview_proof_count" in summary["stats"]
+
+        roadmaps = await get_pattern_roadmaps(
+            db, user_id="default", source="fast_track"
+        )
+        assert roadmaps
+        first = roadmaps[0]
+        assert "mastery_breakdown" in first
+        bd = first["mastery_breakdown"]
+        assert set(bd.keys()) >= {
+            "overall",
+            "tier",
+            "coverage",
+            "retention",
+            "recognition",
+            "concepts",
+        }

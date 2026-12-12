@@ -1,0 +1,92 @@
+"""Modular coaching skill loader and deterministic router.
+
+Replaces the monolithic 575-line system prompt with:
+- A lean, always-cached Core Persona (`skills/core.md`)
+- Composable situational skills (`skills/*.md`) selected per turn based on
+  session mode, Blind Mode, time budget (e.g. 15-minute sprint), and student
+  friction signals (struggling concepts / recurring mistakes).
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from ..agent.workflows import SessionMode
+
+SKILLS_DIR = Path(__file__).parent / "skills"
+
+ALL_SKILL_NAMES: tuple[str, ...] = (
+    "learn_pattern",
+    "guided_practice",
+    "blind_review",
+    "sprint_15m",
+    "mock_interview",
+    "code_review",
+    "stuck_recovery",
+)
+
+
+@lru_cache(maxsize=1)
+def load_core_prompt() -> str:
+    """Load the lean, always-cached Core Persona prompt."""
+    return (SKILLS_DIR / "core.md").read_text(encoding="utf-8").strip()
+
+
+@lru_cache(maxsize=16)
+def load_skill(name: str) -> str:
+    """Load a named coaching skill markdown module."""
+    if name not in ALL_SKILL_NAMES:
+        raise ValueError(f"Unknown coaching skill: {name!r}")
+    return (SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8").strip()
+
+
+def select_skills(
+    *,
+    mode: SessionMode = SessionMode.GREETING,
+    blind_mode: bool = False,
+    time_budget_mins: int | None = None,
+    has_friction: bool = False,
+) -> list[str]:
+    """Deterministically select the minimal set of active coaching skills for a turn."""
+    selected: list[str] = []
+
+    if mode == SessionMode.LEARNING:
+        selected.append("learn_pattern")
+    elif mode == SessionMode.PRACTICING:
+        selected.extend(["guided_practice", "code_review"])
+    elif mode == SessionMode.REVIEWING:
+        if blind_mode:
+            selected.append("blind_review")
+        else:
+            selected.append("guided_practice")
+        if time_budget_mins is None or time_budget_mins > 20:
+            selected.append("code_review")
+    elif mode == SessionMode.SIMULATING:
+        selected.extend(["mock_interview", "code_review"])
+    else:
+        selected.append("guided_practice")
+
+    if time_budget_mins is not None and time_budget_mins <= 20:
+        selected.append("sprint_15m")
+
+    # Never inject recovery coddling into a strict mock interview.
+    if has_friction and mode != SessionMode.SIMULATING:
+        selected.append("stuck_recovery")
+
+    # Deduplicate while preserving order.
+    deduped: list[str] = []
+    for name in selected:
+        if name not in deduped:
+            deduped.append(name)
+    return deduped
+
+
+def compose_active_skills(skill_names: list[str]) -> str:
+    """Render selected skills into a compact tagged block for Block 2 injection."""
+    if not skill_names:
+        return ""
+    sections = [
+        f'<skill name="{name}">\n{load_skill(name)}\n</skill>' for name in skill_names
+    ]
+    return "<active_skills>\n" + "\n\n".join(sections) + "\n</active_skills>"

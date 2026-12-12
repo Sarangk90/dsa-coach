@@ -146,9 +146,7 @@ async def test_show_visual_trace_streams_event_and_persists_on_session_resume(
     )
 
     async with Database(tmp_path / "trace.db") as db:
-        agent = SDKCoachAgent(
-            db=db, user_id="default", allow_browser=False, enable_mcp=False
-        )
+        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
         await agent.initialize()
         events = [ev async for ev in agent.run_stream("Visualize Course Schedule")]
         trace_events = [ev for ev in events if ev.type == "visual_trace"]

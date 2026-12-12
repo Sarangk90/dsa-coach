@@ -1,4 +1,4 @@
-.PHONY: test lint format typecheck check run web dashboard frontend-build test-e2e clean
+.PHONY: test lint format typecheck check run frontend-build test-e2e clean
 
 test:
 	pytest
@@ -11,10 +11,6 @@ typecheck:
 check: lint format typecheck test
 run:
 	python coach.py
-web:
-	python coach.py web
-dashboard:
-	python coach.py dashboard
 frontend-build:
 	cd frontend && npm run build
 test-e2e:

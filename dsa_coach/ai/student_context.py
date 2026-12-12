@@ -352,6 +352,37 @@ def _compute_interview_mode(
     )
 
 
+def _compute_return_guidance(
+    last_active_date: date | None, today: date | None = None
+) -> str | None:
+    """Return warm, no-guilt re-entry guidance when returning after a 3+ day work gap."""
+    if last_active_date is None:
+        return None
+    ref = today or date.today()
+    gap_days = (ref - last_active_date).days
+    if gap_days < 3:
+        return None
+    return (
+        f"RETURN CALIBRATION: Returning after {gap_days} days away — welcome them back "
+        "warmly with ZERO guilt about overdue reviews; start with one fast confidence-building win."
+    )
+
+
+def _compute_time_budget_line(time_budget_mins: int | None) -> str | None:
+    """Return explicit session pacing guidance for busy working professionals."""
+    if time_budget_mins is None:
+        return None
+    if time_budget_mins <= 20:
+        return (
+            f"SESSION BUDGET: {time_budget_mins}-minute sprint — keep turns tight, "
+            "prefer verbal/invariant reps over boilerplate code, and wrap up cleanly on time."
+        )
+    return (
+        f"SESSION BUDGET: {time_budget_mins}-minute focused block — pace for depth, "
+        "full implementation, edge-case testing, and a concise closing takeaway."
+    )
+
+
 async def build_student_context(
     db: Database,
     user_id: str = "default",
@@ -426,14 +457,35 @@ async def build_student_context(
 {_format_activity(weekly_activity)}
 """
 
-    # Always include the computed scaffolding tier and interview mode line.
+    # Always include computed scaffolding tier, interview mode, time budget, and return calibration.
     current_pattern = current_session.current_pattern if current_session else None
     scaffolding_line = _compute_scaffolding_tier(current_pattern, patterns)
     interview_line = _compute_interview_mode(getattr(profile, "interview_date", None))
+    session_meta = (
+        getattr(current_session, "metadata", None) or {} if current_session else {}
+    )
+    budget_raw = session_meta.get("time_budget_mins")
+    budget_line = _compute_time_budget_line(
+        int(budget_raw) if isinstance(budget_raw, int) else None
+    )
+
+    last_event_date: date | None = None
+    if hasattr(db, "get_practice_events"):
+        events = await db.get_practice_events(user_id)
+        if events:
+            last_event_date = max(e.event_date.date() for e in events)
+    return_line = _compute_return_guidance(last_event_date)
+
+    guidance_lines = [scaffolding_line, interview_line]
+    if budget_line:
+        guidance_lines.append(budget_line)
+    if return_line:
+        guidance_lines.append(return_line)
+
+    guidance_block = "\n".join(guidance_lines)
     context += f"""
 ### Adaptive Guidance (computed this turn)
-{scaffolding_line}
-{interview_line}
+{guidance_block}
 """
 
     return context

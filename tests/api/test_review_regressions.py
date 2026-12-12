@@ -74,7 +74,7 @@ async def test_cancel_event_persists_partial_text_and_cancelled_turn_status(
     monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", _stream)
 
     async with Database(tmp_path / "cancel.db") as db:
-        agent = SDKCoachAgent(db=db, allow_browser=False, enable_mcp=False)
+        agent = SDKCoachAgent(db=db, allow_browser=False)
         await agent.initialize()
         cancel_ev = asyncio.Event()
 
@@ -111,7 +111,7 @@ async def test_blind_mode_masks_due_reviews_briefing_and_preserves_disk_pattern_
                 next_review_in=1,
             )
         )
-        agent = SDKCoachAgent(db=db, allow_browser=False, enable_mcp=False)
+        agent = SDKCoachAgent(db=db, allow_browser=False)
         await agent.initialize()
         await agent.set_mode(
             SessionMode.REVIEWING,

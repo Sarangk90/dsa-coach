@@ -9,8 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from .skill_router import compose_active_skills
 from .student_context import (
+    _compute_return_guidance,
     _compute_slice_progress,
+    _compute_time_budget_line,
     _format_activity,
     _format_concepts,
     _format_current_session,
@@ -30,7 +33,9 @@ __all__ = [
     "get_agent_system_prompt",
     "get_agent_system_blocks",
     # Private helpers re-exported for test access
+    "_compute_return_guidance",
     "_compute_slice_progress",
+    "_compute_time_budget_line",
     "_format_activity",
     "_format_concepts",
     "_format_current_session",
@@ -44,62 +49,61 @@ __all__ = [
 
 
 def _build_dynamic_context_text(
-    dashboard_state: dict | None, student_context: str | None
+    dashboard_state: dict | None,
+    student_context: str | None,
+    active_skills: list[str] | None = None,
 ) -> str:
-    """Build the per-turn dynamic context suffix (student data), or "" if none.
+    """Build the per-turn dynamic suffix (active coaching skills + student data)."""
+    parts: list[str] = []
+    if active_skills:
+        skills_text = compose_active_skills(active_skills)
+        if skills_text:
+            parts.append(skills_text)
 
-    Shared by get_agent_system_prompt (flat string, used for the OpenAI path)
-    and get_agent_system_blocks (cache_control-tagged blocks for Anthropic
-    prompt caching) so the two representations can't drift apart.
-    """
-    # Prefer rich student context if available
     if student_context:
-        return student_context
-
-    # Fallback to dashboard_state if student_context is unavailable
-    if dashboard_state:
+        parts.append(student_context)
+    elif dashboard_state:
         profile = dashboard_state.get("profile", {})
         current = dashboard_state.get("current_quest")
         alerts = dashboard_state.get("alerts", [])
 
         member_since = profile.get("member_since") or profile.get("created_at") or "N/A"
-        return f"""## CURRENT SESSION CONTEXT
+        parts.append(
+            f"""## CURRENT SESSION CONTEXT
 - User: {profile.get("name", "Unknown")}
 - Quests Completed: {profile.get("quests_completed", 0)}
 - Member Since: {str(member_since)[:10]}
 - Current Quest: {current["title"] if current else "None"}
 - Alerts: {len(alerts)} items needing attention
 """
+        )
 
-    return ""
+    return "\n\n".join(parts)
 
 
 def get_agent_system_prompt(
-    dashboard_state: dict | None = None, student_context: str | None = None
+    dashboard_state: dict | None = None,
+    student_context: str | None = None,
+    active_skills: list[str] | None = None,
 ) -> str:
-    """
-    Get the system prompt for the coaching agent with student context.
-
-    Flat-string form of the system prompt. Used for the OpenAI path, which
-    doesn't support prompt caching. The Anthropic path should prefer
-    get_agent_system_blocks() so the large static prompt can be served from
-    Anthropic's prompt cache.
-    """
-    dynamic = _build_dynamic_context_text(dashboard_state, student_context)
+    """Flat-string form of the system prompt (used for OpenAI)."""
+    dynamic = _build_dynamic_context_text(
+        dashboard_state, student_context, active_skills=active_skills
+    )
     if not dynamic:
         return COACH_AGENT_SYSTEM_PROMPT
     return f"{COACH_AGENT_SYSTEM_PROMPT}\n\n{dynamic}"
 
 
 def get_agent_system_blocks(
-    dashboard_state: dict | None = None, student_context: str | None = None
+    dashboard_state: dict | None = None,
+    student_context: str | None = None,
+    active_skills: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """
-    Get the system prompt as cache_control-tagged content blocks for Anthropic.
+    """System prompt as cache_control-tagged blocks for Anthropic.
 
-    Splits the always-identical static prompt from the small per-turn dynamic
-    student context into separate blocks, each with its own ephemeral cache
-    breakpoint.
+    Block 1 holds the lean static Core Persona (cached across every turn).
+    Block 2 holds the active situational skills + per-turn student context.
     """
     blocks: list[dict[str, Any]] = [
         {
@@ -109,7 +113,9 @@ def get_agent_system_blocks(
         }
     ]
 
-    dynamic = _build_dynamic_context_text(dashboard_state, student_context)
+    dynamic = _build_dynamic_context_text(
+        dashboard_state, student_context, active_skills=active_skills
+    )
     if dynamic:
         blocks.append(
             {

@@ -170,4 +170,85 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
       page.getByRole("dialog", { name: "Coaching sessions" })
     ).toBeVisible();
   });
+
+  test("Working-pro 15m Sprint launcher, session timer pill, 4D mastery breakdown, and rep closure", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // Zero-decision Study Launcher shows 3 time budgets with 15m Sprint selected by default.
+    const launcher = page.getByTestId("study-launcher");
+    await expect(launcher).toBeVisible();
+    await expect(
+      launcher.getByRole("tab", { name: /15m Sprint/i })
+    ).toHaveAttribute("aria-selected", "true");
+
+    // Switching to 45m Mock adapts the CTA cleanly, then switch back to 15m Sprint and launch.
+    await launcher.getByRole("tab", { name: /45m Mock/i }).click();
+    await expect(
+      launcher.getByRole("button", { name: /Start 45m Mock/i })
+    ).toBeVisible();
+    await launcher.getByRole("tab", { name: /15m Sprint/i }).click();
+    await launcher.getByRole("button", { name: /Start 15m Sprint/i }).click();
+
+    // Quiet 15m timer pill activates in TopBar & coach replies immediately.
+    await expect(page.getByTestId("session-timer-pill")).toContainText("/ 15m");
+    await expect(page.locator("article").first()).toBeVisible();
+
+    // 4-Dimension Mastery breakdown renders in Progress -> Patterns.
+    await page.getByRole("button", { name: "Progress" }).click();
+    await page.getByRole("tab", { name: "Patterns" }).click();
+    const breakdown = page.getByLabel("4-dimension mastery breakdown").first();
+    await expect(breakdown).toBeVisible();
+    await expect(breakdown).toContainText("Derivation");
+    await expect(breakdown).toContainText("Retention");
+    await expect(breakdown).toContainText("Blind Signal");
+    await expect(breakdown).toContainText("Concepts");
+  });
+
+  test("45m Deep Rep launcher, Rep Closure Done flow, and Pattern Drill missed-card Blind handoff", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    // Launch 45m Deep Rep from Study Launcher -> opens Code drawer & 45m timer pill.
+    const launcher = page.getByTestId("study-launcher");
+    await launcher.getByRole("tab", { name: /45m Deep/i }).click();
+    await launcher.getByRole("button", { name: /Start 45m Deep Rep/i }).click();
+
+    await expect(page.getByTestId("session-timer-pill")).toContainText("/ 45m");
+    await expect(page.getByTestId("python-code-editor")).toBeVisible();
+
+    // Mark Solved -> Rep Closure banner renders cleanly and Done dismisses it.
+    await page.getByRole("button", { name: "Mark Solved" }).click();
+    const closure = page.getByTestId("rep-closure-banner");
+    await expect(closure).toBeVisible();
+    await closure.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(closure).not.toBeVisible();
+
+    // Pattern Drill: intentionally click through until we hit a wrong choice (or complete card),
+    // verifying Practice Blind handoff works whenever a choice is missed.
+    await page.getByRole("button", { name: "Progress" }).click();
+    await page.getByRole("button", { name: /3-min Pattern Drill/i }).click();
+    await expect(page.getByText(/Pattern Recognition Drill · 1\/5/i)).toBeVisible();
+
+    let triggeredBlindHandoff = false;
+    for (let step = 0; step < 5; step++) {
+      const choiceButtons = page.locator("div.grid button").filter({ hasText: /.+/ });
+      await choiceButtons.first().click();
+      const practiceBlindBtn = page.getByRole("button", { name: /Practice Blind →/i });
+      if (await practiceBlindBtn.isVisible()) {
+        await practiceBlindBtn.click();
+        await expect(page.getByRole("button", { name: /Reveal Pattern/i })).toBeVisible();
+        await expect(page.getByTestId("python-code-editor")).toBeVisible();
+        triggeredBlindHandoff = true;
+        break;
+      }
+      await page.getByRole("button", { name: /Next →/i }).click();
+    }
+    // Either we verified the missed-card handoff or answered all 5 right cleanly.
+    if (!triggeredBlindHandoff) {
+      await expect(page.getByText(/Drill complete/i)).toBeVisible();
+    }
+  });
 });

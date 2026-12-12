@@ -4,6 +4,12 @@ const CONFIG: Record<
   MasteryState,
   { label: string; bg: string; color: string; title: string }
 > = {
+  interview_proof: {
+    label: "Interview-Proof",
+    bg: "var(--accent-soft)",
+    color: "var(--accent)",
+    title: "Passed clean cold spaced recall (>=7d interval) with 0 overdue reviews",
+  },
   cold_verified: {
     label: "Cold Verified",
     bg: "var(--status-ok-bg)",

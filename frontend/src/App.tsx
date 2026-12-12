@@ -10,13 +10,14 @@ import type {
   RunSolutionResponse,
   SessionDetail,
   SessionMode,
+  StudyBudget,
   SurfaceView,
   VisualTracePayload,
 } from "./api/types";
 import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
-import { CoachView } from "./features/coach/CoachView";
+import { CoachView, type RepClosureBanner } from "./features/coach/CoachView";
 import { VisualTraceDrawer } from "./features/coach/VisualTraceDrawer";
 import { ProgressView } from "./features/progress/ProgressView";
 
@@ -65,6 +66,8 @@ export function App() {
   const [finishing, setFinishing] = useState(false);
   const [runPassedForQuest, setRunPassedForQuest] = useState<string | null>(null);
   const [learnerTurnsCount, setLearnerTurnsCount] = useState(0);
+  const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
+  const [repClosure, setRepClosure] = useState<RepClosureBanner | null>(null);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -114,6 +117,7 @@ export function App() {
       pattern_id?: string | null;
       quest_id?: string | null;
       blind_mode?: boolean;
+      time_budget_mins?: number | null;
     }) => {
       abortRef.current?.abort();
       abortRef.current = null;
@@ -129,6 +133,8 @@ export function App() {
       setVisualTrace(null);
       setRunPassedForQuest(null);
       setLearnerTurnsCount(0);
+      setRepClosure(null);
+      setSessionStartedAt(opts?.time_budget_mins ? Date.now() : null);
       const b = await api.getBriefing(created.id);
       if (activeSessionIdRef.current === created.id) {
         setBriefing(b);
@@ -392,6 +398,122 @@ export function App() {
     }
   };
 
+  const handleLaunchBudgetSession = async (budget: StudyBudget) => {
+    const dash = dashboardQuery.data;
+    const dueToday = dash?.review_batch.today || [];
+    const primaryDue = dueToday[0] || null;
+    const nextUp = dash?.next_up || null;
+
+    if (budget === "sprint_15") {
+      if (primaryDue) {
+        const sess = await startFreshSession({
+          mode: "reviewing",
+          pattern_id: primaryDue.pattern_id,
+          quest_id: primaryDue.quest_id,
+          blind_mode: true,
+          time_budget_mins: 15,
+        });
+        setView("coach");
+        await sendMessage(
+          `15-minute Blind Sprint on "${primaryDue.title}". Don't name the pattern — quiz me verbally on the constraint signal, core invariant, and Big-O so I can complete a crisp rep in under 10 minutes.`,
+          sess,
+          { isKickoff: true }
+        );
+        return;
+      }
+      if (nextUp) {
+        const sess = await startFreshSession({
+          mode: "practicing",
+          pattern_id: nextUp.pattern_id,
+          quest_id: nextUp.quest_id,
+          blind_mode: nextUp.blind_recommended,
+          time_budget_mins: 15,
+        });
+        setView("coach");
+        await sendMessage(
+          `I have 15 minutes right now. Let's do a fast mental/verbal DIVE walkthrough on "${nextUp.title}" — help me derive the pattern trigger, invariant, and complexity quickly.`,
+          sess,
+          { isKickoff: true }
+        );
+        return;
+      }
+      const sess = await startFreshSession({
+        mode: "reviewing",
+        blind_mode: true,
+        time_budget_mins: 15,
+      });
+      setView("coach");
+      await sendMessage(
+        "I have 15 minutes for a quick DSA sprint. Give me one blind pattern-recognition scenario and ask me to spot the constraint signal and invariant.",
+        sess,
+        { isKickoff: true }
+      );
+      return;
+    }
+
+    if (budget === "mock_45") {
+      const targetQuestId = primaryDue?.quest_id || nextUp?.quest_id || null;
+      const targetPatternId = primaryDue?.pattern_id || nextUp?.pattern_id || null;
+      const targetTitle = primaryDue?.title || nextUp?.title || "a Google L6 DSA problem";
+      const sess = await startFreshSession({
+        mode: "simulating",
+        pattern_id: targetPatternId,
+        quest_id: targetQuestId,
+        blind_mode: true,
+        time_budget_mins: 45,
+      });
+      setView("coach");
+      if (targetQuestId) {
+        setDrawerOpen(true);
+        setDrawerTab("code");
+      }
+      await sendMessage(
+        `Start a realistic 45-minute Blind mock interview on "${targetTitle}". Act as a senior FAANG interviewer — hide the pattern, require clarifying questions + brute-force baseline before coding, and score me at the end.`,
+        sess,
+        { isKickoff: true }
+      );
+      return;
+    }
+
+    // deep_45
+    const target = nextUp || (primaryDue
+      ? {
+          quest_id: primaryDue.quest_id,
+          pattern_id: primaryDue.pattern_id,
+          title: primaryDue.title,
+          blind_recommended: true,
+        }
+      : null);
+    if (target) {
+      const sess = await startFreshSession({
+        mode: "practicing",
+        pattern_id: target.pattern_id,
+        quest_id: target.quest_id,
+        blind_mode: target.blind_recommended,
+        time_budget_mins: 45,
+      });
+      setView("coach");
+      setDrawerOpen(true);
+      setDrawerTab("code");
+      await sendMessage(
+        `I have a 45-minute focused study block for "${target.title}". Walk me through DIVE into a clean Python implementation and edge-case check.`,
+        sess,
+        { isKickoff: true }
+      );
+    } else {
+      const sess = await startFreshSession({
+        mode: "practicing",
+        time_budget_mins: 45,
+      });
+      setView("coach");
+      await sendMessage(
+        "I have 45 minutes for a deep DSA study session. Recommend my highest-leverage problem right now and kick off DIVE.",
+        sess,
+        { isKickoff: true }
+      );
+    }
+  };
+
   const handleQuickAction = async (
     action: BriefingResponse["suggested_actions"][number]
   ) => {
@@ -487,12 +609,18 @@ export function App() {
       `solve-${questId}-${Date.now()}`
     );
     invalidateProgress();
-    notify(
-      res.already_completed
-        ? `${res.title} was already marked solved`
-        : `Logged "${res.title}" (${hintsUsed === 0 ? "Cold Verified" : `${hintsUsed} hints`})`,
-      "success"
-    );
+    const nextReview =
+      (dashboardQuery.data?.review_batch.today || []).find(
+        (r) => r.quest_id !== questId
+      ) || null;
+    const label = hintsUsed === 0 ? "Cold Verified" : `${hintsUsed} hints`;
+    setRepClosure({
+      headline: res.already_completed
+        ? `${res.title} already logged`
+        : `Logged "${res.title}" (${label})`,
+      detail: `Pattern mastery ${res.pattern_progress}%`,
+      nextReview,
+    });
   };
 
   const handleRecordReview = async (
@@ -511,12 +639,15 @@ export function App() {
       `review-${questId}-${Date.now()}`
     );
     invalidateProgress();
-    notify(
-      success
-        ? `Review recorded — next due ${res.next_review_date}`
-        : `Marked for re-review tomorrow (${res.next_review_date})`,
-      success ? "success" : "info"
-    );
+    const nextReview =
+      (dashboardQuery.data?.review_batch.today || []).find(
+        (r) => r.quest_id !== questId
+      ) || null;
+    setRepClosure({
+      headline: success ? "Cold recall logged" : "Queued for quick re-review",
+      detail: `Next due ${res.next_review_date}`,
+      nextReview,
+    });
   };
 
   const handleFinishSession = async () => {
@@ -562,6 +693,8 @@ export function App() {
         mode={activeSession?.mode || "greeting"}
         blindMode={Boolean(activeSession?.blind_mode)}
         onToggleBlindMode={() => void handleToggleBlindMode()}
+        timeBudgetMins={activeSession?.time_budget_mins ?? null}
+        sessionStartedAt={sessionStartedAt}
       />
 
       <main id="main-content" className="flex-1 min-h-0 flex flex-col">
@@ -569,6 +702,7 @@ export function App() {
           <CoachView
             messages={messages}
             briefing={briefing}
+            dashboard={dashboardQuery.data}
             streaming={streaming}
             streamingText={streamingText}
             streamingThinking={streamingThinking}
@@ -576,8 +710,20 @@ export function App() {
             onSendMessage={(text) => void sendMessage(text)}
             onStopStreaming={handleStopStreaming}
             onQuickAction={(action) => void handleQuickAction(action)}
+            onLaunchBudgetSession={(budget) => void handleLaunchBudgetSession(budget)}
             onFinishSession={() => void handleFinishSession()}
             finishing={finishing}
+            repClosure={repClosure}
+            onDismissRepClosure={() => {
+              setRepClosure(null);
+              if (messages.length >= 2) {
+                void handleFinishSession();
+              }
+            }}
+            onChainNextReview={(item) => {
+              setRepClosure(null);
+              void handleStartReview(item, true);
+            }}
             drawerOpen={drawerOpen}
             onCloseDrawer={() => setDrawerOpen(false)}
             activeQuestId={activeSession?.current_quest ?? null}

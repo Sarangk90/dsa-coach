@@ -155,6 +155,67 @@ export function PatternsTab({
                   </button>
                 </div>
 
+                {/* 4-Dimension Mastery Breakdown */}
+                {pat.mastery_breakdown && (
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[0.74rem]"
+                    aria-label="4-dimension mastery breakdown"
+                  >
+                    {[
+                      {
+                        label: "Derivation",
+                        val: pat.mastery_breakdown.coverage,
+                        max: 40,
+                      },
+                      {
+                        label: "Retention",
+                        val: pat.mastery_breakdown.retention,
+                        max: 30,
+                      },
+                      {
+                        label: "Blind Signal",
+                        val: pat.mastery_breakdown.recognition,
+                        max: 20,
+                      },
+                      {
+                        label: "Concepts",
+                        val: pat.mastery_breakdown.concepts,
+                        max: 10,
+                      },
+                    ].map((dim) => (
+                      <div
+                        key={dim.label}
+                        className="px-2.5 py-1.5 rounded-lg border"
+                        style={{
+                          backgroundColor: "var(--bg-subtle)",
+                          borderColor: "var(--border-hairline)",
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span style={{ color: "var(--text-secondary)" }}>
+                            {dim.label}
+                          </span>
+                          <span className="font-semibold tabular-nums">
+                            {dim.val}/{dim.max}
+                          </span>
+                        </div>
+                        <div
+                          className="mt-1 h-1 rounded-full overflow-hidden"
+                          style={{ backgroundColor: "var(--bg-surface)" }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.round((dim.val / dim.max) * 100)}%`,
+                              backgroundColor: "var(--accent)",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {/* 4-Stage Mastery Ladder */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {pat.ladder.stages.map((st) => (

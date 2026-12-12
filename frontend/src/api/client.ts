@@ -128,6 +128,7 @@ export const api = {
     pattern_id?: string | null;
     quest_id?: string | null;
     blind_mode?: boolean;
+    time_budget_mins?: number | null;
   }) =>
     apiFetch<SessionDetail>("/api/sessions", {
       method: "POST",
@@ -151,6 +152,7 @@ export const api = {
       pattern_id?: string | null;
       quest_id?: string | null;
       blind_mode?: boolean;
+      time_budget_mins?: number | null;
     }
   ) =>
     apiFetch<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}/mode`, {

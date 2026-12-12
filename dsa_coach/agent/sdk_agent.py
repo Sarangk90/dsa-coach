@@ -17,8 +17,8 @@ from typing import Any
 
 from ..ai.client import PREFERRED_PROVIDER, LLMConfig, LLMResponse, TokenUsage
 from ..ai.prompts import build_student_context, get_agent_system_blocks
+from ..ai.skill_router import select_skills
 from ..ai.tracing import traced_turn
-from ..mcp.client import MCPObsidianClient
 from ..storage.db import Database
 from ..storage.models import Session
 from ..tools.registry import ToolRegistry, ToolResult
@@ -59,15 +59,13 @@ class SDKCoachAgent:
         db: Database,
         user_id: str = "default",
         max_tool_iterations: int = 5,
-        allow_browser: bool = True,
-        enable_mcp: bool = True,
+        allow_browser: bool = False,
         solutions_dir: Path | None = None,
     ):
         self.db = db
         self.user_id = user_id
         self.max_tool_iterations = max_tool_iterations
         self.allow_browser = allow_browser
-        self.enable_mcp = enable_mcp
         self.solutions_dir = solutions_dir
 
         self.tools = ToolRegistry()
@@ -76,8 +74,8 @@ class SDKCoachAgent:
 
         self._dashboard_state: dict | None = None
         self._student_context: str | None = None
+        self._has_friction: bool = False
         self._token_usage: TokenUsage | None = None
-        self._mcp: MCPObsidianClient = MCPObsidianClient()
 
     async def initialize(self, *, session_id: str | None = None) -> None:
         """Initialize the agent, starting a fresh session or resuming ``session_id``."""
@@ -93,10 +91,6 @@ class SDKCoachAgent:
         # Initialize token usage tracking
         context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
         self._token_usage = TokenUsage(context_limit=context_limit)
-
-        # Connect MCP Obsidian only when enabled (disabled in browser studio)
-        if self.enable_mcp:
-            await self._mcp.connect()
 
         # Restore workflow state from active session metadata if available
         self.sync_workflow_from_session()
@@ -120,8 +114,9 @@ class SDKCoachAgent:
         pattern_id: str | None = None,
         quest_id: str | None = None,
         blind_mode: bool | None = None,
+        time_budget_mins: int | None = None,
     ) -> WorkflowState:
-        """Explicitly transition session workflow mode, focus, and blind-mode flag."""
+        """Explicitly transition session workflow mode, focus, blind mode, and time budget."""
         self.workflow.transition_to(mode)
         if pattern_id is not None:
             self.workflow.state.current_pattern = pattern_id
@@ -129,6 +124,8 @@ class SDKCoachAgent:
             self.workflow.state.current_quest = quest_id
         if blind_mode is not None:
             self.workflow.state.metadata["blind_mode"] = blind_mode
+        if time_budget_mins is not None:
+            self.workflow.state.metadata["time_budget_mins"] = time_budget_mins
 
         active = getattr(self.session, "session", None)
         if active is not None:
@@ -156,6 +153,8 @@ class SDKCoachAgent:
             patch = dict(self.workflow.state.to_dict())
             if blind_mode is not None:
                 patch["blind_mode"] = blind_mode
+            if time_budget_mins is not None:
+                patch["time_budget_mins"] = time_budget_mins
             await self._persist_workflow_state(extra_patch=patch)
 
         await self._refresh_student_context()
@@ -171,8 +170,8 @@ class SDKCoachAgent:
             self.workflow.state = WorkflowState()
 
     async def close(self) -> None:
-        """Clean up external agent resources (e.g., MCP connections)."""
-        await self._mcp.close()
+        """Clean up external agent resources."""
+        return
 
     async def refresh_student_context(self) -> None:
         """Refresh the comprehensive student context for system prompt."""
@@ -199,13 +198,17 @@ class SDKCoachAgent:
         return active.id if active else None
 
     async def _refresh_student_context(self) -> None:
-        """Refresh the comprehensive student context for system prompt."""
+        """Refresh the comprehensive student context and friction signals for skill routing."""
         try:
             self._student_context = await build_student_context(
                 self.db, self.user_id, session_id=self._active_session_id()
             )
+            struggling = await self.db.get_struggling_concepts(self.user_id)
+            recurring = await self.db.get_recurring_mistake_types(self.user_id)
+            self._has_friction = bool(struggling or recurring)
         except Exception:
             self._student_context = None
+            self._has_friction = False
 
     async def refresh_dashboard(self) -> None:
         """Refresh the dashboard state for context."""
@@ -253,24 +256,36 @@ class SDKCoachAgent:
         except Exception:
             pass  # Don't fail on state persistence
 
-    def get_system_prompt(self) -> list[dict]:
-        """Get the system prompt as cache_control-tagged blocks with student context.
+    def _time_budget_mins(self) -> int | None:
+        active = getattr(self.session, "session", None)
+        raw = (
+            (active.metadata or {}).get("time_budget_mins") if active else None
+        ) or self.workflow.state.metadata.get("time_budget_mins")
+        return int(raw) if isinstance(raw, int) else None
 
-        Returned as blocks (not a flat string) so the large static prompt can
-        be served from Anthropic's prompt cache independently of the small,
-        per-turn dynamic student context. get_ai_response_with_tools flattens
-        this to a string automatically when routed to OpenAI.
-        """
+    def get_active_skills(self) -> list[str]:
+        """Select modular coaching skills for the current session state."""
+        return select_skills(
+            mode=self.workflow.state.mode,
+            blind_mode=self._is_blind_mode(),
+            time_budget_mins=self._time_budget_mins(),
+            has_friction=self._has_friction,
+        )
+
+    def get_system_prompt(self) -> list[dict]:
+        """Get the system prompt as cache_control-tagged blocks with active skills & context."""
         return get_agent_system_blocks(
             dashboard_state=self._dashboard_state,
             student_context=self._student_context,
+            active_skills=self.get_active_skills(),
         )
 
     def get_tools_for_llm(self) -> list[dict]:
-        """Get tool definitions for the agent (local + MCP)."""
-        tools = self.tools.to_anthropic_tools()
-        tools.extend(self._mcp.get_tools_for_llm())
-        return tools
+        """Get mode-aligned tool definitions for the active workflow state."""
+        allowed = self.workflow.get_available_tools()
+        all_tools = self.tools.to_anthropic_tools()
+        scoped = [t for t in all_tools if t["name"] in allowed]
+        return scoped or all_tools
 
     async def run(
         self,
@@ -754,49 +769,6 @@ class SDKCoachAgent:
                 )
             else:
                 await self.session.add_tool_call(tc.name, tc.arguments)
-
-            # Route MCP tool calls separately (no workflow hooks)
-            if self.enable_mcp and self._mcp.is_mcp_tool(tc.name):
-                try:
-                    content = await self._mcp.call_tool(tc.name, tc.arguments)
-                    results.append(
-                        LLMToolResult(
-                            tool_use_id=tc.id,
-                            content=content,
-                            is_error=False,
-                        )
-                    )
-                    raw_results.append(ToolResult(success=True, message=content))
-                    if isinstance(self.session, SessionManager):
-                        await self.session.add_tool_result(
-                            tc.name, content, tool_use_id=tc.id, turn_id=turn_id
-                        )
-                    else:
-                        await self.session.add_tool_result(tc.name, content)
-                except Exception as e:
-                    error_msg = f"MCP tool failed: {e}"
-                    errors_for_ui.append({"tool": tc.name, "error": str(e)})
-                    results.append(
-                        LLMToolResult(
-                            tool_use_id=tc.id,
-                            content=error_msg,
-                            is_error=True,
-                        )
-                    )
-                    raw_results.append(ToolResult(success=False, error=error_msg))
-                    if isinstance(self.session, SessionManager):
-                        await self.session.add_tool_result(
-                            tc.name,
-                            error_msg,
-                            is_error=True,
-                            tool_use_id=tc.id,
-                            turn_id=turn_id,
-                        )
-                    else:
-                        await self.session.add_tool_result(
-                            tc.name, error_msg, is_error=True
-                        )
-                continue
 
             kwargs = {
                 **tc.arguments,

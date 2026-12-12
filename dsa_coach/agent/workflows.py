@@ -36,9 +36,12 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
         "list_patterns",
         "get_progress_summary",
         "start_quest",
+        "diagnose_understanding",
+        "record_review",
     },
     SessionMode.PRACTICING: {
         "get_dashboard",
+        "start_quest",
         "complete_quest",
         "get_hint",
         "manage_solution",
@@ -52,7 +55,7 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
         "record_learning",
         "get_teaching_context",
         "get_pattern_details",
-        "start_quest",  # To transition to practice
+        "start_quest",
     },
     SessionMode.REVIEWING: {
         "get_dashboard",
@@ -60,17 +63,22 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
         "record_review",
         "get_hint",
         "record_learning",
+        "manage_solution",
+        "review_code",
+        "start_quest",
     },
     SessionMode.SIMULATING: {
         "get_dashboard",
         "get_hint",
         "record_learning",
         "complete_quest",
+        "manage_solution",
+        "review_code",
+        "start_quest",
     },
 }
 
 # Universal tools available in all modes
-# Note: Obsidian note tools are now provided via MCP (not in this set)
 UNIVERSAL_TOOLS: set[str] = {
     "get_dashboard",
     "list_patterns",
@@ -78,6 +86,7 @@ UNIVERSAL_TOOLS: set[str] = {
     "set_curriculum_mode",
     "reschedule_review",
     "show_visual_trace",
+    "get_curriculum_overview",
 }
 
 

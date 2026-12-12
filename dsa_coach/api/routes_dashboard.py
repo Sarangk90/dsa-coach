@@ -108,7 +108,14 @@ async def pattern_detail(
 
 @router.get("/drill/patterns")
 async def pattern_drill(
+    request: Request,
     count: int = Query(default=5, ge=1, le=10),
+    source: str = Query(default="fast_track"),
 ) -> dict:
-    """Return unlabeled 3-minute Pattern Recognition Drill items."""
-    return {"items": generate_pattern_drill(count=count)}
+    """Return unlabeled 3-minute Pattern Recognition Drill items weighted toward weak patterns."""
+    st = _state(request)
+    all_progress = await st.db.get_all_pattern_progress(st.user_id)
+    weak = [p.pattern_id for p in sorted(all_progress, key=lambda p: p.progress)[:6]]
+    return {
+        "items": generate_pattern_drill(count=count, weak_patterns=weak, source=source)
+    }

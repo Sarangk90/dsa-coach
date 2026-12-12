@@ -14,6 +14,7 @@ class CreateSessionRequest(BaseModel):
     pattern_id: str | None = None
     quest_id: str | None = None
     blind_mode: bool = False
+    time_budget_mins: int | None = Field(default=None, ge=5, le=180)
 
 
 class UpdateSessionModeRequest(BaseModel):
@@ -21,6 +22,7 @@ class UpdateSessionModeRequest(BaseModel):
     pattern_id: str | None = None
     quest_id: str | None = None
     blind_mode: bool | None = None
+    time_budget_mins: int | None = Field(default=None, ge=5, le=180)
 
 
 class ChatTurnRequest(BaseModel):

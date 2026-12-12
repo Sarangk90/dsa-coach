@@ -362,9 +362,7 @@ async def manage_solution(
         solution_file, existed = ensure_quest_solution_file(
             quest, quest_id, solutions_dir=target_dir
         )
-        display_path = (
-            f"solutions/{quest_id}.py" if blind_mode else str(solution_file)
-        )
+        display_path = f"solutions/{quest_id}.py" if blind_mode else str(solution_file)
         msg = (
             f"Solution file already exists: {display_path}"
             if existed

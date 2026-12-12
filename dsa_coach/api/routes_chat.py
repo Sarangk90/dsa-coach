@@ -48,6 +48,7 @@ def _serialize_session(session: Session) -> dict[str, Any]:
         "current_quest": session.current_quest,
         "mode": meta.get("mode", SessionMode.GREETING.value),
         "blind_mode": blind_mode,
+        "time_budget_mins": meta.get("time_budget_mins"),
         "metadata": meta,
     }
 
@@ -61,7 +62,6 @@ async def _load_agent_for_session(st: AppState, session_id: str) -> SDKCoachAgen
         db=st.db,
         user_id=st.user_id,
         allow_browser=False,
-        enable_mcp=False,
         solutions_dir=st.solutions_dir,
     )
     resumed = await agent.resume_session(session_id)
@@ -92,7 +92,6 @@ async def create_session_endpoint(
         db=st.db,
         user_id=st.user_id,
         allow_browser=False,
-        enable_mcp=False,
         solutions_dir=st.solutions_dir,
     )
     await agent.initialize()
@@ -102,6 +101,7 @@ async def create_session_endpoint(
         pattern_id=payload.pattern_id,
         quest_id=payload.quest_id,
         blind_mode=payload.blind_mode,
+        time_budget_mins=payload.time_budget_mins,
     )
     session = agent.session.session
     assert session is not None
@@ -197,6 +197,7 @@ async def update_session_mode(
             pattern_id=payload.pattern_id,
             quest_id=payload.quest_id,
             blind_mode=payload.blind_mode,
+            time_budget_mins=payload.time_budget_mins,
         )
         session = await st.db.get_session(session_id)
         assert session is not None

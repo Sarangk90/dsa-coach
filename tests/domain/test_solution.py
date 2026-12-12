@@ -1,35 +1,49 @@
-from dsa_coach import solution
+"""Tests for quest solution file creation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from dsa_coach.solution import ensure_quest_solution_file
 
 
-def test_create_solution_file(mock_workspace):
+def test_ensure_quest_solution_file_creates_and_is_idempotent(tmp_path: Path):
     quest = {
-        "problem_id": "test_quest",
-        "problem_name": "Test Quest",
-        "pattern_name": "Sliding Window",
+        "title": "Two Sum",
+        "pattern": "arrays_hashing",
         "difficulty": "easy",
-        "url": "http://example.com",
-        "template": "# Code here",
+        "link": "https://leetcode.com/problems/two-sum/",
     }
 
-    filepath = solution.create_solution_file(quest)
-
+    filepath, existed = ensure_quest_solution_file(
+        quest, "arrays_hashing_two_sum", solutions_dir=tmp_path
+    )
+    assert existed is False
     assert filepath.exists()
-    assert filepath.name == "test_quest.py"
-    assert "sliding_window" in str(filepath)
-
+    assert filepath == tmp_path / "arrays_hashing" / "arrays_hashing_two_sum.py"
     content = filepath.read_text()
-    assert "# Code here" in content
-    assert "Quest: Test Quest" in content
+    assert "def two_sum" in content
+    assert "Two Sum" in content
+
+    # Second call preserves user edits and reports existed=True.
+    filepath.write_text("# custom user edit\n")
+    filepath2, existed2 = ensure_quest_solution_file(
+        quest, "arrays_hashing_two_sum", solutions_dir=tmp_path
+    )
+    assert existed2 is True
+    assert filepath2 == filepath
+    assert filepath2.read_text() == "# custom user edit\n"
 
 
-def test_create_solution_file_no_template(mock_workspace):
+def test_ensure_quest_solution_file_uses_fallback_when_no_spec(tmp_path: Path):
     quest = {
-        "problem_id": "test_quest_2",
-        "problem_name": "Test Quest 2",
-        "pattern_name": "Arrays",
+        "title": "Custom Problem",
+        "pattern": "graphs",
+        "difficulty": "medium",
     }
 
-    filepath = solution.create_solution_file(quest)
-
-    content = filepath.read_text()
-    assert "# Your solution here" in content
+    filepath, existed = ensure_quest_solution_file(
+        quest, "graphs_custom_problem", solutions_dir=tmp_path
+    )
+    assert existed is False
+    assert "# Your code here" in filepath.read_text()

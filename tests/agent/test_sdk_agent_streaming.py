@@ -75,9 +75,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
     )
 
     async with Database(tmp_path / "agent.db") as db:
-        agent = SDKCoachAgent(
-            db=db, user_id="default", allow_browser=False, enable_mcp=False
-        )
+        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
         await agent.initialize()
 
         events = [
@@ -115,9 +113,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
         assert tool_results[0].tool_use_id == "tu_start_1"
 
         # Resuming the session produces valid alternating roles (no consecutive user messages).
-        agent2 = SDKCoachAgent(
-            db=db, user_id="default", allow_browser=False, enable_mcp=False
-        )
+        agent2 = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
         resumed = await agent2.resume_session(session_id)
         assert resumed is not None
         llm_msgs = agent2.session.get_messages_for_llm()
@@ -131,9 +127,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
 async def test_agent_set_mode_and_daily_briefing(tmp_path: Path):
     """set_mode updates workflow + session focus + blind_mode; get_daily_briefing returns structured data."""
     async with Database(tmp_path / "briefing.db") as db:
-        agent = SDKCoachAgent(
-            db=db, user_id="default", allow_browser=False, enable_mcp=False
-        )
+        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
         await agent.initialize()
 
         state = await agent.set_mode(

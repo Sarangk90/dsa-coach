@@ -14,9 +14,16 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
-from dsa_coach.constants import MASTERY_THRESHOLD
-from dsa_coach.curriculum import get_curriculum_data
-from dsa_coach.domain.readiness import classify_review_urgency, review_due_date
+from dsa_coach.curriculum import get_curriculum_data, load_all_problems
+from dsa_coach.domain.mastery import (
+    classify_problem_mastery,
+    compute_pattern_mastery,
+)
+from dsa_coach.domain.readiness import (
+    classify_review_urgency,
+    compute_readiness,
+    review_due_date,
+)
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import (
     ConceptUnderstanding,
@@ -24,7 +31,6 @@ from dsa_coach.storage.models import (
     PracticeEvent,
     QuestCompletion,
 )
-from dsa_coach.web.data import load_all_problems
 
 DEFAULT_DAILY_REVIEW_CAP = 4
 _MAX_CONCEPT_NOTES = 6
@@ -33,24 +39,14 @@ _MAX_CONCEPT_NOTES = 6
 def classify_mastery_status(
     completion: QuestCompletion | None,
     events: list[PracticeEvent],
+    today: date | None = None,
 ) -> str:
     """Honestly classify a problem's mastery state from tracked evidence.
 
-    Returns one of: ``"not_started"``, ``"cold_verified"``, ``"assisted"``, ``"legacy"``.
-    Pre-v8 completions whose events all have ``assistance_tracked=False`` are
-    labelled ``"legacy"`` rather than fabricating a "Cold Verified" badge.
+    Returns one of: ``"not_started"``, ``"interview_proof"``, ``"cold_verified"``,
+    ``"assisted"``, ``"legacy"``.
     """
-    if completion is None:
-        return "not_started"
-
-    tracked = [e for e in events if e.assistance_tracked]
-    if any(e.success and e.hints_used == 0 for e in tracked):
-        return "cold_verified"
-    if tracked:
-        return "assisted"
-    if not completion.success or completion.hints_used > 0:
-        return "assisted"
-    return "legacy"
+    return classify_problem_mastery(completion, events, today=today)
 
 
 def _normalize_source(source: str | None) -> str | None:
@@ -251,12 +247,16 @@ async def get_dashboard_summary(
     today_batch = due_items[:daily_cap]
     overflow = due_items[daily_cap:]
 
+    interview_proof_count = 0
     cold_count = 0
     assisted_count = 0
     legacy_count = 0
     for qid, comp in completions.items():
-        state = classify_mastery_status(comp, events_by_quest.get(qid, []))
-        if state == "cold_verified":
+        state = classify_mastery_status(comp, events_by_quest.get(qid, []), today)
+        if state == "interview_proof":
+            interview_proof_count += 1
+            cold_count += 1
+        elif state == "cold_verified":
             cold_count += 1
         elif state == "assisted":
             assisted_count += 1
@@ -275,6 +275,12 @@ async def get_dashboard_summary(
     completed_count = len(completions)
     overall_pct = (
         round((completed_count / total_problems) * 100) if total_problems else 0
+    )
+    overdue_count = sum(1 for item in due_items if item["urgency"] == "overdue")
+    readiness_score = compute_readiness(completed_count, total_problems, overdue_count)
+    last_active_date = max((e.event_date.date() for e in events), default=None)
+    days_since_last_practice = (
+        (today - last_active_date).days if last_active_date is not None else None
     )
 
     # Recommend next problem: first due review, else first unsolved Slice 1 problem.
@@ -327,14 +333,15 @@ async def get_dashboard_summary(
             "completed": completed_count,
             "total_problems": total_problems,
             "overall_progress": overall_pct,
+            "readiness_score": readiness_score,
             "streak_days": _compute_streak_days(events, today),
+            "days_since_last_practice": days_since_last_practice,
+            "interview_proof_count": interview_proof_count,
             "cold_verified_count": cold_count,
             "assisted_count": assisted_count,
             "legacy_count": legacy_count,
             "due_reviews_count": len(due_items),
-            "overdue_count": sum(
-                1 for item in due_items if item["urgency"] == "overdue"
-            ),
+            "overdue_count": overdue_count,
         },
         "review_batch": {
             "cap": daily_cap,
@@ -493,24 +500,38 @@ async def get_pattern_roadmaps(
         pp = progress_by_pattern.get(pid)
 
         solved_count = 0
+        interview_proof_count = 0
         cold_count = 0
         assisted_count = 0
         legacy_count = 0
         overdue_count = 0
         due_today_count = 0
+        blind_passes = 0
+        blind_attempts = 0
+        problem_states: list[str] = []
         formatted_problems: list[dict[str, Any]] = []
 
         for p in p_rows:
             qid = p["problem_id"]
             comp = completions.get(qid)
             q_events = events_by_quest.get(qid, [])
-            mastery_state = classify_mastery_status(comp, q_events)
+            mastery_state = classify_mastery_status(comp, q_events, today)
+            problem_states.append(mastery_state)
+
+            for ev in q_events:
+                if ev.assistance_tracked and ev.event_type == "review":
+                    blind_attempts += 1
+                    if ev.success and ev.hints_used == 0:
+                        blind_passes += 1
 
             next_review_date_str: str | None = None
             urgency = "todo"
             if comp:
                 solved_count += 1
-                if mastery_state == "cold_verified":
+                if mastery_state == "interview_proof":
+                    interview_proof_count += 1
+                    cold_count += 1
+                elif mastery_state == "cold_verified":
                     cold_count += 1
                 elif mastery_state == "assisted":
                     assisted_count += 1
@@ -548,14 +569,30 @@ async def get_pattern_roadmaps(
             )
 
         total = len(p_rows)
-        derived_pct = round((solved_count / total) * 100) if total else 0
-        progress_score = pp.progress if pp else derived_pct
-        mastered = bool(pp.mastered) if pp else (progress_score >= MASTERY_THRESHOLD)
-
         stored_concepts = concepts_by_pattern.get(pid, [])
         understood_count = sum(1 for c in stored_concepts if c.understood)
         curriculum_concepts = meta.get("concepts", [])
         concepts_total = max(len(curriculum_concepts), len(stored_concepts))
+        recurring_mistakes = sum(
+            1
+            for m in mistakes_by_pattern.get(pid, [])
+            if m.get("recurrence_count", 1) >= 2
+        )
+
+        mastery_breakdown = compute_pattern_mastery(
+            total_problems=total,
+            problem_states=problem_states,
+            overdue_count=overdue_count,
+            concepts_understood=understood_count,
+            concepts_total=concepts_total,
+            recurring_mistakes=recurring_mistakes,
+            blind_passes=blind_passes,
+            blind_attempts=blind_attempts,
+        )
+        progress_score = (
+            mastery_breakdown.overall if solved_count > 0 or pp is None else pp.progress
+        )
+        mastered = mastery_breakdown.tier == "interview_proof"
 
         ladder = _build_mastery_ladder(
             concepts_understood=understood_count,
@@ -576,12 +613,14 @@ async def get_pattern_roadmaps(
                 "progress": progress_score,
                 "solved": solved_count,
                 "total": total,
+                "interview_proof": interview_proof_count,
                 "cold_verified": cold_count,
                 "assisted": assisted_count,
                 "legacy": legacy_count,
                 "overdue_count": overdue_count,
                 "due_today_count": due_today_count,
                 "mastered": mastered,
+                "mastery_breakdown": mastery_breakdown.to_dict(),
                 "ladder": ladder,
                 "concepts": [
                     {

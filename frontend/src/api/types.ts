@@ -6,8 +6,14 @@ export type SessionMode =
   | "practicing"
   | "reviewing"
   | "simulating";
-export type MasteryState = "cold_verified" | "assisted" | "legacy" | "not_started";
+export type MasteryState =
+  | "interview_proof"
+  | "cold_verified"
+  | "assisted"
+  | "legacy"
+  | "not_started";
 export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
+export type StudyBudget = "sprint_15" | "deep_45" | "mock_45";
 
 export interface BootstrapResponse {
   csrf_token: string;
@@ -47,7 +53,10 @@ export interface DashboardSummary {
     completed: number;
     total_problems: number;
     overall_progress: number;
+    readiness_score?: number;
     streak_days: number;
+    days_since_last_practice?: number | null;
+    interview_proof_count?: number;
     cold_verified_count: number;
     assisted_count: number;
     legacy_count: number;
@@ -117,6 +126,15 @@ export interface PatternProblem {
   last_practiced: string | null;
 }
 
+export interface MasteryBreakdown {
+  overall: number;
+  tier: "unseen" | "starting" | "building" | "strong" | "interview_proof";
+  coverage: number;
+  retention: number;
+  recognition: number;
+  concepts: number;
+}
+
 export interface PatternRoadmap {
   pattern_id: string;
   pattern_name: string;
@@ -124,12 +142,14 @@ export interface PatternRoadmap {
   progress: number;
   solved: number;
   total: number;
+  interview_proof?: number;
   cold_verified: number;
   assisted: number;
   legacy: number;
   overdue_count: number;
   due_today_count: number;
   mastered: boolean;
+  mastery_breakdown?: MasteryBreakdown;
   ladder: {
     current_stage: number;
     stages: LadderStage[];
@@ -208,6 +228,7 @@ export interface SessionDetail {
   current_quest: string | null;
   mode: SessionMode;
   blind_mode: boolean;
+  time_budget_mins?: number | null;
   metadata: Record<string, unknown>;
 }
 

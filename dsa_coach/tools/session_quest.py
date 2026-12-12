@@ -71,7 +71,9 @@ async def get_dashboard(
             current_quest = {
                 "id": session.current_quest,
                 "title": quest.get("title", session.current_quest),
-                "pattern_id": None if effective_blind else quest.get("pattern", "unknown"),
+                "pattern_id": None
+                if effective_blind
+                else quest.get("pattern", "unknown"),
                 "pattern_name": None
                 if effective_blind
                 else quest.get("pattern_name", "Unknown"),
@@ -80,7 +82,9 @@ async def get_dashboard(
 
     # Get weak patterns (sorted by progress, lowest first)
     all_progress = await db.get_all_pattern_progress(user_id)
-    weak_patterns = [] if effective_blind else sorted(all_progress, key=lambda p: p.progress)[:5]
+    weak_patterns = (
+        [] if effective_blind else sorted(all_progress, key=lambda p: p.progress)[:5]
+    )
 
     # Get due reviews
     due_reviews = await db.get_due_reviews(user_id)

@@ -167,7 +167,10 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
                         ToolCall(
                             id="tc_start_1",
                             name="start_quest",
-                            arguments={"quest_id": "arrays_two_sum", "open_browser": False},
+                            arguments={
+                                "quest_id": "arrays_two_sum",
+                                "open_browser": False,
+                            },
                         )
                     ],
                     stop_reason="tool_use",
@@ -175,7 +178,8 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
             )
         else:
             yield StreamChunk(
-                type="text_delta", text="Ready! What brute-force baseline comes to mind?"
+                type="text_delta",
+                text="Ready! What brute-force baseline comes to mind?",
             )
             yield StreamChunk(
                 type="response_complete",
@@ -193,7 +197,6 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
         agent = SDKCoachAgent(
             db=db,
             allow_browser=False,
-            enable_mcp=False,
             solutions_dir=tmp_path / "solutions",
         )
         await agent.initialize()
@@ -203,9 +206,9 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
         # Both pre-tool narration and post-tool text must be preserved with clean separation.
         assert "Let me pull up Two Sum." in done.data["content"]
         assert "Ready! What brute-force baseline comes to mind?" in done.data["content"]
-        assert (
-            "Let me pull up Two Sum.Ready!" not in done.data["content"]
-        ), "Iterations must not jam together without separator"
+        assert "Let me pull up Two Sum.Ready!" not in done.data["content"], (
+            "Iterations must not jam together without separator"
+        )
 
         # Persisted assistant message must match done.content.
         msgs = await db.get_messages_by_turn(agent.session.session.id, "t1")
@@ -244,14 +247,19 @@ async def test_blind_mode_masks_session_api_sse_and_tools(tmp_path: Path, monkey
                         ToolCall(
                             id="tc_rev",
                             name="review_code",
-                            arguments={"quest_id": qid, "code": "def min_window(s, t): pass"},
+                            arguments={
+                                "quest_id": qid,
+                                "code": "def min_window(s, t): pass",
+                            },
                         ),
                     ],
                     stop_reason="tool_use",
                 ),
             )
         else:
-            yield StreamChunk(type="text_delta", text="What invariant holds for your range?")
+            yield StreamChunk(
+                type="text_delta", text="What invariant holds for your range?"
+            )
             yield StreamChunk(
                 type="response_complete",
                 response=LLMResponse(
@@ -317,14 +325,18 @@ async def test_blind_mode_masks_session_api_sse_and_tools(tmp_path: Path, monkey
                 parsed_events.append((ev_name, json.loads(ev_data)))
 
         dash_ev = next(
-            d for e, d in parsed_events if e == "tool_result" and d["name"] == "get_dashboard"
+            d
+            for e, d in parsed_events
+            if e == "tool_result" and d["name"] == "get_dashboard"
         )
         assert dash_ev["data"]["current_quest"]["pattern_id"] is None
         assert dash_ev["data"]["current_quest"]["pattern_name"] is None
         assert dash_ev["data"]["weak_patterns"] == []
 
         rev_ev = next(
-            d for e, d in parsed_events if e == "tool_result" and d["name"] == "review_code"
+            d
+            for e, d in parsed_events
+            if e == "tool_result" and d["name"] == "review_code"
         )
         assert rev_ev["data"]["pattern"] is None
         assert rev_ev["data"]["hints"] == {}
@@ -340,8 +352,12 @@ async def test_blind_mode_masks_session_api_sse_and_tools(tmp_path: Path, monkey
 async def test_mastered_concept_excluded_from_struggling_concepts(tmp_path: Path):
     """P2 (#7): A concept explained 2+ times then mastered must leave get_struggling_concepts."""
     async with Database(tmp_path / "struggling.db") as db:
-        await db.record_teaching("default", "sliding_window", "Window Shrinking", "confused")
-        await db.record_teaching("default", "sliding_window", "Window Shrinking", "understood")
+        await db.record_teaching(
+            "default", "sliding_window", "Window Shrinking", "confused"
+        )
+        await db.record_teaching(
+            "default", "sliding_window", "Window Shrinking", "understood"
+        )
         await db.upsert_concept_understanding(
             ConceptUnderstanding(
                 id="default_sliding_window_Window Shrinking",
@@ -368,7 +384,6 @@ async def test_start_quest_uses_injected_solutions_dir_and_preserves_metadata(
         agent = SDKCoachAgent(
             db=db,
             allow_browser=False,
-            enable_mcp=False,
             solutions_dir=custom_sol_dir,
         )
         await agent.initialize()

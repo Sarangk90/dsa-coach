@@ -1,15 +1,19 @@
-"""Zero-LLM 3-minute Pattern Recognition Drill generator.
+"""Zero-LLM 3-minute Pattern Recognition Drill generator backed by quests.json.
 
-Presents unlabeled problem scenarios + constraint signals and 4 plausible pattern
-choices so learners train cold pattern recognition without category leaks.
+Combines curated high-craft constraint scenarios with dynamically synthesized
+curriculum cards across all patterns, sanitizing any pattern-name leaks so
+learners train genuine blind pattern recognition.
 """
 
 from __future__ import annotations
 
 import random
+import re
 from typing import Any
 
-_DRILL_BANK: list[dict[str, Any]] = [
+from dsa_coach.curriculum import load_all_problems
+
+_CURATED_DRILL_BANK: list[dict[str, Any]] = [
     {
         "quest_id": "sliding_window_minimum_window_substring",
         "title": "Shortest Covering Substring",
@@ -124,7 +128,7 @@ _DRILL_BANK: list[dict[str, Any]] = [
     },
 ]
 
-_PATTERN_CATALOG: dict[str, str] = {
+_FALLBACK_PATTERN_CATALOG: dict[str, str] = {
     "arrays_hashing": "Arrays & Hashing",
     "two_pointers": "Two Pointers",
     "sliding_window": "Sliding Window",
@@ -138,16 +142,138 @@ _PATTERN_CATALOG: dict[str, str] = {
 }
 
 
-def generate_pattern_drill(
-    count: int = 5, *, seed: int | None = None
-) -> list[dict[str, Any]]:
-    """Return ``count`` unlabeled pattern-recognition drill cards with 4 choices each."""
-    rng = random.Random(seed)
-    pool = list(_DRILL_BANK)
-    rng.shuffle(pool)
-    selected = pool[: max(1, min(count, len(pool)))]
+def _sanitize_snippet(text: str, pattern_name: str, pattern_id: str) -> str:
+    """Remove explicit pattern labels so curriculum-generated snippets never leak answers."""
+    cleaned = text
+    candidates = {
+        pattern_name,
+        pattern_id.replace("_", " "),
+        pattern_id,
+    }
+    # Also mask common short aliases if they belong to the target pattern.
+    alias_map = {
+        "dynamic_programming": ("DP", "dynamic programming"),
+        "binary_search": ("binary search",),
+        "sliding_window": ("sliding window",),
+        "two_pointers": ("two pointers", "two-pointer"),
+        "backtracking": ("backtracking", "backtrack"),
+        "heaps": ("heap", "priority queue"),
+        "trie": ("trie", "prefix tree"),
+        "union_find": ("union find", "disjoint set"),
+        "intervals": ("interval",),
+        "stack": ("monotonic stack", "stack"),
+    }
+    for alias in alias_map.get(pattern_id, ()):
+        candidates.add(alias)
 
-    all_pids = list(_PATTERN_CATALOG.keys())
+    for term in sorted(candidates, key=len, reverse=True):
+        if term and len(term) >= 2:
+            cleaned = re.sub(
+                rf"\b{re.escape(term)}\b",
+                "the target technique",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+    return cleaned.strip()
+
+
+def _build_curriculum_pool(
+    source: str | None = "fast_track",
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Build combined curated + curriculum drill pool and pattern catalog."""
+    catalog = dict(_FALLBACK_PATTERN_CATALOG)
+    curated_by_id = {c["quest_id"]: c for c in _CURATED_DRILL_BANK}
+    pool: list[dict[str, Any]] = list(_CURATED_DRILL_BANK)
+
+    for prob in load_all_problems(source):
+        pid = prob["pattern_id"]
+        pname = prob["pattern_name"] or pid.replace("_", " ").title()
+        catalog[pid] = pname
+
+        qid = prob["problem_id"]
+        if qid in curated_by_id:
+            continue
+
+        raw_reason = (prob.get("reason_for_selection") or "").strip()
+        title = prob["problem_name"]
+        difficulty = str(prob.get("difficulty", "medium")).title()
+        slice_num = int(prob.get("slice", 0))
+
+        # Build a clean unlabeled prompt snippet that focuses on problem recognition.
+        sanitized_reason = (
+            _sanitize_snippet(raw_reason, pname, pid) if raw_reason else ""
+        )
+        if sanitized_reason:
+            prompt_snippet = (
+                f'Interview scenario ("{title}"): {sanitized_reason} '
+                "Which core algorithmic family unlocks the optimal solution?"
+            )
+        else:
+            prompt_snippet = (
+                f'Given the classic interview problem "{title}", identify the primary '
+                "algorithmic family and invariant that eliminates brute-force overhead."
+            )
+
+        # Ensure title itself doesn't accidentally leak the exact pattern name inside snippet.
+        prompt_snippet = _sanitize_snippet(prompt_snippet, pname, pid)
+
+        constraints = f"{difficulty} difficulty" + (
+            f" · Slice {slice_num}" if slice_num > 0 else ""
+        )
+        concept = prob.get("concept_name") or pname
+        signal_explanation = f'"{title}" trains {pname} ({concept}). ' + (
+            raw_reason
+            if raw_reason
+            else "Focus on the bottleneck eliminated from brute force."
+        )
+
+        pool.append(
+            {
+                "quest_id": qid,
+                "title": title,
+                "prompt_snippet": prompt_snippet,
+                "constraints": constraints,
+                "correct_pattern_id": pid,
+                "signal_explanation": signal_explanation,
+            }
+        )
+
+    return pool, catalog
+
+
+def generate_pattern_drill(
+    count: int = 5,
+    *,
+    seed: int | None = None,
+    weak_patterns: list[str] | None = None,
+    source: str | None = "fast_track",
+) -> list[dict[str, Any]]:
+    """Return ``count`` unlabeled pattern-recognition drill cards with 4 choices each.
+
+    Prioritizes curated cards and cards from ``weak_patterns`` when provided so
+    3-minute drills directly reinforce the learner's active growth areas.
+    """
+    rng = random.Random(seed)
+    pool, catalog = _build_curriculum_pool(source)
+    if not pool:
+        return []
+
+    weak_set = set(weak_patterns or [])
+    curated_ids = {c["quest_id"] for c in _CURATED_DRILL_BANK}
+
+    priority_cards = [
+        c
+        for c in pool
+        if c["correct_pattern_id"] in weak_set or c["quest_id"] in curated_ids
+    ]
+    other_cards = [c for c in pool if c not in priority_cards]
+    rng.shuffle(priority_cards)
+    rng.shuffle(other_cards)
+
+    ordered = priority_cards + other_cards
+    selected = ordered[: max(1, min(count, len(ordered)))]
+
+    all_pids = list(catalog.keys())
     items: list[dict[str, Any]] = []
     for card in selected:
         correct = card["correct_pattern_id"]
@@ -162,7 +288,7 @@ def generate_pattern_drill(
                 "prompt_snippet": card["prompt_snippet"],
                 "constraints": card["constraints"],
                 "choices": [
-                    {"pattern_id": pid, "pattern_name": _PATTERN_CATALOG[pid]}
+                    {"pattern_id": pid, "pattern_name": catalog[pid]}
                     for pid in choice_ids
                 ],
                 "correct_pattern_id": correct,

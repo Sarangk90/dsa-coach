@@ -8,6 +8,7 @@ streaming (including extended thinking and `show_visual_trace` tool calls).
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -163,12 +164,18 @@ async def _mock_stream_ai_response_with_tools(
 
 def main() -> None:
     port = int(os.environ.get("E2E_PORT", "8765"))
+    seed_db = os.environ.get("E2E_SEED_DB")
     ai_client.stream_ai_response_with_tools = _mock_stream_ai_response_with_tools  # type: ignore[assignment]
 
     with tempfile.TemporaryDirectory(prefix="dsa_coach_e2e_") as tmp_dir:
         tmp_path = Path(tmp_dir)
+        db_path = tmp_path / "e2e.db"
+        if seed_db:
+            src = Path(seed_db).resolve()
+            if src.exists():
+                shutil.copy2(src, db_path)
         app = create_app(
-            db_path=tmp_path / "e2e.db",
+            db_path=db_path,
             solutions_dir=tmp_path / "solutions",
         )
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
