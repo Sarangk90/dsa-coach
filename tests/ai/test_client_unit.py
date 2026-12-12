@@ -54,6 +54,7 @@ def test_flatten_system_blocks_handles_str_and_list():
 
 
 def test_check_ai_available_prefers_anthropic_then_openai(monkeypatch):
+    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "anthropic")
     monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
     monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "anthropic-key")
     monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)

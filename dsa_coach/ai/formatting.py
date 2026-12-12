@@ -81,7 +81,7 @@ def _flatten_system_blocks(system_prompt: str | list[dict[str, Any]]) -> str:
 
 
 def _convert_tools_to_openai(anthropic_tools: list[dict]) -> list[dict]:
-    """Convert Anthropic tool format to OpenAI function calling format."""
+    """Convert Anthropic tool format to OpenAI Chat Completions function format."""
     openai_tools = []
     for tool in anthropic_tools:
         openai_tools.append(
@@ -97,6 +97,101 @@ def _convert_tools_to_openai(anthropic_tools: list[dict]) -> list[dict]:
             }
         )
     return openai_tools
+
+
+def _convert_tools_to_openai_responses(anthropic_tools: list[dict]) -> list[dict]:
+    """Convert Anthropic tool format to OpenAI Responses API function tool format.
+
+    Sets ``strict=False`` so optional JSON-schema parameters (Pydantic defaults,
+    optional fields) work without requiring ``additionalProperties: false`` on
+    every nested object.
+    """
+    responses_tools = []
+    for tool in anthropic_tools:
+        responses_tools.append(
+            {
+                "type": "function",
+                "name": tool["name"],
+                "description": tool.get("description", ""),
+                "parameters": tool.get(
+                    "input_schema", {"type": "object", "properties": {}}
+                ),
+                "strict": False,
+            }
+        )
+    return responses_tools
+
+
+def _convert_messages_to_openai_responses(messages: list[dict]) -> list[dict]:
+    """Convert Anthropic-format conversation messages to OpenAI Responses API input items.
+
+    Translates:
+    - Plain ``user`` / ``assistant`` messages -> ``{"role": ..., "content": ...}``
+    - Assistant ``tool_use`` blocks -> ``{"type": "function_call", "call_id", "name", "arguments"}``
+    - User ``tool_result`` blocks -> ``{"type": "function_call_output", "call_id", "output"}``
+    - Skips Anthropic ``thinking`` blocks which are not valid Responses input items.
+    """
+    items: list[dict[str, Any]] = []
+
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content")
+
+        if isinstance(content, str):
+            items.append({"role": role, "content": content})
+            continue
+
+        if not isinstance(content, list):
+            continue
+
+        if role == "assistant":
+            text_parts: list[str] = []
+            fn_calls: list[dict[str, Any]] = []
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                btype = block.get("type")
+                if btype == "text":
+                    text = block.get("text", "")
+                    if text:
+                        text_parts.append(text)
+                elif btype == "tool_use":
+                    fn_calls.append(
+                        {
+                            "type": "function_call",
+                            "call_id": block.get("id", ""),
+                            "name": block.get("name", ""),
+                            "arguments": json.dumps(block.get("input", {})),
+                        }
+                    )
+            if text_parts:
+                items.append({"role": "assistant", "content": "\n".join(text_parts)})
+            items.extend(fn_calls)
+
+        elif role == "user":
+            tool_outputs: list[dict[str, Any]] = []
+            text_parts = []
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                btype = block.get("type")
+                if btype == "tool_result":
+                    tool_outputs.append(
+                        {
+                            "type": "function_call_output",
+                            "call_id": block.get("tool_use_id", ""),
+                            "output": block.get("content", ""),
+                        }
+                    )
+                elif btype == "text":
+                    text = block.get("text", "")
+                    if text:
+                        text_parts.append(text)
+            items.extend(tool_outputs)
+            if text_parts:
+                items.append({"role": "user", "content": "\n".join(text_parts)})
+
+    return items
 
 
 def _convert_messages_to_openai(messages: list[dict]) -> list[dict]:

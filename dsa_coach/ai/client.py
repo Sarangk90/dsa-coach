@@ -14,7 +14,9 @@ from typing import Any
 from .formatting import (
     ToolResult,
     _convert_messages_to_openai,
+    _convert_messages_to_openai_responses,
     _convert_tools_to_openai,
+    _convert_tools_to_openai_responses,
     _flatten_system_blocks,
     _with_single_cache_breakpoint,
     format_tool_result_for_anthropic,
@@ -58,13 +60,22 @@ PREFERRED_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")  # or "openai"
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.6-terra")
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5")
 
-# Reasoning effort for OpenAI tool-calling requests. Latest reasoning models
-# (e.g. gpt-5.6-luna) reject function tools on /v1/chat/completions unless
-# reasoning_effort is explicitly "none" (their server-side default otherwise
-# triggers a 400). Only sent when tools are attached; tool-less calls keep the
-# model's default reasoning. Set OPENAI_REASONING_EFFORT=off to omit the
-# parameter entirely (older models that don't accept it).
+# Reasoning effort for OpenAI tool-calling requests.
+# On /v1/responses, reasoning-native models (e.g. gpt-6.3-astra, gpt-6.2-sol)
+# require effort >= "low", while fast models (e.g. gpt-6-sol, gpt-5.6-terra)
+# accept "none". Set OPENAI_REASONING_EFFORT=off to omit reasoning config.
 OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "none")
+
+# OpenAI API transport: "auto" uses /v1/responses for api.openai.com (unlocking
+# reasoning-native GPT-6.x models + cached token metrics) and /v1/chat/completions
+# for third-party OpenAI-compatible proxies. Set "responses" or "chat_completions"
+# to force a specific transport.
+OPENAI_API_MODE = os.getenv("OPENAI_API_MODE", "auto")
+
+# Optional OpenAI reasoning summary mode ("auto" | "concise" | "detailed" | "off").
+# Streams reasoning summaries into the UI's `Thought · reasoning` whisper when
+# reasoning_effort is enabled (anything other than "none"/"off").
+OPENAI_REASONING_SUMMARY = os.getenv("OPENAI_REASONING_SUMMARY", "auto")
 
 # Extended Thinking (Anthropic only). All current models use adaptive thinking, where
 # Claude decides when/how much to think; THINKING_BUDGET just toggles it on/off (0 disables)
@@ -91,6 +102,8 @@ class LLMConfig:
     thinking_budget: int | None = None
     thinking_effort: str | None = None
     openai_reasoning_effort: str | None = None
+    openai_api_mode: str | None = None
+    openai_reasoning_summary: str | None = None
     api_key: str | None = None
     base_url: str | None = None
 
@@ -103,6 +116,8 @@ class LLMConfig:
             thinking_budget=THINKING_BUDGET,
             thinking_effort=THINKING_EFFORT,
             openai_reasoning_effort=OPENAI_REASONING_EFFORT,
+            openai_api_mode=OPENAI_API_MODE,
+            openai_reasoning_summary=OPENAI_REASONING_SUMMARY or None,
         )
 
 
@@ -223,11 +238,15 @@ class TokenUsage:
 
 
 def check_ai_available() -> tuple[bool, str]:
-    """Check if AI features are available.
+    """Check if AI features are available, honoring PREFERRED_PROVIDER first.
 
     Returns:
         Tuple of (is_available, message)
     """
+    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
+        return True, "OpenAI API available"
+    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
+        return True, "Anthropic API available"
     if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
         return True, "Anthropic API available"
     if OPENAI_AVAILABLE and OPENAI_API_KEY:
@@ -992,6 +1011,241 @@ async def stream_openai_with_tools(
         )
 
 
+def _should_use_openai_responses(base_url: str, api_mode: str | None) -> bool:
+    """Decide whether to call OpenAI /v1/responses vs /v1/chat/completions."""
+    mode = (api_mode or OPENAI_API_MODE or "auto").strip().lower()
+    if mode == "responses":
+        return True
+    if mode in ("chat_completions", "chat", "completions"):
+        return False
+    # Auto mode: use Responses API on official OpenAI endpoints; fall back to
+    # Chat Completions for third-party OpenAI-compatible proxies (Gemini, Ollama, etc.).
+    normalized = (base_url or "").strip().lower()
+    return not normalized or "api.openai.com" in normalized
+
+
+async def stream_openai_responses_with_tools(
+    messages: list[dict],
+    system: str | list[dict[str, Any]],
+    tools: list[dict],
+    max_tokens: int = 4096,
+    config: LLMConfig | None = None,
+) -> AsyncIterator[StreamChunk]:
+    """Stream an OpenAI Responses API turn with tool calling and reasoning summaries."""
+    api_key = (config.api_key if config and config.api_key else None) or OPENAI_API_KEY
+    base_url = (
+        config.base_url if config and config.base_url else None
+    ) or OPENAI_BASE_URL
+    if not OPENAI_AVAILABLE or not api_key:
+        raise RuntimeError(
+            "OpenAI not available. Install openai and set OPENAI_API_KEY."
+        )
+
+    model = (config.model if config and config.model else None) or OPENAI_MODEL
+    reasoning_effort = (
+        config.openai_reasoning_effort
+        if config and config.openai_reasoning_effort is not None
+        else OPENAI_REASONING_EFFORT
+    )
+    reasoning_summary = (
+        config.openai_reasoning_summary
+        if config and config.openai_reasoning_summary is not None
+        else OPENAI_REASONING_SUMMARY
+    )
+
+    instructions = _flatten_system_blocks(system)
+    input_items = _convert_messages_to_openai_responses(messages)
+    responses_tools = _convert_tools_to_openai_responses(tools) if tools else []
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "instructions": instructions,
+        "input": input_items,
+        "max_output_tokens": max_tokens,
+        "store": False,
+        "stream": True,
+    }
+    if responses_tools:
+        kwargs["tools"] = responses_tools
+
+    if reasoning_effort and reasoning_effort.lower() != "off":
+        reasoning_cfg: dict[str, Any] = {"effort": reasoning_effort}
+        if (
+            reasoning_effort.lower() != "none"
+            and reasoning_summary
+            and reasoning_summary.lower() != "off"
+        ):
+            reasoning_cfg["summary"] = reasoning_summary
+        kwargs["reasoning"] = reasoning_cfg
+
+    with traced_generation(
+        name="openai-responses-stream",
+        provider="openai",
+        model=model,
+        input_data={"instructions": instructions, "input": input_items},
+        metadata={
+            "api_mode": "responses",
+            "reasoning_effort": reasoning_effort,
+            "tool_count": len(responses_tools),
+        },
+    ) as generation:
+        content_parts: list[str] = []
+        thinking_parts: list[str] = []
+        pending_calls: dict[str, dict[str, str]] = {}
+        finalized_calls: dict[str, ToolCall] = {}
+        call_order: list[str] = []
+        stop_reason = "end_turn"
+        input_tokens = 0
+        output_tokens = 0
+        cache_read_tokens = 0
+        final_response_obj: Any = None
+
+        async with openai.AsyncOpenAI(api_key=api_key, base_url=base_url) as client:
+            stream = await client.responses.create(**kwargs)
+            async for event in stream:
+                ev_type = getattr(event, "type", None)
+
+                if ev_type == "response.output_text.delta":
+                    delta_text = getattr(event, "delta", "")
+                    if delta_text:
+                        content_parts.append(delta_text)
+                        yield StreamChunk(type="text_delta", text=delta_text)
+
+                elif ev_type == "response.reasoning_summary_text.delta":
+                    delta_think = getattr(event, "delta", "")
+                    if delta_think:
+                        thinking_parts.append(delta_think)
+                        yield StreamChunk(type="thinking_delta", text=delta_think)
+
+                elif ev_type == "response.output_item.added":
+                    item = getattr(event, "item", None)
+                    if getattr(item, "type", None) == "function_call":
+                        item_id = getattr(item, "id", "") or getattr(
+                            item, "call_id", ""
+                        )
+                        call_id = getattr(item, "call_id", "") or item_id
+                        pending_calls[item_id] = {
+                            "call_id": call_id,
+                            "name": getattr(item, "name", "") or "",
+                            "arguments": getattr(item, "arguments", "") or "",
+                        }
+                        if call_id and call_id not in call_order:
+                            call_order.append(call_id)
+
+                elif ev_type == "response.function_call_arguments.delta":
+                    item_id = getattr(event, "item_id", "")
+                    delta_args = getattr(event, "delta", "")
+                    if item_id in pending_calls and delta_args:
+                        pending_calls[item_id]["arguments"] += delta_args
+
+                elif ev_type == "response.function_call_arguments.done":
+                    item_id = getattr(event, "item_id", "")
+                    full_args = getattr(event, "arguments", None)
+                    if item_id in pending_calls and full_args is not None:
+                        pending_calls[item_id]["arguments"] = full_args
+
+                elif ev_type == "response.output_item.done":
+                    item = getattr(event, "item", None)
+                    if getattr(item, "type", None) == "function_call":
+                        call_id = (
+                            getattr(item, "call_id", "")
+                            or getattr(item, "id", "")
+                            or f"call_{len(finalized_calls)}"
+                        )
+                        raw_args = (
+                            getattr(item, "arguments", "") or ""
+                        ).strip() or "{}"
+                        try:
+                            parsed_args = json.loads(raw_args)
+                        except json.JSONDecodeError:
+                            parsed_args = {}
+                        if call_id not in call_order:
+                            call_order.append(call_id)
+                        finalized_calls[call_id] = ToolCall(
+                            id=call_id,
+                            name=getattr(item, "name", "") or "",
+                            arguments=parsed_args,
+                        )
+
+                elif ev_type == "response.completed":
+                    resp = getattr(event, "response", None)
+                    final_response_obj = resp
+                    usage = getattr(resp, "usage", None)
+                    if usage is not None:
+                        total_in = getattr(usage, "input_tokens", 0) or 0
+                        details = getattr(usage, "input_tokens_details", None)
+                        cached = getattr(details, "cached_tokens", 0) or 0
+                        # Normalize to uncached input_tokens so TokenUsage
+                        # (input_tokens + cache_read_tokens) does not double-count.
+                        cache_read_tokens = cached
+                        input_tokens = max(0, total_in - cached)
+                        output_tokens = getattr(usage, "output_tokens", 0) or 0
+
+                elif ev_type == "response.failed":
+                    resp = getattr(event, "response", None)
+                    err = getattr(resp, "error", None)
+                    err_msg = getattr(err, "message", None) or str(err or "failed")
+                    raise RuntimeError(f"OpenAI Responses API failed: {err_msg}")
+
+                elif ev_type == "error":
+                    err_msg = getattr(event, "message", None) or str(event)
+                    raise RuntimeError(f"OpenAI Responses API error: {err_msg}")
+
+        # Reconcile any pending calls that didn't emit output_item.done
+        for pending in pending_calls.values():
+            cid = pending["call_id"]
+            if cid and cid not in finalized_calls:
+                raw_args = pending["arguments"].strip() or "{}"
+                try:
+                    parsed_args = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    parsed_args = {}
+                finalized_calls[cid] = ToolCall(
+                    id=cid,
+                    name=pending["name"],
+                    arguments=parsed_args,
+                )
+
+        tool_calls = [
+            finalized_calls[cid] for cid in call_order if cid in finalized_calls
+        ]
+        if tool_calls:
+            stop_reason = "tool_use"
+
+        content = "".join(content_parts)
+        thinking = "".join(thinking_parts)
+
+        generation.update(
+            output={
+                "content": content,
+                "thinking": thinking,
+                "tool_calls": [
+                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
+                ],
+            },
+            usage_details={
+                "input": input_tokens,
+                "output": output_tokens,
+                "cache_read_input_tokens": cache_read_tokens,
+            },
+            metadata={"stop_reason": stop_reason},
+        )
+
+        yield StreamChunk(
+            type="response_complete",
+            response=LLMResponse(
+                content=content,
+                tool_calls=tool_calls,
+                stop_reason=stop_reason,
+                raw_response=final_response_obj,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=cache_read_tokens,
+                thinking=thinking,
+            ),
+        )
+
+
 async def stream_ai_response_with_tools(
     messages: list[dict],
     system_prompt: str | list[dict[str, Any]],
@@ -1036,6 +1290,21 @@ async def stream_ai_response_with_tools(
         return
 
     if use_openai:
+        base_url = (
+            config.base_url if config and config.base_url else None
+        ) or OPENAI_BASE_URL
+        api_mode = config.openai_api_mode if config else None
+        if _should_use_openai_responses(base_url, api_mode):
+            async for chunk in stream_openai_responses_with_tools(
+                messages=messages,
+                system=system_prompt,
+                tools=tools,
+                max_tokens=max_tokens,
+                config=config,
+            ):
+                yield chunk
+            return
+
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
             {"role": "system", "content": _flatten_system_blocks(system_prompt)}
@@ -1064,10 +1333,12 @@ __all__ = [
     "DEFAULT_MAX_TOKENS",
     "LLMResponse",
     "OPENAI_API_KEY",
+    "OPENAI_API_MODE",
     "OPENAI_AVAILABLE",
     "OPENAI_BASE_URL",
     "OPENAI_MODEL",
     "OPENAI_REASONING_EFFORT",
+    "OPENAI_REASONING_SUMMARY",
     "PREFERRED_PROVIDER",
     "THINKING_BUDGET",
     "THINKING_EFFORT",
@@ -1076,8 +1347,11 @@ __all__ = [
     "ToolResult",
     "_build_thinking_kwargs",
     "_convert_messages_to_openai",
+    "_convert_messages_to_openai_responses",
     "_convert_tools_to_openai",
+    "_convert_tools_to_openai_responses",
     "_flatten_system_blocks",
+    "_should_use_openai_responses",
     "_with_single_cache_breakpoint",
     "call_anthropic",
     "call_anthropic_with_tools",
@@ -1089,4 +1363,8 @@ __all__ = [
     "get_ai_response",
     "get_ai_response_with_usage",
     "get_ai_response_with_tools",
+    "stream_anthropic_with_tools",
+    "stream_openai_responses_with_tools",
+    "stream_openai_with_tools",
+    "stream_ai_response_with_tools",
 ]
