@@ -45,6 +45,26 @@ interface CodeDrawerProps {
   onRunPassed?: () => void;
 }
 
+function renderInlineCode(text: string) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+      <code
+        key={idx}
+        className="font-mono text-[0.74rem] px-1 py-0.5 rounded"
+        style={{
+          backgroundColor: "var(--bg-subtle)",
+          color: "var(--text-primary)",
+        }}
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 export function CodeDrawer({
   open,
   onClose,
@@ -458,6 +478,16 @@ export function CodeDrawer({
                       <button
                         type="button"
                         onClick={() => {
+                          if (saveTimerRef.current) {
+                            window.clearTimeout(saveTimerRef.current);
+                            saveTimerRef.current = null;
+                          }
+                          if (dirtyCodeRef.current !== null) {
+                            const toFlush = dirtyCodeRef.current;
+                            dirtyCodeRef.current = null;
+                            void persistCode(toFlush);
+                          }
+                          setSavedDiskCode(code);
                           setColdSlate(true);
                           setCode(solution.starter_code || "");
                           setRunResult(null);
@@ -517,7 +547,9 @@ export function CodeDrawer({
                 </button>
                 {statementOpen && (
                   <div className="mt-1.5 space-y-1.5 text-[0.79rem] leading-relaxed">
-                    <p style={{ color: "var(--text-primary)" }}>{solution.problem_summary}</p>
+                    <p style={{ color: "var(--text-primary)" }}>
+                      {renderInlineCode(solution.problem_summary)}
+                    </p>
                     {solution.problem_examples && solution.problem_examples.length > 0 && (
                       <div className="space-y-1 pt-0.5">
                         {solution.problem_examples.map((ex, i) => (
