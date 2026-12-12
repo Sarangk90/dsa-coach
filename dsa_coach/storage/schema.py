@@ -73,6 +73,8 @@ SCHEMA_SQL = """
         review_count INTEGER NOT NULL DEFAULT 0,
         last_reviewed TEXT,
         next_review_in INTEGER NOT NULL DEFAULT 1,
+        stability_days REAL NOT NULL DEFAULT 2.0,
+        peak_stability_days REAL NOT NULL DEFAULT 2.0,
         UNIQUE(user_id, quest_id)
     );
     CREATE INDEX IF NOT EXISTS idx_quest_completions_user ON quest_completions(user_id);
@@ -184,6 +186,21 @@ SCHEMA_SQL = """
     );
     CREATE INDEX IF NOT EXISTS idx_pattern_takeaways_pattern
         ON pattern_takeaways(user_id, pattern_id);
+
+    -- Spaced pattern recognition stats (v9)
+    CREATE TABLE IF NOT EXISTS pattern_recognition_stats (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'default',
+        pattern_id TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        passes INTEGER NOT NULL DEFAULT 0,
+        stability_days REAL NOT NULL DEFAULT 2.0,
+        peak_stability_days REAL NOT NULL DEFAULT 2.0,
+        last_tested TEXT,
+        UNIQUE(user_id, pattern_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pattern_recognition_user
+        ON pattern_recognition_stats(user_id);
 
     -- Schema version table
     CREATE TABLE IF NOT EXISTS schema_version (

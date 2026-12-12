@@ -75,3 +75,9 @@ class CreateTakeawayRequest(BaseModel):
     takeaway: str = Field(..., min_length=1, max_length=1000)
     pitfall: str | None = Field(default=None, max_length=1000)
     session_id: str | None = None
+
+
+class RecordDrillRequest(BaseModel):
+    pattern_id: str = Field(..., min_length=1)
+    correct: bool
+    quest_id: str | None = None

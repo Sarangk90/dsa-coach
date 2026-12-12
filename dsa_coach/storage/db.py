@@ -33,7 +33,8 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 # v6: canonicalize quest IDs (lossless merge) + resync pattern_progress cache.
 # v7: redeemable progress (clean review restores full points).
 # v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
-SCHEMA_VERSION = 8
+# v9: FSRS memory stability columns on quest_completions + pattern_recognition_stats.
+SCHEMA_VERSION = 9
 
 _TX_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
     "dsa_coach_tx_depth", default=0
@@ -303,6 +304,8 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             await self._migrate_resync_pattern_progress()
         if current < 8:
             await self._migrate_v8_browser_studio()
+        if current < 9:
+            await self._migrate_v9_memory_decay()
         await self._set_schema_version(SCHEMA_VERSION)
 
     async def _migrate_v8_browser_studio(self) -> None:
@@ -340,6 +343,71 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             await self.conn.execute("ALTER TABLE messages ADD COLUMN turn_id TEXT")
         if "tool_use_id" not in msg_cols:
             await self.conn.execute("ALTER TABLE messages ADD COLUMN tool_use_id TEXT")
+
+        await self.conn.commit()
+
+    async def _migrate_v9_memory_decay(self) -> None:
+        """Additive v9 migration: FSRS stability columns + recognition stats + backfill."""
+        from collections import defaultdict
+
+        from ..domain.memory_decay import estimate_stability_from_history
+
+        async with self.conn.execute("PRAGMA table_info(quest_completions)") as cur:
+            qc_cols = {row["name"] async for row in cur}
+        if "stability_days" not in qc_cols:
+            await self.conn.execute(
+                "ALTER TABLE quest_completions ADD COLUMN stability_days REAL NOT NULL DEFAULT 2.0"
+            )
+        if "peak_stability_days" not in qc_cols:
+            await self.conn.execute(
+                "ALTER TABLE quest_completions ADD COLUMN peak_stability_days REAL NOT NULL DEFAULT 2.0"
+            )
+
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pattern_recognition_stats (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL DEFAULT 'default',
+                pattern_id TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                passes INTEGER NOT NULL DEFAULT 0,
+                stability_days REAL NOT NULL DEFAULT 2.0,
+                peak_stability_days REAL NOT NULL DEFAULT 2.0,
+                last_tested TEXT,
+                UNIQUE(user_id, pattern_id)
+            )
+            """
+        )
+        await self.conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_pattern_recognition_user
+                ON pattern_recognition_stats(user_id)
+            """
+        )
+
+        # Deterministically backfill (stability_days, peak_stability_days) from
+        # existing completions + practice_events without mutating any historical timestamps.
+        async with self.conn.execute("SELECT * FROM quest_completions") as cur:
+            completion_rows = [self._row_to_quest_completion(r) async for r in cur]
+
+        if completion_rows:
+            events_by_key: dict[tuple[str, str], list] = defaultdict(list)
+            user_ids = {c.user_id for c in completion_rows}
+            for uid in user_ids:
+                for ev in await self.get_practice_events(uid):
+                    events_by_key[(ev.user_id, ev.quest_id)].append(ev)
+
+            for comp in completion_rows:
+                evs = events_by_key.get((comp.user_id, comp.quest_id), [])
+                s_days, peak_days = estimate_stability_from_history(comp, evs)
+                await self.conn.execute(
+                    """
+                    UPDATE quest_completions
+                    SET stability_days = ?, peak_stability_days = ?
+                    WHERE id = ?
+                    """,
+                    (s_days, peak_days, comp.id),
+                )
 
         await self.conn.commit()
 

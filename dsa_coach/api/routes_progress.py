@@ -8,6 +8,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 
 from dsa_coach.api.schemas import (
     CreateTakeawayRequest,
+    RecordDrillRequest,
     RecordReviewRequest,
     RecordSolveRequest,
     RescheduleReviewRequest,
@@ -97,6 +98,8 @@ async def review_quest(
         "review_count": outcome.review_count,
         "next_review_in_days": outcome.next_review_in_days,
         "next_review_date": outcome.next_review_date,
+        "stability_days": outcome.stability_days,
+        "memory_summary": outcome.memory_summary,
     }
     st.store_idempotent("review", idempotency_key, result)
     return result
@@ -182,3 +185,21 @@ async def delete_takeaway(pattern_id: str, takeaway_id: str, request: Request) -
     if not deleted:
         raise HTTPException(status_code=404, detail="Takeaway not found")
     return {"deleted": True, "id": takeaway_id, "pattern_id": pattern_id}
+
+
+@router.post("/drill/record")
+async def record_pattern_drill_result(
+    payload: RecordDrillRequest, request: Request
+) -> dict:
+    """Persist a Pattern Recognition Drill or inline recognition check outcome."""
+    st = _state(request)
+    stat = await st.db.record_pattern_recognition(
+        st.user_id, payload.pattern_id, correct=payload.correct
+    )
+    return {
+        "pattern_id": stat.pattern_id,
+        "attempts": stat.attempts,
+        "passes": stat.passes,
+        "stability_days": stat.stability_days,
+        "peak_stability_days": stat.peak_stability_days,
+    }

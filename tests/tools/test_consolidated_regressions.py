@@ -193,7 +193,8 @@ async def test_record_review_handles_missing_and_spacing_updates(test_db: Databa
     )
     assert success_review.success
     assert success_review.data["review_count"] == 1
-    assert success_review.data["next_review_in_days"] == 3
+    assert success_review.data["next_review_in_days"] >= 3
+    assert success_review.data["stability_days"] > 2.0
 
     failed_review = await record_review(
         db=test_db,

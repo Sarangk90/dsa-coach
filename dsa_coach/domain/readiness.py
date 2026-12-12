@@ -62,3 +62,17 @@ def compute_readiness(
     overdue_ratio = min(1.0, overdue_count / solved_count)
     retention = 1.0 - MAX_RETENTION_PENALTY * overdue_ratio
     return round(100 * coverage * retention)
+
+
+def compute_decay_readiness(total_count: int, retrievabilities: list[float]) -> int:
+    """Decay-adjusted Live Readiness (0-100): expected cold recall across the curriculum today.
+
+    Unlike ``compute_readiness`` (which floors retention at 50%), this sums each solved
+    problem's current FSRS retrievability ``R(t, S)`` divided by ``total_count`` so
+    studying 6 months ago honestly reflects rusty recall while preserving Ever Learned
+    coverage separately.
+    """
+    if total_count <= 0 or not retrievabilities:
+        return 0
+    clamped_sum = sum(max(0.0, min(1.0, float(r))) for r in retrievabilities)
+    return max(0, min(100, round(100.0 * (clamped_sum / total_count))))

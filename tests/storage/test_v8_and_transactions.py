@@ -100,7 +100,11 @@ async def test_v8_migration_from_v7_session_only_db_creates_backup_and_skips_v7_
         assert not called_v7, "v6/v7 migration must not re-run when upgrading v7 -> v8"
 
         # Backup should have been created even for a session-only DB.
-        backups = list((tmp_path / "backups").glob("legacy_v7.db.v8_premigrate.*.bak"))
+        backups = list(
+            (tmp_path / "backups").glob(
+                f"legacy_v7.db.v{SCHEMA_VERSION}_premigrate.*.bak"
+            )
+        )
         assert len(backups) == 1
 
         # New columns and table must exist.

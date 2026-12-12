@@ -24,7 +24,15 @@ from ..curriculum import (
     get_pattern_name,
     resolve_canonical_quest_id,
 )
-from ..domain.review_scheduling import next_review_interval
+from ..domain.memory_decay import (
+    DEFAULT_TARGET_RETENTION,
+    INTERVIEW_TARGET_RETENTION,
+    completion_retrievability,
+    days_until_target_retention,
+    human_memory_summary,
+    initial_stability_for_solve,
+    update_stability,
+)
 from ..storage.db import Database
 from ..storage.models import PatternProgress, QuestCompletion
 
@@ -52,6 +60,8 @@ class ReviewOutcome:
     review_count: int
     next_review_in_days: int
     next_review_date: str
+    stability_days: float = 2.0
+    memory_summary: str = ""
 
 
 async def _resolve_review_deadline(db: Database, user_id: str) -> date | None:
@@ -117,6 +127,7 @@ async def record_solve(
 
         # NEW COMPLETION - insert the quest completion record (SOURCE OF TRUTH).
         # Counters (quests_completed, progress) are DERIVED from this table.
+        init_stability = initial_stability_for_solve(success, hints_used)
         completion = QuestCompletion(
             id=f"{user_id}_{canonical_quest_id}",
             user_id=user_id,
@@ -127,7 +138,9 @@ async def record_solve(
             hints_used=hints_used,
             success=success,
             last_reviewed=datetime.now(),
-            next_review_in=1,  # Review tomorrow
+            next_review_in=1,  # 24h consolidation review tomorrow
+            stability_days=init_stability,
+            peak_stability_days=init_stability,
         )
         await db.upsert_quest_completion(completion)
 
@@ -255,23 +268,36 @@ async def record_review_result(
         if not completion:
             return None
 
+        today = datetime.now().date()
+        current_r = completion_retrievability(completion, today=today)
+        new_stability, new_peak = update_stability(
+            completion.stability_days,
+            completion.peak_stability_days,
+            current_r,
+            success=success,
+            hints_used=hints_used,
+        )
+
         completion.review_count += 1
         completion.last_reviewed = datetime.now()
+        completion.stability_days = new_stability
+        completion.peak_stability_days = new_peak
 
         if next_review_in_days is not None:
             # Explicit request wins over the automatic cadence - even on a failed
             # review, where the cadence would otherwise force 1 day.
             completion.next_review_in = next_review_in_days
+        elif not success:
+            completion.next_review_in = 1
         else:
-            # Interview-aware cadence: compressed + deadline-capped during the
-            # run-up, normal spaced repetition otherwise (incl. when no interview
-            # date is set).
             deadline = await _resolve_review_deadline(db, user_id)
-            completion.next_review_in = next_review_interval(
-                review_count=completion.review_count,
-                success=success,
-                today=datetime.now().date(),
-                deadline=deadline,
+            target_r = (
+                INTERVIEW_TARGET_RETENTION
+                if (deadline is not None and today < deadline)
+                else DEFAULT_TARGET_RETENTION
+            )
+            completion.next_review_in = days_until_target_retention(
+                new_stability, target_retention=target_r
             )
 
         await db.upsert_quest_completion(completion)
@@ -328,4 +354,6 @@ async def record_review_result(
             review_count=completion.review_count,
             next_review_in_days=completion.next_review_in,
             next_review_date=next_review_date.date().isoformat(),
+            stability_days=completion.stability_days,
+            memory_summary=human_memory_summary(1.0, completion.stability_days),
         )

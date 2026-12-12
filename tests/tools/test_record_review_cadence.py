@@ -41,8 +41,8 @@ async def test_record_review_uses_window_cadence_with_interview_date(test_db: Da
 
     result = await record_review(db=test_db, quest_id="arrays_hashing_two_sum")
     assert result.success
-    # First review in run-up -> window interval 2 (not the normal first interval 3).
-    assert result.data["next_review_in_days"] == 2
+    # First review in interview run-up uses tighter target retention (0.90 -> 4d vs 6d normal).
+    assert result.data["next_review_in_days"] == 4
 
 
 @pytest.mark.asyncio
@@ -52,8 +52,8 @@ async def test_record_review_falls_back_to_normal_without_interview_date(
     await _seed(test_db)
     result = await record_review(db=test_db, quest_id="arrays_hashing_two_sum")
     assert result.success
-    # No interview date -> normal cadence: first review -> REVIEW_INTERVALS[1] = 3.
-    assert result.data["next_review_in_days"] == 3
+    # No interview date -> FSRS target retention 0.85 (6d on initial S=2.0 -> 3.6d).
+    assert result.data["next_review_in_days"] == 6
 
 
 @pytest.mark.asyncio

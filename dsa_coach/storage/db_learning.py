@@ -11,7 +11,11 @@ from typing import Any
 
 import aiosqlite
 
-from .models import ConceptUnderstanding, PatternTakeaway
+from .models import (
+    ConceptUnderstanding,
+    PatternRecognitionStat,
+    PatternTakeaway,
+)
 
 
 class LearningMixin:
@@ -644,3 +648,113 @@ class LearningMixin:
             )
             await self._commit_if_needed()
             return cursor.rowcount > 0
+
+    # ==================== Spaced Pattern Recognition (v9) ====================
+
+    async def get_pattern_recognition_stats(
+        self, user_id: str = "default"
+    ) -> dict[str, PatternRecognitionStat]:
+        """Return all persisted cold-recognition stats keyed by pattern_id."""
+        stats: dict[str, PatternRecognitionStat] = {}
+        async with self.conn.execute(
+            "SELECT * FROM pattern_recognition_stats WHERE user_id = ?",
+            (user_id,),
+        ) as cursor:
+            async for row in cursor:
+                stats[row["pattern_id"]] = PatternRecognitionStat(
+                    id=row["id"],
+                    user_id=row["user_id"],
+                    pattern_id=row["pattern_id"],
+                    attempts=int(row["attempts"]),
+                    passes=int(row["passes"]),
+                    stability_days=float(row["stability_days"]),
+                    peak_stability_days=float(row["peak_stability_days"]),
+                    last_tested=datetime.fromisoformat(row["last_tested"])
+                    if row["last_tested"]
+                    else None,
+                )
+        return stats
+
+    async def record_pattern_recognition(
+        self,
+        user_id: str,
+        pattern_id: str,
+        *,
+        correct: bool,
+    ) -> PatternRecognitionStat:
+        """Record a cold pattern-recognition attempt and update FSRS stability."""
+        from ..domain.memory_decay import compute_retrievability, update_stability
+
+        now = datetime.now()
+        stat_id = f"{user_id}_{pattern_id}"
+        async with self._write_guard():
+            async with self.conn.execute(
+                """
+                SELECT * FROM pattern_recognition_stats
+                WHERE user_id = ? AND pattern_id = ?
+                """,
+                (user_id, pattern_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+
+            if row is not None:
+                attempts = int(row["attempts"]) + 1
+                passes = int(row["passes"]) + (1 if correct else 0)
+                cur_s = float(row["stability_days"])
+                peak_s = float(row["peak_stability_days"])
+                last_tested = (
+                    datetime.fromisoformat(row["last_tested"])
+                    if row["last_tested"]
+                    else None
+                )
+                elapsed = (
+                    max(0, (now.date() - last_tested.date()).days) if last_tested else 1
+                )
+                r = compute_retrievability(float(elapsed), cur_s)
+                new_s, new_peak = update_stability(
+                    cur_s, peak_s, r, success=correct, hints_used=0
+                )
+            else:
+                attempts = 1
+                passes = 1 if correct else 0
+                new_s, new_peak = update_stability(
+                    2.0, 2.0, 0.85, success=correct, hints_used=0
+                )
+
+            await self.conn.execute(
+                """
+                INSERT INTO pattern_recognition_stats (
+                    id, user_id, pattern_id, attempts, passes,
+                    stability_days, peak_stability_days, last_tested
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, pattern_id) DO UPDATE SET
+                    attempts = excluded.attempts,
+                    passes = excluded.passes,
+                    stability_days = excluded.stability_days,
+                    peak_stability_days = excluded.peak_stability_days,
+                    last_tested = excluded.last_tested
+                """,
+                (
+                    stat_id,
+                    user_id,
+                    pattern_id,
+                    attempts,
+                    passes,
+                    new_s,
+                    new_peak,
+                    now.isoformat(),
+                ),
+            )
+            await self._commit_if_needed()
+
+        return PatternRecognitionStat(
+            id=stat_id,
+            user_id=user_id,
+            pattern_id=pattern_id,
+            attempts=attempts,
+            passes=passes,
+            stability_days=new_s,
+            peak_stability_days=new_peak,
+            last_tested=now,
+        )

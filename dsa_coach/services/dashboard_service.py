@@ -19,9 +19,15 @@ from dsa_coach.domain.mastery import (
     classify_problem_mastery,
     compute_pattern_mastery,
 )
+from dsa_coach.domain.memory_decay import (
+    classify_memory_state,
+    completion_retrievability,
+    compute_retrievability,
+    human_memory_summary,
+)
 from dsa_coach.domain.readiness import (
     classify_review_urgency,
-    compute_readiness,
+    compute_decay_readiness,
     review_due_date,
 )
 from dsa_coach.storage.db import Database
@@ -124,6 +130,7 @@ def _build_due_review_items(
         q_events = events_by_quest.get(qid, [])
         last_failed = bool(q_events and not q_events[-1].success)
         days_overdue = max(0, (today - due).days)
+        r_val = completion_retrievability(comp, today)
         due_items.append(
             {
                 "quest_id": qid,
@@ -138,7 +145,11 @@ def _build_due_review_items(
                 "days_overdue": days_overdue,
                 "review_count": comp.review_count,
                 "last_failed": last_failed,
-                "mastery_state": classify_mastery_status(comp, q_events),
+                "mastery_state": classify_mastery_status(comp, q_events, today),
+                "retrievability": round(r_val, 3),
+                "memory_state": classify_memory_state(r_val),
+                "stability_days": round(comp.stability_days, 1),
+                "memory_summary": human_memory_summary(r_val, comp.stability_days),
                 "deferred": False,
             }
         )
@@ -221,6 +232,150 @@ def _build_mastery_ladder(
     return {"current_stage": current_stage, "stages": stages}
 
 
+def _build_smart_review_plan(
+    *,
+    problems: list[dict[str, Any]],
+    completions: dict[str, QuestCompletion],
+    due_items: list[dict[str, Any]],
+    events: list[PracticeEvent],
+    today: date,
+    max_items: int = 3,
+) -> dict[str, Any]:
+    """Select today's highest-leverage review batch using blocked-vs-interleaved science.
+
+    1. Yesterday / recent consolidation (1-3d ago) -> protect fragile new memories first.
+    2. Rusty patterns (R < 60%) -> blocked by a single pattern so the brain reloads
+       one mental model cleanly instead of thrashing across unrelated patterns.
+    3. Solid / fading (R >= 60%) -> interleaved across distinct patterns for true
+       blind cold recognition.
+    """
+    problem_by_id = {p["problem_id"]: p for p in problems}
+    due_by_id = {item["quest_id"]: item for item in due_items}
+
+    # 1. Recent consolidation (touched 1-3 days ago, not yet touched today)
+    recent_ids: list[tuple[int, int, str]] = []
+    seen_recent: set[str] = set()
+    for ev in reversed(events):
+        qid = ev.quest_id
+        if qid in seen_recent or qid not in completions or qid not in problem_by_id:
+            continue
+        days_ago = (today - ev.event_date.date()).days
+        if 1 <= days_ago <= 3:
+            seen_recent.add(qid)
+            comp = completions[qid]
+            # Prefer fragile recent items (failed or used hints or low review count)
+            fragility = (
+                0
+                if (not ev.success or ev.hints_used > 0)
+                else 1 + min(comp.review_count, 5)
+            )
+            recent_ids.append((days_ago, fragility, qid))
+
+    if recent_ids:
+        recent_ids.sort(key=lambda t: (t[0], t[1], t[2]))
+        chosen: list[dict[str, Any]] = []
+        min_days_ago = recent_ids[0][0]
+        for _, _, qid in recent_ids[:max_items]:
+            if qid in due_by_id:
+                chosen.append(due_by_id[qid])
+            else:
+                comp = completions[qid]
+                p = problem_by_id[qid]
+                r_val = completion_retrievability(comp, today)
+                chosen.append(
+                    {
+                        "quest_id": qid,
+                        "title": p["problem_name"],
+                        "pattern_id": p["pattern_id"],
+                        "pattern_name": p["pattern_name"],
+                        "difficulty": p["difficulty"],
+                        "slice": p["slice"],
+                        "retrievability": round(r_val, 3),
+                        "memory_state": classify_memory_state(r_val),
+                        "stability_days": round(comp.stability_days, 1),
+                        "memory_summary": human_memory_summary(
+                            r_val, comp.stability_days
+                        ),
+                    }
+                )
+        time_phrase = "yesterday" if min_days_ago == 1 else f"{min_days_ago} days ago"
+        return {
+            "mode": "yesterday",
+            "time_phrase": time_phrase,
+            "pattern_id": None,
+            "pattern_name": None,
+            "items": chosen,
+        }
+
+    # 2. Rusty pattern-grouped rescue (blocked by pattern when R < 60%)
+    rusty_by_pattern: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in due_items:
+        if item.get("memory_state") == "rusty":
+            rusty_by_pattern[item["pattern_id"]].append(item)
+
+    if rusty_by_pattern:
+        # Prefer Slice 1 patterns with >=2 rusty items so a single pattern reloads cleanly.
+        def _pat_rank(
+            entry: tuple[str, list[dict[str, Any]]],
+        ) -> tuple[int, int, float]:
+            _, items = entry
+            best_slice = min((it["slice"] if it["slice"] > 0 else 9) for it in items)
+            has_group = 0 if len(items) >= 2 else 1
+            avg_r = sum(it.get("retrievability", 0.5) for it in items) / len(items)
+            return (best_slice, has_group, avg_r)
+
+        best_pid, best_items = min(rusty_by_pattern.items(), key=_pat_rank)
+        # Mix easiest-first within the rusty pattern for a quick confidence rebound
+        diff_rank = {"easy": 0, "medium": 1, "hard": 2}
+        best_items_sorted = sorted(
+            best_items,
+            key=lambda it: (
+                diff_rank.get(str(it.get("difficulty", "")).lower(), 1),
+                it.get("retrievability", 0.5),
+            ),
+        )
+        return {
+            "mode": "rusty_pattern",
+            "time_phrase": None,
+            "pattern_id": best_pid,
+            "pattern_name": best_items_sorted[0]["pattern_name"],
+            "items": best_items_sorted[:max_items],
+        }
+
+    # 3. Solid / fading interleaved blind recall (distinct patterns!)
+    if due_items:
+        interleaved: list[dict[str, Any]] = []
+        used_patterns: set[str] = set()
+        for item in due_items:
+            if item["pattern_id"] not in used_patterns:
+                interleaved.append(item)
+                used_patterns.add(item["pattern_id"])
+                if len(interleaved) >= max_items:
+                    break
+        if len(interleaved) < max_items:
+            picked_ids = {i["quest_id"] for i in interleaved}
+            for item in due_items:
+                if item["quest_id"] not in picked_ids:
+                    interleaved.append(item)
+                    if len(interleaved) >= max_items:
+                        break
+        return {
+            "mode": "fading_interleaved",
+            "time_phrase": None,
+            "pattern_id": None,
+            "pattern_name": None,
+            "items": interleaved,
+        }
+
+    return {
+        "mode": "fresh_ahead",
+        "time_phrase": None,
+        "pattern_id": None,
+        "pattern_name": None,
+        "items": [],
+    }
+
+
 async def get_dashboard_summary(
     db: Database,
     user_id: str = "default",
@@ -251,6 +406,12 @@ async def get_dashboard_summary(
     cold_count = 0
     assisted_count = 0
     legacy_count = 0
+    fresh_count = 0
+    fading_count = 0
+    rusty_count = 0
+    retrievabilities: list[float] = []
+    stabilities: list[float] = []
+
     for qid, comp in completions.items():
         state = classify_mastery_status(comp, events_by_quest.get(qid, []), today)
         if state == "interview_proof":
@@ -262,6 +423,17 @@ async def get_dashboard_summary(
             assisted_count += 1
         elif state == "legacy":
             legacy_count += 1
+
+        r_val = completion_retrievability(comp, today)
+        retrievabilities.append(r_val)
+        stabilities.append(comp.stability_days)
+        m_state = classify_memory_state(r_val)
+        if m_state == "fresh":
+            fresh_count += 1
+        elif m_state == "fading":
+            fading_count += 1
+        else:
+            rusty_count += 1
 
     interview_date = profile.interview_date
     days_to_interview: int | None = None
@@ -277,10 +449,37 @@ async def get_dashboard_summary(
         round((completed_count / total_problems) * 100) if total_problems else 0
     )
     overdue_count = sum(1 for item in due_items if item["urgency"] == "overdue")
-    readiness_score = compute_readiness(completed_count, total_problems, overdue_count)
+    readiness_score = compute_decay_readiness(total_problems, retrievabilities)
+    avg_stability_days = (
+        round(sum(stabilities) / len(stabilities), 1) if stabilities else 0.0
+    )
+    week_ago = today - timedelta(days=7)
+    weekly_reps = sum(1 for e in events if e.event_date.date() >= week_ago)
+    tracked_reviews = [
+        e for e in events if e.event_type == "review" and e.assistance_tracked
+    ]
+    cold_recall_rate = (
+        round(
+            100
+            * sum(1 for e in tracked_reviews if e.success and e.hints_used == 0)
+            / len(tracked_reviews)
+        )
+        if tracked_reviews
+        else None
+    )
     last_active_date = max((e.event_date.date() for e in events), default=None)
     days_since_last_practice = (
         (today - last_active_date).days if last_active_date is not None else None
+    )
+
+    # Build adaptive smart review plan (blocked by pattern when rusty, interleaved when solid).
+    smart_review_plan = _build_smart_review_plan(
+        problems=problems,
+        completions=completions,
+        due_items=due_items,
+        events=events,
+        today=today,
+        max_items=min(3, daily_cap),
     )
 
     # Recommend next problem: first due review, else first unsolved Slice 1 problem.
@@ -334,6 +533,14 @@ async def get_dashboard_summary(
             "total_problems": total_problems,
             "overall_progress": overall_pct,
             "readiness_score": readiness_score,
+            "avg_stability_days": avg_stability_days,
+            "weekly_reps": weekly_reps,
+            "cold_recall_rate": cold_recall_rate,
+            "memory_health": {
+                "fresh": fresh_count,
+                "fading": fading_count,
+                "rusty": rusty_count,
+            },
             "streak_days": _compute_streak_days(events, today),
             "days_since_last_practice": days_since_last_practice,
             "interview_proof_count": interview_proof_count,
@@ -349,6 +556,7 @@ async def get_dashboard_summary(
             "overflow_count": len(overflow),
             "all_due_count": len(due_items),
         },
+        "smart_review_plan": smart_review_plan,
         "next_up": next_up,
         "ai": {
             "available": ai_ok,
@@ -465,6 +673,7 @@ async def get_pattern_roadmaps(
     all_mistakes = await db.get_all_mistakes(user_id)
     all_concepts = await db.get_all_concepts(user_id)
     all_takeaways = await db.get_pattern_takeaways(user_id)
+    recognition_stats = await db.get_pattern_recognition_stats(user_id)
 
     completions = {c.quest_id: c for c in completions_list}
     progress_by_pattern = {p.pattern_id: p for p in pattern_progress_list}
@@ -508,8 +717,15 @@ async def get_pattern_roadmaps(
         due_today_count = 0
         blind_passes = 0
         blind_attempts = 0
+        pattern_retrievabilities: list[float] = []
+        pattern_stabilities: list[float] = []
         problem_states: list[str] = []
         formatted_problems: list[dict[str, Any]] = []
+
+        rec_stat = recognition_stats.get(pid)
+        if rec_stat is not None:
+            blind_attempts += rec_stat.attempts
+            blind_passes += rec_stat.passes
 
         for p in p_rows:
             qid = p["problem_id"]
@@ -526,8 +742,16 @@ async def get_pattern_roadmaps(
 
             next_review_date_str: str | None = None
             urgency = "todo"
+            prob_r: float | None = None
+            prob_memory_state: str = "unseen"
+            prob_memory_summary: str | None = None
             if comp:
                 solved_count += 1
+                prob_r = completion_retrievability(comp, today)
+                pattern_retrievabilities.append(prob_r)
+                pattern_stabilities.append(comp.stability_days)
+                prob_memory_state = classify_memory_state(prob_r)
+                prob_memory_summary = human_memory_summary(prob_r, comp.stability_days)
                 if mastery_state == "interview_proof":
                     interview_proof_count += 1
                     cold_count += 1
@@ -556,6 +780,10 @@ async def get_pattern_roadmaps(
                     "slice": p["slice"],
                     "leetcode_url": p["leetcode_url"],
                     "mastery_state": mastery_state,
+                    "memory_state": prob_memory_state,
+                    "retrievability": round(prob_r, 3) if prob_r is not None else None,
+                    "stability_days": round(comp.stability_days, 1) if comp else None,
+                    "memory_summary": prob_memory_summary,
                     "urgency": urgency,
                     "next_review_date": next_review_date_str,
                     "review_count": comp.review_count if comp else 0,
@@ -579,6 +807,28 @@ async def get_pattern_roadmaps(
             if m.get("recurrence_count", 1) >= 2
         )
 
+        avg_r = (
+            sum(pattern_retrievabilities) / len(pattern_retrievabilities)
+            if pattern_retrievabilities
+            else None
+        )
+        avg_s = (
+            round(sum(pattern_stabilities) / len(pattern_stabilities), 1)
+            if pattern_stabilities
+            else 0.0
+        )
+        pat_memory_state = (
+            classify_memory_state(avg_r) if avg_r is not None else "unseen"
+        )
+        pat_memory_summary = (
+            human_memory_summary(avg_r, avg_s) if avg_r is not None else "Not started"
+        )
+        rec_state = "untested"
+        if rec_stat is not None and rec_stat.last_tested is not None:
+            rec_elapsed = max(0, (today - rec_stat.last_tested.date()).days)
+            rec_r = compute_retrievability(float(rec_elapsed), rec_stat.stability_days)
+            rec_state = classify_memory_state(rec_r)
+
         mastery_breakdown = compute_pattern_mastery(
             total_problems=total,
             problem_states=problem_states,
@@ -588,6 +838,7 @@ async def get_pattern_roadmaps(
             recurring_mistakes=recurring_mistakes,
             blind_passes=blind_passes,
             blind_attempts=blind_attempts,
+            avg_retrievability=avg_r,
         )
         progress_score = (
             mastery_breakdown.overall if solved_count > 0 or pp is None else pp.progress
@@ -620,6 +871,11 @@ async def get_pattern_roadmaps(
                 "overdue_count": overdue_count,
                 "due_today_count": due_today_count,
                 "mastered": mastered,
+                "memory_state": pat_memory_state,
+                "avg_retrievability": round(avg_r, 3) if avg_r is not None else None,
+                "avg_stability_days": avg_s,
+                "memory_summary": pat_memory_summary,
+                "recognition_state": rec_state,
                 "mastery_breakdown": mastery_breakdown.to_dict(),
                 "ladder": ladder,
                 "concepts": [

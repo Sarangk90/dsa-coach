@@ -113,6 +113,7 @@ def compute_pattern_mastery(
     recurring_mistakes: int,
     blind_passes: int = 0,
     blind_attempts: int = 0,
+    avg_retrievability: float | None = None,
 ) -> PatternMasteryScore:
     """Compute a decay-aware 0-100 4-dimension mastery score for a pattern."""
     denom = max(1, total_problems)
@@ -128,9 +129,12 @@ def compute_pattern_mastery(
     weighted_coverage = sum(_STATE_COVERAGE_WEIGHT.get(s, 0.0) for s in solved_states)
     coverage = min(40, round(40 * (weighted_coverage / denom)))
 
-    # 2. Retention Stability (0-30) — gentle decay when overdue (never a harsh cliff)
+    # 2. Retention Stability (0-30) — continuous FSRS decay when avg_retrievability is provided
     if solved_count == 0:
         retention = 0
+    elif avg_retrievability is not None:
+        clamped_r = max(0.0, min(1.0, float(avg_retrievability)))
+        retention = min(30, round(30 * clamped_r))
     else:
         overdue_ratio = min(1.0, max(0, overdue_count) / solved_count)
         freshness = max(0.25, 1.0 - 0.65 * overdue_ratio)

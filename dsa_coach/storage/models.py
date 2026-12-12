@@ -115,6 +115,13 @@ class QuestCompletion(BaseModel):
     review_count: int = Field(default=0, description="Number of reviews done")
     last_reviewed: datetime | None = Field(default=None)
     next_review_in: int = Field(default=1, description="Days until next review")
+    stability_days: float = Field(
+        default=2.0, description="FSRS memory stability S in days (v9)"
+    )
+    peak_stability_days: float = Field(
+        default=2.0,
+        description="Peak prior stability for savings-effect relearning (v9)",
+    )
 
 
 class PracticeEvent(BaseModel):
@@ -145,6 +152,19 @@ class PatternTakeaway(BaseModel):
     takeaway: str = Field(description="Concise mental model or invariant")
     pitfall: str | None = Field(default=None, description="Common mistake to avoid")
     created_at: datetime = Field(default_factory=datetime.now)
+
+
+class PatternRecognitionStat(BaseModel):
+    """Spaced-recognition stability and pass rate for cold pattern spotting (v9)."""
+
+    id: str = Field(description="Unique ID (user_id + pattern_id)")
+    user_id: str = Field(default="default")
+    pattern_id: str = Field(description="Pattern identifier")
+    attempts: int = Field(default=0)
+    passes: int = Field(default=0)
+    stability_days: float = Field(default=2.0)
+    peak_stability_days: float = Field(default=2.0)
+    last_tested: datetime | None = Field(default=None)
 
 
 class ConceptUnderstanding(BaseModel):

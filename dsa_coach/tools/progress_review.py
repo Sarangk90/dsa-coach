@@ -168,8 +168,13 @@ async def record_review(
             "review_count": outcome.review_count,
             "next_review_in_days": outcome.next_review_in_days,
             "next_review_date": outcome.next_review_date,
+            "stability_days": outcome.stability_days,
+            "memory_summary": outcome.memory_summary,
         },
-        message=f"Review recorded. Next review in {outcome.next_review_in_days} days.",
+        message=(
+            f"Review recorded ({outcome.memory_summary}). "
+            f"Next review in {outcome.next_review_in_days} days."
+        ),
     )
 
 

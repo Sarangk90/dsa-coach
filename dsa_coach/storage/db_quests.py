@@ -89,8 +89,12 @@ class QuestMixin:
         async with self._write_guard():
             await self.conn.execute(
                 """
-                INSERT INTO quest_completions (id, user_id, quest_id, pattern_id, completed_at, time_minutes, hints_used, success, review_count, last_reviewed, next_review_in)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO quest_completions (
+                    id, user_id, quest_id, pattern_id, completed_at, time_minutes,
+                    hints_used, success, review_count, last_reviewed, next_review_in,
+                    stability_days, peak_stability_days
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, quest_id) DO UPDATE SET
                     completed_at = excluded.completed_at,
                     time_minutes = excluded.time_minutes,
@@ -98,7 +102,9 @@ class QuestMixin:
                     success = excluded.success,
                     review_count = excluded.review_count,
                     last_reviewed = excluded.last_reviewed,
-                    next_review_in = excluded.next_review_in
+                    next_review_in = excluded.next_review_in,
+                    stability_days = excluded.stability_days,
+                    peak_stability_days = excluded.peak_stability_days
                 """,
                 (
                     completion.id,
@@ -114,6 +120,8 @@ class QuestMixin:
                     if completion.last_reviewed
                     else None,
                     completion.next_review_in,
+                    completion.stability_days,
+                    completion.peak_stability_days,
                 ),
             )
             await self._commit_if_needed()
@@ -194,6 +202,7 @@ class QuestMixin:
 
     def _row_to_quest_completion(self, row: aiosqlite.Row) -> QuestCompletion:
         """Convert database row to QuestCompletion model."""
+        keys = set(row.keys())
         return QuestCompletion(
             id=row["id"],
             user_id=row["user_id"],
@@ -208,4 +217,15 @@ class QuestMixin:
             if row["last_reviewed"]
             else None,
             next_review_in=row["next_review_in"],
+            stability_days=(
+                float(row["stability_days"])
+                if "stability_days" in keys and row["stability_days"] is not None
+                else 2.0
+            ),
+            peak_stability_days=(
+                float(row["peak_stability_days"])
+                if "peak_stability_days" in keys
+                and row["peak_stability_days"] is not None
+                else 2.0
+            ),
         )
