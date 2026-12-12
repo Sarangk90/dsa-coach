@@ -136,9 +136,11 @@ async def get_dashboard(
     name="start_quest",
     description=(
         "Bind a curriculum problem to the active session and open the user's built-in "
-        "Python Code Workbench, problem statement, and local test runner. Call this "
+        "Python 3 Code Workbench, problem statement, and local test runner. Call this "
         "immediately whenever the student asks to code or starts working on a specific "
-        "problem (works cleanly in Practice, Review, and Mock Interview modes)."
+        "problem (works cleanly in Practice, Review, and Mock Interview modes). "
+        "Always pass `quest_id` (e.g. 'two_sum' or 'Two Sum') when targeting a specific "
+        "problem — omitting `quest_id` assigns the next recommended problem."
     ),
     category="consolidated",
 )
@@ -261,12 +263,18 @@ async def start_quest(
         with contextlib.suppress(Exception):
             webbrowser.open(quest["link"])
 
+    pattern_slug = str(quest.get("pattern") or "")
+    blind_slug = quest_id
+    if pattern_slug and blind_slug.startswith(f"{pattern_slug}_"):
+        blind_slug = blind_slug[len(pattern_slug) + 1 :]
+    title = quest.get("title", quest_id)
+
     log.success(f"quest={quest_id} pattern={quest.get('pattern')}")
     return ToolResult(
         success=True,
         data={
             "quest_id": quest_id,
-            "title": quest.get("title", quest_id),
+            "title": title,
             "difficulty": quest.get("difficulty", "medium"),
             "pattern_id": None if effective_blind else quest.get("pattern", "unknown"),
             "pattern_name": None
@@ -274,11 +282,15 @@ async def start_quest(
             else quest.get("pattern_name", "Unknown"),
             "link": quest.get("link", ""),
             "solution_file": (
-                f"solutions/{quest_id}.py" if effective_blind else str(solution_file)
+                f"solutions/{blind_slug}.py" if effective_blind else str(solution_file)
             ),
+            "workbench_opened": True,
             "hints_available": list(quest.get("hints", {}).keys()),
         },
-        message=f"Quest assigned: {quest.get('title', quest_id)}",
+        message=(
+            f"Opened '{title}' in the user's built-in Python 3 Code Workbench "
+            "with its problem statement and local test runner."
+        ),
     )
 
 

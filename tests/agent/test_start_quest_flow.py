@@ -149,3 +149,26 @@ async def test_start_quest_on_unsolved_problem_from_greeting_transitions_to_prac
             pass
         assert agent.workflow.state.mode == SessionMode.PRACTICING
         assert agent.workflow.state.current_quest == "arrays_hashing_two_sum"
+
+
+@pytest.mark.asyncio
+async def test_start_quest_blind_mode_strips_pattern_from_solution_file(tmp_path: Path):
+    """In Blind Mode, start_quest must not leak the pattern slug in solution_file."""
+    from dsa_coach.tools.session_quest import start_quest
+
+    async with Database(tmp_path / "sq_blind.db") as db:
+        res = await start_quest(
+            db=db,
+            quest_id="two_sum",
+            user_id="default",
+            allow_browser=False,
+            solutions_dir=tmp_path / "solutions",
+            blind_mode=True,
+        )
+        assert res.success is True
+        assert res.data["quest_id"] == "arrays_hashing_two_sum"
+        assert res.data["pattern_id"] is None
+        assert res.data["pattern_name"] is None
+        assert res.data["solution_file"] == "solutions/two_sum.py"
+        assert "arrays_hashing" not in res.data["solution_file"]
+        assert res.data["workbench_opened"] is True
