@@ -46,7 +46,7 @@ interface CoachViewProps {
   streamingThinking: string;
   streamingTools: string[];
   onSendMessage: (text: string) => void;
-  onQnaAnswer: (answer: string, meta?: QnaSubmissionMeta) => void;
+  onQnaAnswer: (answer: string, meta?: QnaSubmissionMeta) => void | boolean | Promise<boolean>;
   onStopStreaming: () => void;
   onStartSuggestedReview: (single: boolean) => void;
   onStartMock: () => void;
@@ -213,11 +213,13 @@ export function CoachView({
   const following = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
-  const handleQnaAnswerLocal = (answer: string, meta?: QnaSubmissionMeta) => {
+  const handleQnaAnswerLocal = async (answer: string, meta?: QnaSubmissionMeta) => {
+    const accepted = await onQnaAnswer(answer, meta);
+    if (accepted === false) return false;
     if (meta?.question) {
       setAnsweredQna((prev) => ({ ...prev, [meta.key || meta.question!]: answer }));
     }
-    onQnaAnswer(answer, meta);
+    return true;
   };
 
   const visibleMessages = messages.filter((m) => m.role === "user" || m.role === "assistant");

@@ -378,6 +378,7 @@ export function App() {
       activeSessionIdRef.current = targetSessionId;
 
       const turnId = crypto.randomUUID();
+      turnSeqRef.current += 1;
       setRepClosure(null);
       setRecovered("");
       const help =
@@ -632,13 +633,14 @@ export function App() {
     abortRef.current?.abort();
   };
 
+  const turnSeqRef = useRef(0);
   const attemptRef = useRef(activeSession?.current_quest);
   useEffect(() => {
     attemptRef.current = activeSession?.current_quest;
     setFailedScore(null);
   }, [activeSession?.id, activeSession?.current_quest]);
 
-  const handleQnaAnswer = (answer: string, meta?: QnaSubmissionMeta) => {
+  const handleQnaAnswer = (answer: string, meta?: QnaSubmissionMeta): boolean | Promise<boolean> => {
     if (
       meta?.patternId &&
       typeof meta.correct === "boolean" &&
@@ -658,28 +660,39 @@ export function App() {
       // A queued answer may itself close the review. Save recognition first
       // so a late response cannot credit the next attempt or double count it.
       const queued = !!activeSession?.metadata.review_queue;
+      const capturedTurnSeq = turnSeqRef.current;
       const stillCurrent = () =>
         activeSessionIdRef.current === payload.session_id &&
         attemptRef.current === payload.quest_id;
-      const save = async () => {
-        if (!stillCurrent()) return;
+      const save = async (isRetry: boolean): Promise<boolean> => {
+        if (!stillCurrent()) return false;
         setFailedScore(null);
         try {
           await api.recordPatternDrill(payload, key);
         } catch (err) {
-          if (!stillCurrent()) return;
+          if (!stillCurrent()) return false;
           if (err instanceof AttemptConflictError) {
             notify("This check has expired. Reload to see the current question.", "info");
-          } else setFailedScore(() => save);
-          return;
+            return false;
+          }
+          setFailedScore(() => () => void save(true));
+          return true;
         }
         invalidateProgress();
-        if (queued && stillCurrent()) void sendMessage(answer);
+        if (
+          queued &&
+          stillCurrent() &&
+          (!isRetry || (turnSeqRef.current === capturedTurnSeq && !abortRef.current))
+        ) {
+          void sendMessage(answer);
+        }
+        return true;
       };
-      void save();
-      if (queued) return;
+      if (queued) return save(false);
+      void save(false);
     }
     void sendMessage(answer, undefined, { preference: meta?.preference });
+    return true;
   };
 
   const handleToggleBlindMode = async () => {

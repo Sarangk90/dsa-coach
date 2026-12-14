@@ -12,7 +12,7 @@ interface MessageTurnProps {
   thinking?: string | null;
   toolsUsed?: string[];
   isStreaming?: boolean;
-  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void | boolean | Promise<boolean>;
   answeredQna?: Record<string, string>;
 }
 

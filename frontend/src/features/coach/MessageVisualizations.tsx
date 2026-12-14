@@ -22,7 +22,7 @@ interface MessageVisualizationProps {
   language: "mermaid" | "dsviz" | "qna";
   source: string;
   isStreaming?: boolean;
-  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  onQnaAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void | boolean | Promise<boolean>;
   answeredQna?: Record<string, string>;
 }
 
@@ -115,11 +115,13 @@ function InlineQnaCard({
 }: {
   source: string;
   cardKey?: string;
-  onAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
+  onAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void | boolean | Promise<boolean>;
   answeredQna?: Record<string, string>;
 }) {
   const spec = useMemo(() => parseQnaSpec(source), [source]);
   const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [customDraft, setCustomDraft] = useState("");
   const [prior] = useState(() => {
     try {
@@ -138,13 +140,10 @@ function InlineQnaCard({
     return <VisualizationFallback message="This quick check could not be rendered." source="" />;
   }
 
-  const submitChoice = (choice: string, custom = false) => {
-    if (!onAnswer || selected !== null || locked.current) return;
+  const submitChoice = async (choice: string, custom = false) => {
+    if (!onAnswer || selected !== null || expired || locked.current) return;
     locked.current = true;
-    try {
-      if (cardKey) sessionStorage.setItem(cardKey, choice);
-    } catch {}
-    setLocalSelected(choice);
+    setSubmitting(true);
     const meta: QnaSubmissionMeta = {
       key: cardKey,
       question: spec.question,
@@ -156,7 +155,19 @@ function InlineQnaCard({
           }
         : {}),
     };
-    onAnswer?.(choice, meta);
+    try {
+      const accepted = await onAnswer(choice, meta);
+      if (accepted === false) {
+        setExpired(true);
+        return;
+      }
+      try {
+        if (cardKey) sessionStorage.setItem(cardKey, choice);
+      } catch {}
+      setLocalSelected(choice);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -165,7 +176,7 @@ function InlineQnaCard({
       className="my-3 rounded-xl border p-4 space-y-3"
       style={{
         backgroundColor: "var(--bg-surface)",
-        borderColor: selected ? "var(--border-hairline)" : "var(--accent)",
+        borderColor: selected || expired ? "var(--border-hairline)" : "var(--accent)",
         boxShadow: "var(--shadow-subtle)",
       }}
     >
@@ -176,9 +187,9 @@ function InlineQnaCard({
         >
           {!spec.pattern_id && !spec.correct_option ? "Your choice" : "Quick Check"}
         </span>
-        {selected && (
+        {(expired || selected) && (
           <span className="text-[0.72rem] font-medium" style={{ color: "var(--text-muted)" }}>
-            Answered
+            {expired ? "Expired" : "Answered"}
           </span>
         )}
       </div>
@@ -215,8 +226,8 @@ function InlineQnaCard({
             <button
               key={`${opt}-${idx}`}
               type="button"
-              disabled={!onAnswer || selected !== null}
-              onClick={() => submitChoice(opt)}
+              disabled={!onAnswer || selected !== null || submitting || expired}
+              onClick={() => void submitChoice(opt)}
               className="px-3 py-2 rounded-lg border text-left text-[0.83rem] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-default"
               style={{ borderColor, backgroundColor, color: "var(--text-primary)" }}
             >
@@ -232,13 +243,13 @@ function InlineQnaCard({
         })}
       </div>
 
-      {onAnswer && spec.allow_custom && selected === null && (
+      {onAnswer && spec.allow_custom && selected === null && !expired && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             const trimmed = customDraft.trim();
             if (!trimmed) return;
-            submitChoice(trimmed, true);
+            void submitChoice(trimmed, true);
           }}
           className="flex items-center gap-2 pt-1"
         >
@@ -256,7 +267,7 @@ function InlineQnaCard({
           />
           <button
             type="submit"
-            disabled={!customDraft.trim()}
+            disabled={submitting || !customDraft.trim()}
             className="px-3 py-1.5 rounded-lg text-[0.78rem] font-medium cursor-pointer disabled:opacity-40"
             style={{
               backgroundColor: "var(--action)",

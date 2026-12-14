@@ -616,6 +616,8 @@ test("a quiz that expired in another tab cannot send an answer or overwrite the 
   });
   await choice.click();
   await expect(page.getByText(/This check has expired/)).toBeVisible();
+  await expect(page.getByTestId("inline-qna-card").getByText("Expired")).toBeVisible();
+  await expect(page.getByTestId("inline-qna-card").getByText("Answered")).toHaveCount(0);
   await expect(composer).toHaveValue("My draft");
   await expect(page.getByText(/Retry score/)).toHaveCount(0);
   expect(submitted).toHaveLength(0);
