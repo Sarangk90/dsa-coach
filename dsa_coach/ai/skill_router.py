@@ -43,9 +43,17 @@ def load_skill(name: str) -> str:
     return (SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8").strip()
 
 
+# Require pacing/session phrasing around short/quick/fast/brief so DSA terms
+# like "fast and slow pointers", "quick select", or "short circuit" stay normal.
 _QUICK_REQUEST = re.compile(
-    r"\b(?:quick|fast|short|brief|sprint|before standup|between meetings|"
-    r"(?:5|10|15)[ -]?(?:m|min(?:ute)?s?))\b"
+    r"\b(?:"
+    r"(?:quick|fast|short|brief)\s+"
+    r"(?:review|session|recap|refresher|drill|check|practice|warmup|warm-up|summary|pass|round|sprint)"
+    r"|keep\s+it\s+(?:quick|short|brief|fast)"
+    r"|in\s+a\s+(?:hurry|rush)"
+    r"|sprint|before standup|between meetings"
+    r"|(?:5|10|15)[ -]?(?:m|min(?:ute)?s?)"
+    r")\b"
 )
 # Require an affirmative request. Mentioning an interview in a question,
 # quote or refusal must not switch the coach into interviewer mode.

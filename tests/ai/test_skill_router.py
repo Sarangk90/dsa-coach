@@ -178,6 +178,10 @@ def test_teaching_priority_and_request_scope():
     [
         "Can I use quicksort?",
         "What is the shortest path?",
+        "How do fast and slow pointers detect a cycle?",
+        "Should I use quick select here?",
+        "Does Python short circuit the and operator?",
+        "How fast is binary search?",
         "I am not ready for a mock interview",
         "Don't mock me",
         "Mock interview is not what I want",
@@ -187,3 +191,17 @@ def test_teaching_priority_and_request_scope():
 )
 def test_mentions_do_not_change_the_session(message):
     assert select_skills(user_message=message) == ["guided_practice"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Let's do a quick review",
+        "Give me a brief refresher",
+        "Keep it short please",
+        "I'm in a hurry today",
+        "15m warmup before standup",
+    ],
+)
+def test_explicit_quick_requests_enable_sprint(message):
+    assert "sprint_15m" in select_skills(user_message=message)
