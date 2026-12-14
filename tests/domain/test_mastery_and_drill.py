@@ -205,8 +205,35 @@ def test_scheduling_cannot_promote_an_attempt(interval):
         [first, last.model_copy(update={"was_blind": None})],
         [first, last.model_copy(update={"hints_used": 1})],
         [first, last, _ev("q", event_type="review", success=False)],
+        [first, last, _ev("q", event_type="review", was_blind=True, hints_used=1)],
     ):
         assert classify_problem_mastery(c, history) != "interview_proof"
+
+
+def test_extra_clean_blind_review_preserves_interview_proof_and_handles_unsorted_events():
+    c = _comp("q", days_ago=0, next_review_in=14)
+    solve = _ev("q", event_type="solve", days_ago=12)
+    spaced_proof = _ev("q", event_type="review", was_blind=True, days_ago=2)
+    bonus_clean = _ev("q", event_type="review", was_blind=True, days_ago=0)
+
+    # Extra unaided review 2 days after earning spaced blind proof must not downgrade it.
+    assert (
+        classify_problem_mastery(c, [solve, spaced_proof, bonus_clean])
+        == "interview_proof"
+    )
+    # Pure domain classifier handles unsorted input identically.
+    assert (
+        classify_problem_mastery(c, [bonus_clean, solve, spaced_proof])
+        == "interview_proof"
+    )
+    # Any assisted review or miss after proof resets it.
+    assisted_after = _ev(
+        "q", event_type="review", was_blind=True, hints_used=1, days_ago=0
+    )
+    assert (
+        classify_problem_mastery(c, [solve, spaced_proof, assisted_after])
+        == "cold_verified"
+    )
 
 
 @pytest.mark.parametrize("overdue", [0, 1])

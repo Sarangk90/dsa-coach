@@ -62,24 +62,31 @@ def classify_problem_mastery(
         return "not_started"
 
     ref_today = today or date.today()
-    # Events for this quest arrive oldest first. A snooze changes the next
+    # Sort oldest first regardless of caller order. A snooze changes the next
     # due date, never the gap the learner actually recalled across.
-    tracked = [e for e in events if e.assistance_tracked]
+    ordered = sorted(events, key=lambda e: e.event_date)
+    tracked = [e for e in ordered if e.assistance_tracked]
     has_clean_tracked_attempt = any(e.success and e.hints_used == 0 for e in tracked)
-    if len(events) >= 2:
-        previous, latest = events[-2:]
-        elapsed = (latest.event_date.date() - previous.event_date.date()).days
-        if (
-            latest.event_type == "review"
-            and latest.assistance_tracked
-            and latest.was_blind is True
-            and latest.success
-            and latest.hints_used == 0
-            and elapsed >= INTERVIEW_PROOF_MIN_INTERVAL_DAYS
-            and classify_memory_state(completion_retrievability(completion, ref_today))
-            == "fresh"
-        ):
-            return "interview_proof"
+    if (
+        len(ordered) >= 2
+        and classify_memory_state(completion_retrievability(completion, ref_today))
+        == "fresh"
+    ):
+        # Walk back through the current clean streak so an extra unaided review
+        # within 7 days never revokes an already-earned spaced blind proof,
+        # while any miss or assisted attempt resets it.
+        for idx in range(len(ordered) - 1, 0, -1):
+            curr = ordered[idx]
+            if not (curr.assistance_tracked and curr.success and curr.hints_used == 0):
+                break
+            prev = ordered[idx - 1]
+            elapsed = (curr.event_date.date() - prev.event_date.date()).days
+            if (
+                curr.event_type == "review"
+                and curr.was_blind is True
+                and elapsed >= INTERVIEW_PROOF_MIN_INTERVAL_DAYS
+            ):
+                return "interview_proof"
 
     if has_clean_tracked_attempt:
         return "cold_verified"
