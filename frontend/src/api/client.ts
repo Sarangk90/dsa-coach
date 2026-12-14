@@ -79,6 +79,8 @@ async function apiFetch<T>(
   if (res.status === 409) {
     const body = await res.json().catch(() => ({}));
     const detail = body?.detail ?? body;
+    if (!detail?.etag)
+      throw new Error(typeof detail === "string" ? detail : "Attempt changed. Reload to continue.");
     throw new ConflictError(
       detail?.error || "File modified externally",
       detail?.etag || "",
@@ -103,9 +105,7 @@ export const api = {
     apiFetch<DashboardSummary>(`/api/dashboard?source=${encodeURIComponent(source)}`),
 
   getSchedule: (source: CurriculumSource = "fast_track", days = 7) =>
-    apiFetch<ScheduleResponse>(
-      `/api/schedule?source=${encodeURIComponent(source)}&days=${days}`
-    ),
+    apiFetch<ScheduleResponse>(`/api/schedule?source=${encodeURIComponent(source)}&days=${days}`),
 
   getPatterns: (source: CurriculumSource = "fast_track") =>
     apiFetch<{ source: string; patterns: PatternRoadmap[] }>(
@@ -123,7 +123,22 @@ export const api = {
   listSessions: () =>
     apiFetch<{ sessions: SessionSummary[] }>("/api/sessions?limit=30&include_empty=false"),
 
+  action: (sid: string, action: string, key?: string | null) =>
+    apiFetch<SessionDetail>("/api/sessions/" + sid + "/warmup", {
+      method: "POST",
+      body: JSON.stringify({ action, key }),
+    }),
+  finishMock: (sid: string) =>
+    apiFetch<SessionDetail>("/api/sessions/" + sid + "/mock/finish", {
+      method: "POST",
+      body: "{}",
+    }),
+  turn: (sid: string, tid: string) =>
+    apiFetch<{ status: string }>("/api/sessions/" + sid + "/turns/" + tid),
   createSession: (payload: {
+    launch?: string;
+    source?: CurriculumSource;
+    presented_refs?: string[];
     mode?: SessionMode;
     pattern_id?: string | null;
     quest_id?: string | null;
@@ -139,16 +154,26 @@ export const api = {
     apiFetch<{
       session: SessionDetail;
       messages: ChatMessage[];
-      visual_traces: { id: string; turn_id: string | null; trace: VisualTracePayload; created_at: string }[];
+      visual_traces: {
+        id: string;
+        turn_id: string | null;
+        trace: VisualTracePayload;
+        created_at: string;
+      }[];
     }>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`),
 
-  getBriefing: (sessionId: string) =>
-    apiFetch<BriefingResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/briefing`),
+  getBriefing: (sessionId: string, source: CurriculumSource = "fast_track") =>
+    apiFetch<BriefingResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/briefing?source=${source}`
+    ),
 
   updateSessionMode: (
     sessionId: string,
     payload: {
       mode: SessionMode;
+      launch?: string;
+      source?: CurriculumSource;
+      presented_refs?: string[];
       pattern_id?: string | null;
       quest_id?: string | null;
       blind_mode?: boolean;
@@ -198,6 +223,7 @@ export const api = {
       quest_id: string;
       success: boolean;
       hints_used?: number;
+      session_id?: string;
       next_review_in_days?: number | null;
     },
     idempotencyKey?: string
@@ -249,34 +275,43 @@ export const api = {
       { method: "DELETE" }
     ),
 
-  getSolution: (questId: string, blindMode = false) =>
+  getSolution: (questId: string, blindMode = false, session_id?: string) =>
     apiFetch<SolutionResponse>(
-      `/api/solutions/${encodeURIComponent(questId)}?blind_mode=${blindMode ? "true" : "false"}`
+      `/api/solutions/${encodeURIComponent(questId)}?session_id=${session_id || ""}&blind_mode=${blindMode ? "true" : "false"}`
     ),
 
-  saveSolution: (questId: string, content: string, etag: string, blindMode = false) =>
+  saveSolution: (
+    questId: string,
+    content: string,
+    etag: string,
+    blindMode = false,
+    session_id?: string
+  ) =>
     apiFetch<{ quest_id: string; saved: boolean; etag: string }>(
-      `/api/solutions/${encodeURIComponent(questId)}?blind_mode=${blindMode ? "true" : "false"}`,
+      `/api/solutions/${encodeURIComponent(questId)}?session_id=${session_id || ""}&blind_mode=${blindMode ? "true" : "false"}`,
       {
         method: "PUT",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, session_id }),
         ifMatch: etag,
       }
     ),
 
-  runSolution: (questId: string, code: string) =>
-    apiFetch<RunSolutionResponse>(
-      `/api/solutions/${encodeURIComponent(questId)}/run`,
-      {
-        method: "POST",
-        body: JSON.stringify({ code }),
-      }
-    ),
+  runSolution: (
+    questId: string,
+    code: string,
+    session_id?: string,
+    trace = false,
+    scratch = false
+  ) =>
+    apiFetch<RunSolutionResponse>(`/api/solutions/${encodeURIComponent(questId)}/run`, {
+      method: "POST",
+      body: JSON.stringify({ code, session_id, trace, scratch }),
+    }),
 
-  completeCode: (code: string, line: number, column: number) =>
+  completeCode: (code: string, line: number, column: number, session_id?: string) =>
     apiFetch<{ items: CompletionItem[] }>("/api/editor/complete", {
       method: "POST",
-      body: JSON.stringify({ code, line, column }),
+      body: JSON.stringify({ code, line, column, session_id }),
     }),
 
   getPatternDrill: (count = 5, source: CurriculumSource = "fast_track") =>
@@ -284,21 +319,22 @@ export const api = {
       `/api/drill/patterns?count=${count}&source=${encodeURIComponent(source)}`
     ),
 
-  recordPatternDrill: (payload: {
-    pattern_id: string;
-    correct: boolean;
-    quest_id?: string | null;
-  }) =>
+  recordPatternDrill: (
+    payload: {
+      pattern_id: string;
+      correct: boolean;
+      quest_id?: string | null;
+      session_id?: string;
+    },
+    idempotencyKey?: string
+  ) =>
     apiFetch<{
       pattern_id: string;
       attempts: number;
       passes: number;
       stability_days: number;
       peak_stability_days: number;
-    }>("/api/drill/record", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    }>("/api/drill/record", { idempotencyKey, method: "POST", body: JSON.stringify(payload) }),
 };
 
 export async function streamChatTurn(
@@ -306,6 +342,9 @@ export async function streamChatTurn(
   message: string,
   options: {
     turnId?: string;
+    source?: CurriculumSource;
+    assistance?: boolean;
+    attemptKey?: string | null;
     signal?: AbortSignal;
     onEvent: (ev: SSEEvent) => void;
   }
@@ -324,6 +363,9 @@ export async function streamChatTurn(
     body: JSON.stringify({
       message,
       turn_id: options.turnId,
+      source: options.source,
+      assistance: options.assistance,
+      attempt_key: options.attemptKey,
     }),
     signal: options.signal,
   });
@@ -340,6 +382,7 @@ export async function streamChatTurn(
 
   const decoder = new TextDecoder();
   let buffer = "";
+  let complete = false;
 
   const flushBlock = (block: string) => {
     const lines = block.split("\n");
@@ -354,12 +397,14 @@ export async function streamChatTurn(
       }
     }
     if (!dataLines.length) return;
+    let parsed: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-      options.onEvent({ event: eventName, data: parsed });
+      parsed = JSON.parse(dataLines.join("\n"));
     } catch {
-      // Ignore malformed trailing fragments
+      return;
     }
+    if (eventName === "done") complete = true;
+    options.onEvent({ event: eventName, data: parsed });
   };
 
   while (true) {
@@ -377,4 +422,5 @@ export async function streamChatTurn(
   if (buffer.trim()) {
     flushBlock(buffer);
   }
+  if (!complete) throw new Error("Connection interrupted. Checking saved progress.");
 }

@@ -35,8 +35,8 @@ async def _seed(db: Database, user_id: str = "default") -> None:
 @pytest.mark.asyncio
 async def test_record_review_uses_window_cadence_with_interview_date(test_db: Database):
     await _seed(test_db)
-    # Interview ~20 days out -> deadline (interview - 9) ~11 days out -> run-up active.
-    interview = (datetime.now().date() + timedelta(days=20)).isoformat()
+    # The final fourteen days use the tighter target.
+    interview = (datetime.now().date() + timedelta(days=14)).isoformat()
     await test_db.set_interview_date("default", interview)
 
     result = await record_review(db=test_db, quest_id="arrays_hashing_two_sum")

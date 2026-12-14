@@ -121,6 +121,24 @@ class LLMConfig:
         )
 
 
+def teaching_config(config: LLMConfig | None) -> LLMConfig:
+    """Scope example verification to this request, preserving provider opt-outs."""
+    from dataclasses import replace
+
+    cfg = config or LLMConfig.from_env()
+    if (cfg.provider or PREFERRED_PROVIDER) != "openai":
+        # Anthropic already enables adaptive thinking for positive budgets.
+        return cfg
+    effort = cfg.openai_reasoning_effort or OPENAI_REASONING_EFFORT
+    if (
+        effort == "none"
+        and cfg.enable_thinking is not False
+        and (cfg.model or OPENAI_MODEL).startswith(("gpt-5", "gpt-6", "o3", "o4"))
+    ):
+        effort = "low"
+    return replace(cfg, openai_reasoning_effort=effort, openai_reasoning_summary="off")
+
+
 @dataclass
 class StreamChunk:
     """Incremental chunk emitted by streaming LLM calls."""
@@ -567,6 +585,7 @@ async def call_openai_with_tools(
     messages: list[dict],
     tools: list[dict],
     max_tokens: int = 4096,
+    reasoning_effort: str | None = None,
 ) -> LLMResponse:
     """
     Call OpenAI API asynchronously with tool calling support.
@@ -593,8 +612,13 @@ async def call_openai_with_tools(
     if tools:
         kwargs["tools"] = tools
         # Latest reasoning models 400 on tool calls unless effort is explicit.
-        if OPENAI_REASONING_EFFORT and OPENAI_REASONING_EFFORT.lower() != "off":
-            kwargs["reasoning_effort"] = OPENAI_REASONING_EFFORT
+        effort = (
+            reasoning_effort
+            if reasoning_effort is not None
+            else OPENAI_REASONING_EFFORT
+        )
+        if effort and effort.lower() != "off":
+            kwargs["reasoning_effort"] = effort
 
     with traced_generation(
         name="openai-chat",
@@ -657,6 +681,7 @@ async def get_ai_response_with_tools(
     tools: list[dict],
     max_tokens: int = 4096,
     enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
 ) -> LLMResponse:
     """
     Get AI response with tool calling support.
@@ -695,6 +720,7 @@ async def get_ai_response_with_tools(
             messages=openai_messages,
             tools=openai_tools,
             max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
         )
 
     # Fallback to whichever is available
@@ -716,6 +742,7 @@ async def get_ai_response_with_tools(
             messages=openai_messages,
             tools=openai_tools,
             max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
         )
 
     raise RuntimeError(

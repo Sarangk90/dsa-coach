@@ -25,7 +25,13 @@ class ProfileMixin:
     async def _write_guard(self) -> AsyncIterator[None]:
         yield
 
+    async def get_profile_or_default(self, user_id: str = "default") -> UserProfile:
+        return await self._profile(user_id, create=False)
+
     async def get_or_create_profile(self, user_id: str = "default") -> UserProfile:
+        return await self._profile(user_id, create=True)
+
+    async def _profile(self, user_id: str, *, create: bool) -> UserProfile:
         """Get user profile, creating if it doesn't exist."""
         async with self.conn.execute(
             "SELECT * FROM user_profiles WHERE id = ?", (user_id,)
@@ -43,8 +49,11 @@ class ProfileMixin:
                     created_at=datetime.fromisoformat(row_data["created_at"]),
                     last_active=datetime.fromisoformat(row_data["last_active"]),
                     interview_date=row_data.get("interview_date"),
+                    warmup_closed_date=row_data.get("warmup_closed_date"),
                 )
 
+        if not create:
+            return UserProfile(id=user_id)
         # Create new profile (INSERT OR IGNORE prevents concurrent first-boot race)
         now = datetime.now()
         profile = UserProfile(id=user_id, created_at=now, last_active=now)

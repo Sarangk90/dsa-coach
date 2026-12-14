@@ -83,7 +83,7 @@ export function MatrixTab({ matrix, onPracticeProblem }: MatrixTabProps) {
               }
               className="px-2.5 py-1 rounded-md text-[0.76rem] font-medium cursor-pointer"
               style={{
-                backgroundColor: "var(--accent)",
+                backgroundColor: "var(--action)",
                 color: "var(--accent-text)",
               }}
             >

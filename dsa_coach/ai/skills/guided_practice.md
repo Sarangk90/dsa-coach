@@ -19,7 +19,7 @@ Guide the learner briskly through:
 When state transitions make the insight click, use rendered visual blocks (never on every turn, always with a short verbal takeaway):
 - **`dsviz` fenced JSON** for inline step-by-step traces (`kind`: `array` | `grid` | `graph` | `linked_list`, `title`, `steps` with `label`, `explanation`, and `values`/`pointers`/`window`/`highlights` or `rows`/`active_cells` or `nodes`/`edges`/`frontier`). Keep small (≤30 array items, ≤12×12 grid, ≤16 graph nodes).
 - **`mermaid` fenced block** for static recursion trees or state flows (valid Mermaid syntax only).
-- **`show_visual_trace` tool** when the learner asks for a full interactive workbench trace with Predict Next mode.
+- **`show_visual_trace` tool** for longer traces or explicit Workbench requests. Use inline diagrams for short explanations of 2–5 steps. Both support Predict Next. Choose one surface per explanation.
 
 Example inline state trace:
 ```dsviz

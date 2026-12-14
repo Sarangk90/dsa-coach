@@ -1,17 +1,8 @@
 export type SurfaceView = "coach" | "progress";
 export type ProgressSubTab = "up_next" | "patterns" | "matrix";
-export type SessionMode =
-  | "greeting"
-  | "learning"
-  | "practicing"
-  | "reviewing"
-  | "simulating";
+export type SessionMode = "greeting" | "learning" | "practicing" | "reviewing" | "simulating";
 export type MasteryState =
-  | "interview_proof"
-  | "cold_verified"
-  | "assisted"
-  | "legacy"
-  | "not_started";
+  "interview_proof" | "cold_verified" | "assisted" | "legacy" | "not_started";
 export type MemoryState = "fresh" | "fading" | "rusty" | "unseen";
 export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
 
@@ -55,6 +46,8 @@ export interface SmartReviewPlan {
 }
 
 export interface DashboardSummary {
+  warmup_closed?: boolean;
+  extra_review?: ReviewItem;
   source: string;
   profile: {
     name: string;
@@ -107,6 +100,7 @@ export interface DashboardSummary {
 }
 
 export interface ScheduleResponse {
+  unplaced_overflow_count?: number;
   source: string;
   daily_cap: number;
   overflow_count: number;
@@ -245,10 +239,26 @@ export interface SessionSummary {
   current_quest: string | null;
   metadata?: Record<string, unknown>;
   message_count: number;
+  display_title?: string;
   first_message: string | null;
 }
 
+export interface Attempt {
+  lesson_turn?: string;
+  activity?: "relearning";
+  explained?: string | boolean;
+  tested?: boolean;
+  pattern_name?: string;
+  key: string;
+  title: string;
+  hints: number;
+  status: string;
+  next_review_date?: string;
+  memory_summary?: string;
+}
 export interface SessionDetail {
+  display_title?: string;
+  server_time?: string;
   id: string;
   user_id: string;
   created_at: string;
@@ -259,10 +269,21 @@ export interface SessionDetail {
   mode: SessionMode;
   blind_mode: boolean;
   time_budget_mins?: number | null;
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> & {
+    review_queue?: Attempt[];
+    warmup_state?: string;
+    study_date?: string;
+    mock_started_at?: string;
+    mock_finished_at?: string;
+    assisted?: boolean;
+    mock_repeat?: boolean;
+    debrief?: Record<string, string>;
+  };
 }
 
 export interface ChatMessage {
+  attempt_key?: string | null;
+  visual_allowed?: boolean;
   id: string;
   role: "user" | "assistant" | "tool_call";
   content?: string;
@@ -281,6 +302,10 @@ export interface VisualTracePayload {
 }
 
 export interface BriefingResponse {
+  resume_target?: { id: string; title: string };
+  warmup_closed?: boolean;
+  days_to_interview?: number;
+  extra_review?: { title: string; quest_id: string };
   greeting: string;
   opening_message?: string;
   review_plan?: {
@@ -346,6 +371,7 @@ export interface TestCaseResult {
 }
 
 export interface RunSolutionResponse {
+  trace?: VisualTracePayload | null;
   quest_id: string;
   mode: "curated_suite" | "script_only";
   passed: boolean;

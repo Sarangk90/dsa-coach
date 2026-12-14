@@ -49,6 +49,7 @@ async def test_honest_three_state_mastery_and_capped_daily_review(tmp_path: Path
         await db.add_practice_event(
             user_id="default",
             quest_id=legacy_qid,
+            event_date=datetime.now() - timedelta(days=5),
             pattern_id="two_pointers",
             event_type="solve",
             success=True,

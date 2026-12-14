@@ -34,7 +34,7 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 # v7: redeemable progress (clean review restores full points).
 # v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
 # v9: FSRS memory stability columns on quest_completions + pattern_recognition_stats.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _TX_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
     "dsa_coach_tx_depth", default=0
@@ -306,7 +306,26 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             await self._migrate_v8_browser_studio()
         if current < 9:
             await self._migrate_v9_memory_decay()
+        if current < 10:
+            async with self.transaction():
+                await self._migrate_studio_attempts()
         await self._set_schema_version(SCHEMA_VERSION)
+
+    async def _migrate_studio_attempts(self) -> None:
+        for table, column, definition in (
+            ("practice_events", "was_blind", "INTEGER"),
+            ("practice_events", "recognition_recorded", "INTEGER NOT NULL DEFAULT 0"),
+            ("user_profiles", "warmup_closed_date", "TEXT"),
+        ):
+            async with self.conn.execute(f"PRAGMA table_info({table})") as cursor:
+                if column not in {row["name"] for row in await cursor.fetchall()}:
+                    await self.conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                    )
+        await self.conn.execute("""CREATE TABLE IF NOT EXISTS attempt_receipts (
+            user_id TEXT NOT NULL, operation TEXT NOT NULL, attempt_key TEXT NOT NULL,
+            outcome TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, operation, attempt_key))""")
 
     async def _migrate_v8_browser_studio(self) -> None:
         """Additive v8 migration: pattern_takeaways, assistance_tracked, turn/tool_use IDs."""

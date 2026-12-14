@@ -29,7 +29,7 @@ export function Toast({ message, tone = "info" }: ToastProps) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-lg border text-[0.82rem] font-medium"
+      className="studio-feedback fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-lg border text-[0.82rem] font-medium"
       style={{
         backgroundColor: palette.bg,
         color: palette.color,

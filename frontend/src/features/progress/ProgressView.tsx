@@ -23,7 +23,7 @@ interface ProgressViewProps {
   patterns: PatternRoadmap[];
   matrix: MatrixResponse | undefined;
   onUpdateInterviewDate: (isoDate: string | null) => Promise<void>;
-  onStartReview: (item: ReviewItem, blind: boolean) => void;
+  onStartReview: (item: ReviewItem, blind: boolean, batch?: boolean) => void;
   onStartQuest: (questId: string, patternId: string, title: string, blind?: boolean) => void;
   onLearnPattern: (patternId: string, patternName: string) => void;
   onReschedule: (questId: string, days: number) => Promise<void>;
@@ -55,6 +55,18 @@ export function ProgressView({
   const [editingDate, setEditingDate] = useState(false);
   const [dateDraft, setDateDraft] = useState(dashboard?.profile.interview_date || "");
 
+  const days = dashboard?.profile.days_to_interview;
+  const dateLabel =
+    days == null
+      ? "Set interview date"
+      : days < 0
+        ? "Date passed · Update"
+        : days === 0
+          ? "Interview today"
+          : days === 1
+            ? "Interview tomorrow"
+            : days + " days to interview";
+
   const saveInterviewDate = async () => {
     await onUpdateInterviewDate(dateDraft.trim() || null);
     setEditingDate(false);
@@ -63,47 +75,57 @@ export function ProgressView({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto scroll-contain px-4 sm:px-8 py-6">
       <div className="mx-auto w-full max-w-[980px] space-y-6">
-        {/* Compact Stat Strip + Source Lens + Interview Date */}
-        <section
-          className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b"
-          style={{ borderColor: "var(--border-hairline)" }}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-            <div data-testid="fresh-today-stat">
-              <span
-                className="text-[1.4rem] font-semibold tabular-nums"
-                style={{ color: "var(--accent)" }}
-              >
-                {dashboard?.stats.readiness_score ?? 0}%
-              </span>
-              <span className="text-[0.82rem] ml-1.5" style={{ color: "var(--text-muted)" }}>
-                Fresh Today
-              </span>
-            </div>
+        <section className="studio-overview">
+          <div className="flex items-center gap-4 flex-wrap justify-between">
+            <h1 className="studio-title">Your progress</h1>
+            <select
+              aria-label="Curriculum track"
+              value={source}
+              onChange={(e) => onChangeSource(e.target.value as CurriculumSource)}
+              className="px-2.5 py-1 rounded-md border text-[0.78rem] font-medium"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <option value="fast_track">Fast Track</option>
+              <option value="neetcode_150">NeetCode 150</option>
+              <option value="all">All Problems</option>
+            </select>
+          </div>
+          <div className="studio-stats">
             <div data-testid="ever-learned-stat">
-              <span className="text-[1.1rem] font-semibold tabular-nums">
-                {dashboard?.stats.completed ?? 0}
-              </span>
-              <span className="text-[0.84rem] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                /{dashboard?.stats.total_problems ?? 0} Ever Learned
-              </span>
+              <strong>
+                {dashboard ? dashboard.stats.completed + "/" + dashboard.stats.total_problems : "—"}
+              </strong>
+              Problems learned
             </div>
-            {typeof dashboard?.stats.avg_stability_days === "number" &&
-              dashboard.stats.avg_stability_days > 0 && (
-                <div
-                  className="text-[0.84rem] tabular-nums"
-                  style={{ color: "var(--text-secondary)" }}
-                  title="Average memory stability across solved problems"
-                >
-                  <strong>~{Math.round(dashboard.stats.avg_stability_days)}d</strong> avg memory
-                </div>
-              )}
-            <div className="text-[0.84rem] tabular-nums" style={{ color: "var(--text-secondary)" }}>
-              <strong>{dashboard?.stats.streak_days ?? 0}d</strong> streak
+            <div data-testid="fresh-today-stat">
+              <strong>
+                {dashboard?.stats.readiness_score != null
+                  ? dashboard.stats.readiness_score + "%"
+                  : "—"}
+              </strong>
+              <span>Estimated recall</span> across this track
             </div>
+            <div>
+              <strong>{dashboard?.stats.memory_health?.fresh ?? "—"}</strong>
+              Fresh problems
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-[var(--text-secondary)]">
+            {!!dashboard?.stats.avg_stability_days && (
+              <span>
+                Average memory stability · {Math.round(dashboard.stats.avg_stability_days)} days
+              </span>
+            )}
+            {!!dashboard?.stats.streak_days && (
+              <span>{dashboard.stats.streak_days}-day streak</span>
+            )}
             <div className="text-[0.86rem]">
               {editingDate ? (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex flex-wrap items-center gap-1.5">
                   <input
                     type="date"
                     aria-label="Interview date"
@@ -121,7 +143,7 @@ export function ProgressView({
                     onClick={() => void saveInterviewDate()}
                     className="px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
                     style={{
-                      backgroundColor: "var(--accent)",
+                      backgroundColor: "var(--action)",
                       color: "var(--accent-text)",
                     }}
                   >
@@ -147,30 +169,11 @@ export function ProgressView({
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-                  {dashboard?.profile.days_to_interview !== null &&
-                  dashboard?.profile.days_to_interview !== undefined
-                    ? `${dashboard.profile.days_to_interview}d to interview`
-                    : "Set interview date"}
+                  {dateLabel}
                 </button>
               )}
             </div>
           </div>
-
-          <select
-            aria-label="Curriculum track"
-            value={source}
-            onChange={(e) => onChangeSource(e.target.value as CurriculumSource)}
-            className="px-2.5 py-1 rounded-md border text-[0.78rem] font-medium"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-hairline)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <option value="fast_track">Fast Track</option>
-            <option value="neetcode_150">NeetCode 150</option>
-            <option value="all">All Problems</option>
-          </select>
         </section>
 
         {/* Quiet Underline Sub-Tabs */}
@@ -231,9 +234,7 @@ export function ProgressView({
           />
         )}
 
-        {subTab === "matrix" && (
-          <MatrixTab matrix={matrix} onPracticeProblem={onStartQuest} />
-        )}
+        {subTab === "matrix" && <MatrixTab matrix={matrix} onPracticeProblem={onStartQuest} />}
       </div>
     </div>
   );

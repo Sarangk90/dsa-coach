@@ -60,6 +60,16 @@ def create_app(
         redoc_url=None,
     )
 
+    from fastapi.responses import JSONResponse
+
+    from ..services.practice import AttemptConflictError
+
+    @app.exception_handler(AttemptConflictError)
+    async def conflict(request, exc):
+        return JSONResponse(
+            status_code=409, content={"code": "attempt_conflict", "detail": str(exc)}
+        )
+
     app.add_middleware(
         LocalSecurityMiddleware,
         csrf_token=resolved_token,

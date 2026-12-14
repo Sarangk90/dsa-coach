@@ -15,10 +15,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..ai.client import PREFERRED_PROVIDER, LLMConfig, LLMResponse, TokenUsage
+from ..ai.client import (
+    PREFERRED_PROVIDER,
+    LLMConfig,
+    LLMResponse,
+    TokenUsage,
+    teaching_config,
+)
 from ..ai.prompts import build_student_context, get_agent_system_blocks
 from ..ai.skill_router import select_skills
 from ..ai.tracing import traced_turn
+from ..services.practice import current as practice_item
+from ..services.practice import practice_activity
 from ..storage.db import Database
 from ..storage.models import Session
 from ..tools.registry import ToolRegistry, ToolResult
@@ -207,6 +215,23 @@ class SDKCoachAgent:
             struggling = await self.db.get_struggling_concepts(self.user_id)
             recurring = await self.db.get_recurring_mistake_types(self.user_id)
             self._has_friction = bool(struggling or recurring)
+            self._fading = None
+            if (
+                self.workflow.state.mode == SessionMode.GREETING
+                and not self.workflow.state.current_quest
+            ):
+                from datetime import date
+
+                stats = await self.db.get_pattern_recognition_stats(self.user_id)
+                self._fading = next(
+                    (
+                        pid
+                        for pid, stat in stats.items()
+                        if (date.today() - stat.last_tested.date()).days
+                        >= stat.stability_days
+                    ),
+                    None,
+                )
         except Exception:
             self._student_context = None
             self._has_friction = False
@@ -264,6 +289,16 @@ class SDKCoachAgent:
         ) or self.workflow.state.metadata.get("time_budget_mins")
         return int(raw) if isinstance(raw, int) else None
 
+    def _relearning(self) -> bool:
+        s = getattr(self.session, "session", None)
+        return bool(
+            s
+            and not s.metadata.get("mock_started_at")
+            and self.workflow.state.mode != SessionMode.SIMULATING
+            and not self._is_blind_mode()
+            and (practice_item(s) or {}).get("activity") == "relearning"
+        )
+
     def get_active_skills(self) -> list[str]:
         """Select modular coaching skills for the current session state."""
         return select_skills(
@@ -272,22 +307,139 @@ class SDKCoachAgent:
             time_budget_mins=self._time_budget_mins(),
             has_friction=self._has_friction,
             user_message=self._latest_user_message,
+            relearning=self._relearning(),
         )
 
     def get_system_prompt(self) -> list[dict]:
         """Get the system prompt as cache_control-tagged blocks with active skills & context."""
-        return get_agent_system_blocks(
+        s = getattr(self.session, "session", None)
+        meta = s.metadata if s else {}
+        if meta.get("mock_started_at"):
+            from ..curriculum import get_problem_name
+            from ..runner import get_problem_spec
+
+            spec = get_problem_spec(s.current_quest)
+            consent = (
+                "One small nudge is permitted."
+                if meta.get("assisted")
+                else "No nudges, solutions, patterns, hints or debugging. Ask for consent via the assistance button before help."
+            )
+            return [
+                {
+                    "type": "text",
+                    "text": f"You are a strict 45-minute interviewer. Clarify freely. Ask for a baseline, invariant, implementation, then edge cases. Let the candidate lead. Feedback only via Finish. {consent} Question: {get_problem_name(s.current_quest)}. {spec.summary if spec else ''}",
+                }
+            ]
+        blocks = get_agent_system_blocks(
             dashboard_state=self._dashboard_state,
             student_context=self._student_context,
             active_skills=self.get_active_skills(),
         )
 
+        if not self._relearning():
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": (
+                        "Teach visually. When explaining an algorithm, correcting a misconception or walking through a bug, lead with a tiny concrete input and show what changes step by step. "
+                        "Use a fenced dsviz JSON block for dynamic state, e.g. "
+                        '{"kind":"array","title":"Scan","steps":[{"label":"Start","values":[3,1,5],"pointers":{"i":0},"explanation":"Read 3"},{"label":"Advance","values":[3,1,5],"pointers":{"i":1},"explanation":"Read 1"}]}. '
+                        "For graph, grid and linked list use the matching trace kind. For recursion or relationships use a small Mermaid diagram. Ask for a prediction at the key transition. "
+                        "Choose one visual per explanation. Use inline dsviz for 2–5 steps, show_visual_trace for longer or explicitly requested Workbench walkthroughs. Both support Predict Next. Never duplicate the same trace inline and in the Workbench. Only claim Workbench success after the tool succeeds. "
+                        "In blind recall before reveal, do not generate diagrams or fenced visual blocks. Ask the learner to sketch their own state instead. "
+                        "Do not force diagrams into greetings or logistics. Put runnable Python in fenced python blocks for the editor. Never claim a run happened unless it did."
+                    ),
+                }
+            )
+        if (
+            getattr(self, "_fading", None)
+            and not meta.get("review_queue")
+            and self.workflow.state.message_count <= 1
+        ):
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": f"If no task is underway, offer one optional recognition check for {self._fading}. Use an unlabeled scenario and allow skipping. Never name the pattern in the question.",
+                }
+            )
+        if meta.get("review_queue"):
+            from ..services.practice import current
+
+            item = current(s)
+            if item:
+                teaching = item.get("activity") == "relearning"
+                instruction = (
+                    "Blind recall has ended for this item. Teach conversationally without WWW/EBI/NEXT or grading. "
+                    "Follow the learner's questions, including prerequisite detours. Offer a fresh example for teach-back at a natural break. Call acknowledge_explanation only after a substantive correct explanation by the learner in a later turn. Give specific feedback, never change recall credit."
+                    if teaching
+                    else "If asked to reteach, rebuild or explain from scratch, first call start_relearning alone before any prose or grading. A small hint alone stays in recall. Never infer a grade from forgetting, asking for help or a kickoff. Only assess a genuine submitted answer. For a miss offer the Mark as missed control."
+                )
+                blocks.append(
+                    {
+                        "type": "text",
+                        "text": f"Queue rules override generic coaching instructions. Stay with {item['title']} (internal id {item['quest_id']}, never print it). Result {item['status']}, queue {meta.get('warmup_state')}. {instruction} While paused, finished or already assessed, continue discussing without grading. If paused, tell the learner to resume before saving any requested grade. Only reschedule on an explicit learner request for a date change, never as a side effect of teaching. Use the saved result only. The learner controls when to advance. Never suggest a different next problem.",
+                    }
+                )
+        return blocks
+
+    def _practice_allows(self, name: str, s: Session, item: dict) -> bool:
+        teaching = item.get("activity") == "relearning"
+        if name in {
+            "complete_quest",
+            "start_quest",
+            "diagnose_understanding",
+            "record_learning",
+            "manage_solution",
+            "set_curriculum_mode",
+        }:
+            return False
+        if teaching and name == "get_hint":
+            return False
+        if teaching and name == "review_code":
+            return "code_review" in self.get_active_skills()
+        if name == "show_visual_trace":
+            return not self._is_blind_mode()
+        if name == "record_review":
+            return (
+                not teaching
+                and item["status"] == "pending"
+                and s.metadata.get("warmup_state") == "active"
+            )
+        if name == "reschedule_review":
+            return s.metadata.get("warmup_state") != "paused"
+        return True
+
     def get_tools_for_llm(self) -> list[dict]:
         """Get mode-aligned tool definitions for the active workflow state."""
+        if getattr(self.session, "session", None) and self.session.session.metadata.get(
+            "mock_started_at"
+        ):
+            return []
         allowed = self.workflow.get_available_tools()
         all_tools = self.tools.to_anthropic_tools()
         scoped = [t for t in all_tools if t["name"] in allowed]
-        return scoped or all_tools
+        available = scoped or all_tools
+        session = getattr(self.session, "session", None)
+        if session and (item := practice_item(session)):
+            teaching = item.get("activity") == "relearning"
+            available = [
+                t for t in available if self._practice_allows(t["name"], session, item)
+            ]
+            available.append(
+                {
+                    "name": "acknowledge_explanation"
+                    if teaching
+                    else "start_relearning",
+                    "description": "Record a demonstrated explanation after a teach-back. Does not grade."
+                    if teaching
+                    else "Begin teaching this item when the learner asks for a lesson. Call alone before explaining. Does not grade.",
+                    "input_schema": {"type": "object", "properties": {}},
+                }
+            )
+            return available
+        if self._is_blind_mode() and self.workflow.state.mode != SessionMode.LEARNING:
+            return [t for t in available if t["name"] != "show_visual_trace"]
+        return available
 
     async def run(
         self,
@@ -346,7 +498,9 @@ class SDKCoachAgent:
                 messages=messages,
                 system_prompt=self.get_system_prompt(),
                 tools=self.get_tools_for_llm(),
-                # enable_thinking=None uses default (THINKING_BUDGET)
+                reasoning_effort=teaching_config(None).openai_reasoning_effort
+                if self._relearning()
+                else None,
             )
         except Exception as e:
             return SDKAgentResponse(
@@ -366,7 +520,7 @@ class SDKCoachAgent:
         iterations = 0
 
         # Surface extended thinking content (Anthropic only)
-        if response.thinking and on_reasoning:
+        if response.thinking and on_reasoning and not self._relearning():
             on_reasoning(response.thinking)
 
         if response.has_tool_calls and response.content and on_reasoning:
@@ -417,7 +571,9 @@ class SDKCoachAgent:
                     messages=messages,
                     system_prompt=self.get_system_prompt(),
                     tools=self.get_tools_for_llm(),
-                    # enable_thinking=None uses default (THINKING_BUDGET)
+                    reasoning_effort=teaching_config(None).openai_reasoning_effort
+                    if self._relearning()
+                    else None,
                 )
             except Exception as e:
                 return SDKAgentResponse(
@@ -432,7 +588,7 @@ class SDKCoachAgent:
                 self._token_usage.set_from_response(response)
 
             # Surface extended thinking content (Anthropic only)
-            if response.thinking and on_reasoning:
+            if response.thinking and on_reasoning and not self._relearning():
                 on_reasoning(response.thinking)
 
             if response.has_tool_calls and response.content and on_reasoning:
@@ -442,8 +598,10 @@ class SDKCoachAgent:
         if response.content:
             await self.session.add_assistant_message(
                 response.content,
-                thinking=response.thinking,
-                thinking_signature=response.thinking_signature,
+                thinking=None if self._relearning() else response.thinking,
+                thinking_signature=None
+                if self._relearning()
+                else response.thinking_signature,
             )
 
         # Refresh student context after tool calls
@@ -551,16 +709,19 @@ class SDKCoachAgent:
                     inserted_separator = False
                     response: LLMResponse | None = None
 
+                    teaching = self._relearning()
                     async for chunk in stream_ai_response_with_tools(
                         messages=messages,
                         system_prompt=self.get_system_prompt(),
                         tools=self.get_tools_for_llm(),
-                        config=config,
+                        config=teaching_config(config) if teaching else config,
                     ):
                         if cancel_event is not None and cancel_event.is_set():
                             await _persist_cancelled()
                             return
                         if chunk.type == "thinking_delta":
+                            if teaching:
+                                continue
                             yield AgentStreamEvent(
                                 type="thinking_delta", data={"text": chunk.text}
                             )
@@ -628,6 +789,8 @@ class SDKCoachAgent:
                     )
                     all_tool_errors.extend(tool_errors)
 
+                    reps = []
+                    curriculum_mode = None
                     rep_logged: dict[str, Any] | None = None
                     open_workbench = False
                     for tc, raw_res in zip(
@@ -643,6 +806,8 @@ class SDKCoachAgent:
                                 "error": raw_res.error,
                             },
                         )
+                        if tc.name == "set_curriculum_mode" and raw_res.success:
+                            curriculum_mode = tc.arguments.get("mode")
                         if (
                             tc.name in ("start_quest", "manage_solution")
                             and raw_res.success
@@ -686,10 +851,15 @@ class SDKCoachAgent:
                                 ),
                             }
 
+                            reps.append(rep_logged)
                     state_payload: dict[str, Any] = {
                         "workflow_state": self._public_workflow_dict(),
                         "tools": [tc.name for tc in response.tool_calls],
                     }
+                    if curriculum_mode:
+                        state_payload["curriculum_mode"] = curriculum_mode
+                    if reps:
+                        state_payload["reps_logged"] = reps
                     if open_workbench:
                         state_payload["open_workbench"] = True
                     if rep_logged is not None:
@@ -736,10 +906,14 @@ class SDKCoachAgent:
                 if final_text:
                     await self.session.add_assistant_message(
                         final_text,
-                        thinking=(final_response.thinking if final_response else None),
+                        thinking=(
+                            final_response.thinking
+                            if final_response and not teaching
+                            else None
+                        ),
                         thinking_signature=(
                             final_response.thinking_signature
-                            if final_response
+                            if final_response and not teaching
                             else None
                         ),
                         turn_id=resolved_turn_id,
@@ -834,7 +1008,77 @@ class SDKCoachAgent:
             }
 
             try:
-                result = await self.tools.execute(tc.name, **kwargs)
+                active = getattr(self.session, "session", None)
+                if active and active.metadata.get("mock_started_at"):
+                    raise ValueError("Interview tools disabled")
+                item = practice_item(active) if active else None
+                if active and item:
+                    if not self._practice_allows(tc.name, active, item):
+                        raise ValueError(
+                            "Unavailable during this review. Stay on the current question."
+                        )
+                    if tc.name == "show_visual_trace" and any(
+                        t.name == "start_relearning" for t in tool_calls
+                    ):
+                        raise ValueError(
+                            "Request the visualization after teaching has started."
+                        )
+                    if tc.name in {"record_review", "reschedule_review"}:
+                        from ..curriculum import resolve_canonical_quest_id
+
+                        ref = tc.arguments.get("quest_id")
+                        if not isinstance(ref, str) or (
+                            ref != item["key"]
+                            and resolve_canonical_quest_id(ref) != item["quest_id"]
+                        ):
+                            raise ValueError("Only the current review can be updated.")
+                        kwargs["quest_id"] = item["quest_id"]
+                    # A queued miss is a learner decision handled by the explicit chat command or button.
+                    if tc.name == "record_review" and (
+                        tc.arguments.get("success") is not True
+                        or any(t.name == "start_relearning" for t in tool_calls)
+                    ):
+                        raise ValueError("No grade saved. Offer the review controls.")
+                if (
+                    active
+                    and item
+                    and tc.name in {"start_relearning", "acknowledge_explanation"}
+                ):
+                    evidence = tc.name == "acknowledge_explanation"
+                    if evidence and (
+                        not turn_id
+                        or item.get("lesson_turn") == turn_id
+                        or len(self._latest_user_message.split()) < 5
+                    ):
+                        raise ValueError("Ask for an explanation first.")
+                    saved = await practice_activity(
+                        self.db,
+                        active.id,
+                        item["key"],
+                        "explained" if evidence else "relearn",
+                        turn_id,
+                    )
+                    active.metadata = saved.metadata
+                    self.workflow.state.metadata["blind_mode"] = False
+                    result = ToolResult(
+                        success=True,
+                        message=(
+                            "Explanation acknowledged. Give specific feedback without grading."
+                            if evidence
+                            else "Teaching is enabled for this question. Follow the relearning skill for the learner’s current request. No grading."
+                        ),
+                    )
+                else:
+                    result = await self.tools.execute(tc.name, **kwargs)
+                if (
+                    result.success
+                    and active
+                    and active.metadata.get("review_queue")
+                    and tc.name in ("get_hint", "review_code", "manage_solution")
+                ):
+                    from ..services.practice import mark_help
+
+                    await mark_help(self.db, active.id, tc.name == "manage_solution")
                 raw_results.append(result)
 
                 # Format result for LLM
@@ -916,6 +1160,9 @@ class SDKCoachAgent:
                 if qid and hasattr(self.db, "get_quest_completion")
                 else None
             )
+            active = getattr(self.session, "session", None)
+            if active and active.metadata.get("review_queue"):
+                return
             self.workflow.start_quest(
                 quest_id=qid,
                 pattern_id=data.get("pattern_id") or None,
@@ -1005,18 +1252,17 @@ class SDKCoachAgent:
             return f"{bolded[0]} and {bolded[1]}"
         return f"{', '.join(bolded[:-1])}, and {bolded[-1]}"
 
-    async def get_daily_briefing(self) -> dict[str, Any]:
+    async def get_daily_briefing(self, source: str = "fast_track") -> dict[str, Any]:
         """Return a structured, zero-LLM-cost proactive opening briefing for the browser UI."""
         from ..curriculum import get_problem_name
         from ..services.dashboard_service import get_dashboard_summary
 
         await self._refresh_dashboard()
         data = self._dashboard_state or {}
-        due_reviews = await self.db.get_due_reviews(self.user_id)
         greeting = await self.get_greeting()
 
         dash_summary = await get_dashboard_summary(
-            self.db, user_id=self.user_id, source="fast_track", daily_cap=3
+            self.db, user_id=self.user_id, source=source, daily_cap=3
         )
         review_plan = dash_summary.get("smart_review_plan") or {
             "mode": "fresh_ahead",
@@ -1033,6 +1279,8 @@ class SDKCoachAgent:
         )
         for rs in recent_sessions:
             q = rs.get("current_quest")
+            if rs["metadata"].get("finished") or rs["metadata"].get("review_queue"):
+                continue
             if q:
                 comp = await self.db.get_quest_completion(self.user_id, q)
                 if comp is None:
@@ -1090,16 +1338,15 @@ class SDKCoachAgent:
                     "learning a pattern deeply, or a timed mock interview."
                 )
 
-        # Persist opening_message in session metadata (only while session is empty) so
-        # the very first user reply automatically seeds it as Turn 0 for the LLM.
-        active = getattr(self.session, "session", None)
-        if active is not None and not self.session.get_messages_for_llm():
-            with contextlib.suppress(Exception):
-                updated = await self.db.update_session_metadata(
-                    active.id, {"opening_message": opening_message}
-                )
-                if updated is not None:
-                    active.metadata = updated.metadata
+        if dash_summary.get("warmup_closed"):
+            opening_message = (
+                "Done for today. Want to learn something new or try a timed mock?"
+            )
+        elif (
+            not plan_titles
+            and 1 <= (dash_summary["profile"].get("days_to_interview") or 0) <= 6
+        ):
+            opening_message = "Your interview is close. Try a timed mock or a targeted recall question."
 
         blind_mode = bool(
             (
@@ -1159,6 +1406,10 @@ class SDKCoachAgent:
             )
 
         return {
+            "study_date": __import__("datetime").date.today().isoformat(),
+            "warmup_closed": dash_summary["warmup_closed"],
+            "days_to_interview": dash_summary["profile"]["days_to_interview"],
+            "extra_review": dash_summary["extra_review"],
             "greeting": greeting,
             "opening_message": opening_message,
             "review_plan": {
@@ -1174,7 +1425,7 @@ class SDKCoachAgent:
                     for it in plan_items
                 ],
             },
-            "due_reviews_count": len(due_reviews),
+            "due_reviews_count": dash_summary["review_batch"]["all_due_count"],
             "current_quest": current_quest_out,
             "current_pattern": None
             if blind_mode

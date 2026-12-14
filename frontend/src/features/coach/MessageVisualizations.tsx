@@ -1,21 +1,24 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useContext, useRef, useEffect, useId, useMemo, useState } from "react";
 import type { VisualTracePayload } from "../../api/types";
-import { VisualTraceDrawer } from "./VisualTraceDrawer";
+import { VisualTraceDrawer, TraceActions } from "./VisualTraceDrawer";
 
 const MAX_DSVIZ_LENGTH = 32_000;
-const MAX_TRACE_STEPS = 30;
+const MAX_TRACE_STEPS = 20;
 const TRACE_KINDS = ["array", "grid", "graph", "linked_list"] as const;
 
 type TraceKind = (typeof TRACE_KINDS)[number];
 type Scalar = string | number;
 
 export interface QnaSubmissionMeta {
+  key?: string;
   question?: string;
+  preference?: boolean;
   patternId?: string;
   correct?: boolean;
 }
 
 interface MessageVisualizationProps {
+  cardKey?: string;
   language: "mermaid" | "dsviz" | "qna";
   source: string;
   isStreaming?: boolean;
@@ -24,16 +27,20 @@ interface MessageVisualizationProps {
 }
 
 export function MessageVisualization({
+  cardKey,
   language,
   source,
   isStreaming = false,
   onQnaAnswer,
   answeredQna,
 }: MessageVisualizationProps) {
+  const { restricted } = useContext(TraceActions);
+  if (restricted && language !== "qna") return <p>Diagram hidden during blind practice.</p>;
   if (isStreaming) {
     return (
       <div
         className="rounded-lg border px-3 py-2 text-[0.8rem]"
+        data-preparing={language}
         role="status"
         style={{
           backgroundColor: "var(--bg-subtle)",
@@ -44,14 +51,15 @@ export function MessageVisualization({
         {language === "mermaid"
           ? "Preparing diagram…"
           : language === "qna"
-          ? "Preparing quick check…"
-          : "Building visual trace…"}
+            ? "Preparing quick check…"
+            : "Building visual trace…"}
       </div>
     );
   }
   if (language === "qna") {
     return (
       <InlineQnaCard
+        cardKey={cardKey}
         source={source}
         onAnswer={onQnaAnswer}
         answeredQna={answeredQna}
@@ -94,42 +102,54 @@ function parseQnaSpec(source: string): ParsedQna | null {
     question,
     options,
     pattern_id: typeof obj.pattern_id === "string" ? obj.pattern_id.trim() : undefined,
-    correct_option:
-      typeof obj.correct_option === "string" ? obj.correct_option.trim() : undefined,
+    correct_option: typeof obj.correct_option === "string" ? obj.correct_option.trim() : undefined,
     allow_custom: obj.allow_custom !== false,
   };
 }
 
 function InlineQnaCard({
+  cardKey,
   source,
   onAnswer,
   answeredQna,
 }: {
   source: string;
+  cardKey?: string;
   onAnswer?: (answer: string, meta?: QnaSubmissionMeta) => void;
   answeredQna?: Record<string, string>;
 }) {
   const spec = useMemo(() => parseQnaSpec(source), [source]);
   const [localSelected, setLocalSelected] = useState<string | null>(null);
   const [customDraft, setCustomDraft] = useState("");
+  const [prior] = useState(() => {
+    try {
+      return cardKey ? sessionStorage.getItem(cardKey) : null;
+    } catch {
+      return null;
+    }
+  });
   const selected =
-    localSelected ?? (spec && answeredQna ? answeredQna[spec.question] ?? null : null);
+    localSelected ??
+    prior ??
+    (spec && answeredQna ? (answeredQna[cardKey || spec.question] ?? null) : null);
 
+  const locked = useRef(false);
   if (!spec) {
-    return (
-      <VisualizationFallback
-        message="This quick check could not be rendered."
-        source={source}
-      />
-    );
+    return <VisualizationFallback message="This quick check could not be rendered." source="" />;
   }
 
-  const submitChoice = (choice: string) => {
-    if (selected !== null) return;
+  const submitChoice = (choice: string, custom = false) => {
+    if (selected !== null || locked.current) return;
+    locked.current = true;
+    try {
+      if (cardKey) sessionStorage.setItem(cardKey, choice);
+    } catch {}
     setLocalSelected(choice);
     const meta: QnaSubmissionMeta = {
+      key: cardKey,
       question: spec.question,
-      ...(spec.pattern_id && spec.correct_option
+      preference: !custom && !spec.pattern_id && !spec.correct_option,
+      ...(!custom && spec.pattern_id && spec.correct_option
         ? {
             patternId: spec.pattern_id,
             correct: choice.toLowerCase() === spec.correct_option.toLowerCase(),
@@ -154,13 +174,10 @@ function InlineQnaCard({
           className="text-[0.7rem] font-semibold uppercase tracking-wider"
           style={{ color: "var(--accent)" }}
         >
-          Quick Check
+          {!spec.pattern_id && !spec.correct_option ? "Your choice" : "Quick Check"}
         </span>
         {selected && (
-          <span
-            className="text-[0.72rem] font-medium"
-            style={{ color: "var(--text-muted)" }}
-          >
+          <span className="text-[0.72rem] font-medium" style={{ color: "var(--text-muted)" }}>
             Answered
           </span>
         )}
@@ -221,7 +238,7 @@ function InlineQnaCard({
             e.preventDefault();
             const trimmed = customDraft.trim();
             if (!trimmed) return;
-            submitChoice(trimmed);
+            submitChoice(trimmed, true);
           }}
           className="flex items-center gap-2 pt-1"
         >
@@ -242,7 +259,7 @@ function InlineQnaCard({
             disabled={!customDraft.trim()}
             className="px-3 py-1.5 rounded-lg text-[0.78rem] font-medium cursor-pointer disabled:opacity-40"
             style={{
-              backgroundColor: "var(--accent)",
+              backgroundColor: "var(--action)",
               color: "var(--accent-text)",
             }}
           >
@@ -258,6 +275,7 @@ function readCurrentTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
+let mermaidQueue = Promise.resolve();
 function MermaidDiagram({ source }: { source: string }) {
   const generatedId = useId().replaceAll(":", "");
   const [svg, setSvg] = useState("");
@@ -279,7 +297,8 @@ function MermaidDiagram({ source }: { source: string }) {
     setSvg("");
     setError(false);
 
-    import("mermaid")
+    mermaidQueue = mermaidQueue
+      .then(() => import("mermaid"))
       .then(({ default: mermaid }) => {
         mermaid.initialize({
           startOnLoad: false,
@@ -338,6 +357,8 @@ function MermaidDiagram({ source }: { source: string }) {
 
 function DsvizDiagram({ source }: { source: string }) {
   const trace = useMemo(() => parseDsviz(source), [source]);
+  const { compact } = useContext(TraceActions);
+  const [opened, setOpened] = useState(false);
   if (!trace) {
     return (
       <VisualizationFallback
@@ -356,18 +377,23 @@ function DsvizDiagram({ source }: { source: string }) {
         borderColor: "var(--border-hairline)",
       }}
     >
-      <VisualTraceDrawer trace={trace} keyboardNavigation={false} />
+      {compact && (
+        <button
+          className="studio-visualize"
+          aria-expanded={opened}
+          onClick={() => setOpened(!opened)}
+        >
+          {opened ? "Hide" : "View"} earlier example · {trace.title}
+        </button>
+      )}
+      <div hidden={compact && !opened}>
+        <VisualTraceDrawer inline trace={trace} keyboardNavigation={false} />
+      </div>
     </div>
   );
 }
 
-function VisualizationFallback({
-  message,
-  source,
-}: {
-  message: string;
-  source: string;
-}) {
+function VisualizationFallback({ message, source }: { message: string; source: string }) {
   return (
     <div
       className="rounded-lg border p-3"
@@ -386,7 +412,7 @@ function VisualizationFallback({
   );
 }
 
-function parseDsviz(source: string): VisualTracePayload | null {
+export function parseDsviz(source: string): VisualTracePayload | null {
   if (source.length > MAX_DSVIZ_LENGTH) return null;
 
   let parsed: unknown;
@@ -400,7 +426,7 @@ function parseDsviz(source: string): VisualTracePayload | null {
     !isRecord(parsed) ||
     !TRACE_KINDS.includes(parsed.kind as TraceKind) ||
     typeof parsed.title !== "string" ||
-    parsed.title.length > 120 ||
+    parsed.title.length > 140 ||
     !Array.isArray(parsed.steps) ||
     parsed.steps.length === 0 ||
     parsed.steps.length > MAX_TRACE_STEPS
@@ -428,17 +454,19 @@ function sanitizeStep(kind: TraceKind, value: unknown): Record<string, unknown> 
   const step: Record<string, unknown> = {};
   if (typeof value.label === "string") step.label = value.label.slice(0, 160);
   if (typeof value.explanation === "string") {
-    step.explanation = value.explanation.slice(0, 800);
+    step.explanation = value.explanation.slice(0, 600);
   }
   if (typeof value.prediction_prompt === "string") {
-    step.prediction_prompt = value.prediction_prompt.slice(0, 300);
+    step.prediction_prompt = value.prediction_prompt.slice(0, 240);
   }
   if (isRecord(value.state)) {
     step.state = Object.fromEntries(
       Object.entries(value.state)
-        .filter(([, stateValue]) => isScalar(stateValue) || typeof stateValue === "boolean")
         .slice(0, 20)
-        .map(([key, stateValue]) => [key.slice(0, 50), stateValue])
+        .map(([key, v]) => {
+          const text = typeof v === "string" ? v : JSON.stringify(v);
+          return [key.slice(0, 50), text.length > 160 ? text.slice(0, 159) + "…" : text];
+        })
     );
   }
 
@@ -460,9 +488,7 @@ function sanitizeStep(kind: TraceKind, value: unknown): Record<string, unknown> 
     step.nodes = nodes;
     if (kind === "graph") {
       step.edges = sanitizeEdges(value.edges, nodes);
-      step.frontier = isScalarArray(value.frontier, 30)
-        ? value.frontier.map(String)
-        : [];
+      step.frontier = isScalarArray(value.frontier, 30) ? value.frontier.map(String) : [];
       if (typeof value.frontier_label === "string") {
         step.frontier_label = value.frontier_label.slice(0, 60);
       }
@@ -496,10 +522,7 @@ function sanitizeIndices(value: unknown, length: number): number[] {
   return value
     .filter(
       (index): index is number =>
-        typeof index === "number" &&
-        Number.isInteger(index) &&
-        index >= 0 &&
-        index < length
+        typeof index === "number" && Number.isInteger(index) && index >= 0 && index < length
     )
     .slice(0, 30);
 }
@@ -510,10 +533,7 @@ function sanitizeWindow(value: unknown, length: number): number[] | null {
     value.length === 2 &&
     value.every(
       (index) =>
-        typeof index === "number" &&
-        Number.isInteger(index) &&
-        index >= 0 &&
-        index < length
+        typeof index === "number" && Number.isInteger(index) && index >= 0 && index < length
     )
   ) {
     return value as number[];
@@ -559,6 +579,9 @@ function sanitizeNodes(value: unknown, limit: number): Record<string, unknown>[]
     }
     nodes.push({
       id: node.id,
+      ...(node.next_id === null || typeof node.next_id === "string"
+        ? { next_id: node.next_id }
+        : {}),
       ...(typeof node.label === "string" ? { label: node.label.slice(0, 50) } : {}),
       ...(isScalar(node.value) ? { value: String(node.value).slice(0, 50) } : {}),
       ...(typeof node.status === "string" ? { status: node.status.slice(0, 30) } : {}),
@@ -567,7 +590,10 @@ function sanitizeNodes(value: unknown, limit: number): Record<string, unknown>[]
   return nodes;
 }
 
-function sanitizeEdges(value: unknown, nodes: Record<string, unknown>[]): Record<string, unknown>[] {
+function sanitizeEdges(
+  value: unknown,
+  nodes: Record<string, unknown>[]
+): Record<string, unknown>[] {
   if (!Array.isArray(value)) return [];
   const nodeIds = new Set(nodes.map((node) => node.id));
   return value
@@ -590,11 +616,7 @@ function sanitizeEdges(value: unknown, nodes: Record<string, unknown>[]): Record
 }
 
 function isScalarArray(value: unknown, limit: number): value is Scalar[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= limit &&
-    value.every((item) => isScalar(item))
-  );
+  return Array.isArray(value) && value.length <= limit && value.every((item) => isScalar(item));
 }
 
 function isScalar(value: unknown): value is Scalar {

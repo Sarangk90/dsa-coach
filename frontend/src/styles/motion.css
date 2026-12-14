@@ -1,0 +1,70 @@
+/* Keep typing, streamed prose, focus rings and layout changes immediate. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-settle: cubic-bezier(.2, .75, .25, 1);
+  }
+
+  :where(#root) button:not(.cm-editor *) {
+    transition: scale 135ms var(--ease-settle), background-color 120ms ease-out,
+      border-color 120ms ease-out, color 120ms ease-out, box-shadow 135ms ease-out;
+  }
+
+  :where(#root) button:enabled:active:not(.cm-editor *) {
+    scale: .978;
+    transition-duration: 40ms;
+  }
+
+  :where(#root) button.w-full:enabled:active {
+    scale: .995;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .studio-choices .studio-primary:enabled:hover,
+    .studio-edit-code:enabled:hover,
+    .studio-lab footer button:last-child:enabled:hover {
+      box-shadow: 0 3px 9px color-mix(in srgb, var(--action) 16%, transparent);
+    }
+  }
+
+  .studio-drawer {
+    animation: studio-slide 185ms var(--ease-settle);
+  }
+
+  [role="alertdialog"] {
+    animation: studio-confirm 155ms var(--ease-settle);
+  }
+
+  .studio-feedback, .checkpoint, .studio-lab, .studio-scratch,
+  .studio-overview, .studio-jump, [role="tablist"] + * {
+    animation: studio-rise 155ms var(--ease-settle);
+  }
+
+  .studio-step, .studio-canvas {
+    animation: studio-fade 130ms ease-out;
+  }
+
+  .studio-canvas :is(td, div, span, circle, line, text) {
+    transition: background-color 155ms ease-out, border-color 155ms ease-out,
+      color 155ms ease-out, fill 155ms ease-out, stroke 155ms ease-out;
+  }
+
+  @media (max-width: 63.99rem) {
+    #studio-actions[data-open="true"] {
+      animation: studio-confirm 135ms var(--ease-settle);
+      transform-origin: top right;
+    }
+  }
+}
+
+@keyframes studio-slide {
+  from { opacity: .55; translate: 12px 0; }
+}
+@keyframes studio-rise {
+  from { opacity: .45; translate: 0 4px; }
+}
+@keyframes studio-confirm {
+  from { opacity: .35; scale: .985; }
+}
+@keyframes studio-fade {
+  from { opacity: .68; }
+}

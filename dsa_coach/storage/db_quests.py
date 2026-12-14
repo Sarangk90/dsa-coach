@@ -137,6 +137,8 @@ class QuestMixin:
         hints_used: int = 0,
         event_date: datetime | None = None,
         assistance_tracked: bool = False,
+        was_blind: bool | None = None,
+        recognition_recorded: bool = False,
     ) -> str:
         """Append a solve/review event. Returns the new event id."""
         event_id = str(uuid.uuid4())
@@ -146,8 +148,8 @@ class QuestMixin:
                 """
                 INSERT INTO practice_events
                     (id, user_id, quest_id, pattern_id, event_type, event_date,
-                     success, time_minutes, hints_used, assistance_tracked)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     success, time_minutes, hints_used, assistance_tracked,was_blind,recognition_recorded)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?)
                 """,
                 (
                     event_id,
@@ -160,6 +162,8 @@ class QuestMixin:
                     time_minutes,
                     hints_used,
                     1 if assistance_tracked else 0,
+                    was_blind,
+                    recognition_recorded,
                 ),
             )
             await self._commit_if_needed()
@@ -191,6 +195,8 @@ class QuestMixin:
                         success=bool(row["success"]),
                         time_minutes=row["time_minutes"],
                         hints_used=row["hints_used"],
+                        was_blind=row["was_blind"],
+                        recognition_recorded=row["recognition_recorded"],
                         assistance_tracked=(
                             bool(row["assistance_tracked"])
                             if "assistance_tracked" in keys

@@ -21,10 +21,7 @@ test.describe("Real Production DB Copy Smoke Test", () => {
     // Proactive Turn-1 Coach opening greets user with rusty pattern warm-up (titles only)
     const opening = page.getByTestId("proactive-opening");
     await expect(opening).toBeVisible();
-    await expect(opening).toContainText(/Fresh Today \d+%/i);
-    await expect(opening).toContainText(/Ever Learned \d+\/\d+/i);
-    await expect(opening).toContainText(/rusty/i);
-
+    await expect(opening.getByRole("button", { name: /Start warm-up/ })).toBeVisible();
     // Progress -> Overview shows honest Memory Health bar + Pattern Refresh + 7-Day Decay Forecast
     await page.getByRole("button", { name: "Progress" }).click();
     await expect(page.getByTestId("memory-health-bar")).toBeVisible();
@@ -42,7 +39,7 @@ test.describe("Real Production DB Copy Smoke Test", () => {
     await expect(breakdown).toBeVisible();
     await expect(breakdown).toContainText("Derivation");
     await expect(breakdown).toContainText("Retention");
-    await expect(breakdown).toContainText("Blind Signal");
+    await expect(breakdown).toContainText("Pattern recognition");
 
     // Progress -> Matrix renders real historical practice events without errors
     await page.getByRole("tab", { name: "Matrix" }).click();

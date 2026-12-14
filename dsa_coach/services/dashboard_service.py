@@ -38,7 +38,7 @@ from dsa_coach.storage.models import (
     QuestCompletion,
 )
 
-DEFAULT_DAILY_REVIEW_CAP = 4
+DEFAULT_DAILY_REVIEW_CAP = 3
 _MAX_CONCEPT_NOTES = 6
 
 
@@ -124,6 +124,8 @@ def _build_due_review_items(
         due = review_due_date(
             comp.completed_at, comp.last_reviewed, comp.next_review_in
         )
+        if any(ev.event_date.date() == today for ev in events_by_quest.get(qid, [])):
+            continue
         urgency = classify_review_urgency(due, today)
         if urgency not in ("overdue", "due_today"):
             continue
@@ -249,7 +251,6 @@ def _build_smart_review_plan(
     3. Solid / fading (R >= 60%) -> interleaved across distinct patterns for true
        blind cold recognition.
     """
-    problem_by_id = {p["problem_id"]: p for p in problems}
     due_by_id = {item["quest_id"]: item for item in due_items}
 
     # 1. Recent consolidation (touched 1-3 days ago, not yet touched today)
@@ -257,11 +258,11 @@ def _build_smart_review_plan(
     seen_recent: set[str] = set()
     for ev in reversed(events):
         qid = ev.quest_id
-        if qid in seen_recent or qid not in completions or qid not in problem_by_id:
+        if qid in seen_recent or qid not in due_by_id:
             continue
+        seen_recent.add(qid)
         days_ago = (today - ev.event_date.date()).days
         if 1 <= days_ago <= 3:
-            seen_recent.add(qid)
             comp = completions[qid]
             # Prefer fragile recent items (failed or used hints or low review count)
             fragility = (
@@ -275,29 +276,7 @@ def _build_smart_review_plan(
         recent_ids.sort(key=lambda t: (t[0], t[1], t[2]))
         chosen: list[dict[str, Any]] = []
         min_days_ago = recent_ids[0][0]
-        for _, _, qid in recent_ids[:max_items]:
-            if qid in due_by_id:
-                chosen.append(due_by_id[qid])
-            else:
-                comp = completions[qid]
-                p = problem_by_id[qid]
-                r_val = completion_retrievability(comp, today)
-                chosen.append(
-                    {
-                        "quest_id": qid,
-                        "title": p["problem_name"],
-                        "pattern_id": p["pattern_id"],
-                        "pattern_name": p["pattern_name"],
-                        "difficulty": p["difficulty"],
-                        "slice": p["slice"],
-                        "retrievability": round(r_val, 3),
-                        "memory_state": classify_memory_state(r_val),
-                        "stability_days": round(comp.stability_days, 1),
-                        "memory_summary": human_memory_summary(
-                            r_val, comp.stability_days
-                        ),
-                    }
-                )
+        chosen = [due_by_id[qid] for _, _, qid in recent_ids[:max_items]]
         time_phrase = "yesterday" if min_days_ago == 1 else f"{min_days_ago} days ago"
         return {
             "mode": "yesterday",
@@ -387,9 +366,11 @@ async def get_dashboard_summary(
     problems = load_all_problems(norm_source)
     visible_ids = {p["problem_id"] for p in problems}
 
-    profile = await db.get_or_create_profile(user_id)
+    profile = await db.get_profile_or_default(user_id)
     completions_list = await db.get_completed_quests(user_id)
-    events = await db.get_practice_events(user_id)
+    events = [
+        ev for ev in await db.get_practice_events(user_id) if ev.quest_id in visible_ids
+    ]
 
     completions = {c.quest_id: c for c in completions_list if c.quest_id in visible_ids}
     events_by_quest: dict[str, list[PracticeEvent]] = defaultdict(list)
@@ -399,8 +380,6 @@ async def get_dashboard_summary(
 
     today = date.today()
     due_items = _build_due_review_items(problems, completions, events_by_quest, today)
-    today_batch = due_items[:daily_cap]
-    overflow = due_items[daily_cap:]
 
     interview_proof_count = 0
     cold_count = 0
@@ -453,10 +432,15 @@ async def get_dashboard_summary(
     avg_stability_days = (
         round(sum(stabilities) / len(stabilities), 1) if stabilities else 0.0
     )
-    week_ago = today - timedelta(days=7)
-    weekly_reps = sum(1 for e in events if e.event_date.date() >= week_ago)
+    week_ago = today - timedelta(days=6)
+    weekly_reps = sum(1 for e in events if week_ago <= e.event_date.date() <= today)
     tracked_reviews = [
-        e for e in events if e.event_type == "review" and e.assistance_tracked
+        e
+        for e in events
+        if week_ago <= e.event_date.date() <= today
+        and e.event_type == "review"
+        and e.assistance_tracked
+        and e.was_blind
     ]
     cold_recall_rate = (
         round(
@@ -482,6 +466,17 @@ async def get_dashboard_summary(
         max_items=min(3, daily_cap),
     )
 
+    closed = profile.warmup_closed_date == today.isoformat()
+    today_batch = [] if closed else smart_review_plan["items"]
+    # Explicit larger caps remain supported for existing reporting clients.
+    if daily_cap > 3 and not closed:
+        today_batch.extend(
+            [r for r in due_items if r not in today_batch][
+                : daily_cap - len(today_batch)
+            ]
+        )
+    smart_review_plan["items"] = today_batch
+    overflow = [r for r in due_items if r not in today_batch]
     # Recommend next problem: first due review, else first unsolved Slice 1 problem.
     next_up: dict[str, Any] | None = None
     if today_batch:
@@ -557,6 +552,8 @@ async def get_dashboard_summary(
             "all_due_count": len(due_items),
         },
         "smart_review_plan": smart_review_plan,
+        "warmup_closed": closed,
+        "extra_review": overflow[0] if overflow else None,
         "next_up": next_up,
         "ai": {
             "available": ai_ok,
@@ -594,8 +591,14 @@ async def get_upcoming_schedule(
 
     # 1. Due & overdue items prioritized into today up to daily_cap; remainder spills forward.
     due_items = _build_due_review_items(problems, completions, events_by_quest, today)
-    day_buckets[today].extend(due_items[:daily_cap])
-    overflow = [dict(item, deferred=True) for item in due_items[daily_cap:]]
+    summary = await get_dashboard_summary(db, user_id, source, daily_cap=daily_cap)
+    day_buckets[today] = summary["review_batch"]["today"]
+    assigned = {r["quest_id"] for r in day_buckets[today]}
+    overflow = [
+        dict(item, deferred=True)
+        for item in due_items
+        if item["quest_id"] not in assigned
+    ]
 
     # 2. Naturally scheduled future reviews in the window.
     future_by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
@@ -626,19 +629,11 @@ async def get_upcoming_schedule(
                 }
             )
 
+    pending = overflow.copy()
     for d in day_dates[1:]:
-        day_buckets[d].extend(future_by_day.get(d, []))
-
-    # 3. Spill deferred overflow items into subsequent days keeping each day balanced.
-    for item in overflow:
-        placed = False
-        for d in day_dates[1:]:
-            if len(day_buckets[d]) < daily_cap:
-                day_buckets[d].append(item)
-                placed = True
-                break
-        if not placed and len(day_dates) > 1:
-            day_buckets[day_dates[-1]].append(item)
+        candidates = future_by_day[d] + pending
+        day_buckets[d] = candidates[:daily_cap]
+        pending = [dict(item, deferred=True) for item in candidates[daily_cap:]]
 
     schedule_days = [
         {
@@ -653,6 +648,7 @@ async def get_upcoming_schedule(
         "source": norm_source or "all",
         "daily_cap": daily_cap,
         "overflow_count": len(overflow),
+        "unplaced_overflow_count": len(pending),
         "days": schedule_days,
     }
 
@@ -735,7 +731,12 @@ async def get_pattern_roadmaps(
             problem_states.append(mastery_state)
 
             for ev in q_events:
-                if ev.assistance_tracked and ev.event_type == "review":
+                if (
+                    ev.assistance_tracked
+                    and ev.event_type == "review"
+                    and ev.was_blind
+                    and not ev.recognition_recorded
+                ):
                     blind_attempts += 1
                     if ev.success and ev.hints_used == 0:
                         blind_passes += 1

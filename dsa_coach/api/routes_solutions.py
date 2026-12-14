@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import os
 import tempfile
@@ -24,6 +25,8 @@ from dsa_coach.runner import (
     run_solution_code,
 )
 from dsa_coach.solution import ensure_quest_solution_file
+
+from ..services.practice import current, resolve
 
 router = APIRouter(prefix="/api/solutions", tags=["solutions"])
 editor_router = APIRouter(prefix="/api/editor", tags=["editor"])
@@ -126,8 +129,43 @@ async def get_solution(
     request: Request,
     response: Response,
     blind_mode: bool = Query(default=False),
+    session_id: str | None = None,
 ) -> dict:
     st = _state(request)
+    if session_id:
+        s = await st.db.get_session(session_id)
+        if not s:
+            raise HTTPException(404, "Session unavailable")
+        if item := current(s):
+            q = resolve(s, quest_id)
+            if q != s.current_quest:
+                raise HTTPException(409, "Question changed")
+            spec = get_problem_spec(q)
+            starter = (
+                spec.starter_code
+                if spec and spec.starter_code
+                else "class Solution:\n    def solve(self, data):\n        pass\n"
+            )
+            return {
+                "quest_id": item["key"],
+                "title": item["title"],
+                "pattern_id": None,
+                "pattern_name": None,
+                "difficulty": "",
+                "leetcode_url": "",
+                "approaches": [],
+                "reason": "",
+                "content": starter,
+                "etag": "",
+                "path_display": "practice.py",
+                "blind_masked": True,
+                "has_curated_tests": bool(spec),
+                "problem_summary": spec.summary if spec else None,
+                "problem_examples": spec.examples if spec else [],
+                "problem_constraints": spec.constraints if spec else [],
+                "starter_code": starter,
+                "has_saved_solution": False,
+            }
     quest, canonical, filepath = _resolve_safe_solution_path(quest_id, st.solutions_dir)
 
     raw_content = filepath.read_text(encoding="utf-8")
@@ -150,6 +188,18 @@ async def get_solution(
 
     spec = get_problem_spec(canonical)
     has_saved_solution = _has_saved_implementation(raw_content)
+    # Legacy files may contain only a problem docstring and a placeholder.
+    # Supply the missing signature without touching the user's file on GET.
+    if (
+        spec
+        and not has_saved_solution
+        and (
+            not raw_content.strip() or raw_content.rstrip().endswith("# Your code here")
+        )
+    ):
+        body = ast.parse(raw_content).body
+        if all(_is_stub_stmt(stmt) for stmt in body):
+            display_content = display_content.rstrip() + "\n\n" + spec.starter_code
     return {
         "quest_id": canonical,
         "title": quest.get("title", canonical),
@@ -206,6 +256,10 @@ async def save_solution(
     blind_mode: bool = Query(default=False),
 ) -> dict:
     st = _state(request)
+    if payload.session_id:
+        s = await st.db.get_session(payload.session_id)
+        if not s or current(s):
+            raise HTTPException(409, "Practice drafts stay in this tab")
     _quest, canonical, filepath = _resolve_safe_solution_path(
         quest_id, st.solutions_dir
     )
@@ -245,12 +299,37 @@ async def run_solution(
     quest_id: str, payload: RunSolutionRequest, request: Request
 ) -> dict:
     st = _state(request)
-    _quest, canonical, _filepath = _resolve_safe_solution_path(
-        quest_id, st.solutions_dir
-    )
-    result = await run_solution_code(canonical, payload.code)
+    s = await st.db.get_session(payload.session_id) if payload.session_id else None
+    if payload.session_id and not s:
+        raise HTTPException(404, "Session unavailable")
+    if quest_id == "scratch" and not (s and current(s)):
+        canonical = "scratch"
+    elif s and current(s):
+        canonical = resolve(s, quest_id)
+        if canonical != s.current_quest:
+            raise HTTPException(409, "Question changed")
+    else:
+        _quest, canonical, _filepath = _resolve_safe_solution_path(
+            quest_id, st.solutions_dir
+        )
+    result = await run_solution_code(canonical, payload.code, trace=payload.trace)
+    if (
+        s
+        and not payload.scratch
+        and (attempt := current(s))
+        and attempt.get("activity") == "relearning"
+        and result.passed
+        and result.total_count > 0
+        and result.passed_count == result.total_count
+        and result.quest_id == canonical
+    ):
+        from ..services.practice import AttemptConflictError, practice_activity
+
+        async with st.session_lock(s.id):
+            with contextlib.suppress(AttemptConflictError):
+                await practice_activity(st.db, s.id, attempt["key"], "tested")
     return {
-        "quest_id": result.quest_id,
+        "quest_id": quest_id if s else result.quest_id,
         "mode": result.mode,
         "passed": result.passed,
         "timed_out": result.timed_out,
@@ -272,11 +351,16 @@ async def run_solution(
         "stdout": result.stdout,
         "stderr": result.stderr,
         "notice": result.notice,
+        "trace": result.trace,
     }
 
 
 @editor_router.post("/complete")
-async def complete_editor_code(payload: CompleteCodeRequest) -> dict:
+async def complete_editor_code(payload: CompleteCodeRequest, request: Request) -> dict:
+    if payload.session_id:
+        s = await _state(request).db.get_session(payload.session_id)
+        if not s or s.metadata.get("mock_started_at"):
+            return {"items": []}
     items = await get_python_completions(
         payload.code, line=payload.line, column=payload.column
     )

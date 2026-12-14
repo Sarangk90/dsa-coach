@@ -17,7 +17,9 @@ from dsa_coach.api.schemas import (
 from dsa_coach.api.state import AppState
 from dsa_coach.curriculum import resolve_canonical_quest_id
 from dsa_coach.domain.review_scheduling import anchor_relative_interval
-from dsa_coach.services.progress_recorder import record_review_result, record_solve
+from dsa_coach.services.progress_recorder import record_solve
+
+from ..services.practice import AttemptConflictError, current, once, review
 
 router = APIRouter(prefix="/api", tags=["progress"])
 
@@ -33,38 +35,38 @@ async def solve_quest(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     st = _state(request)
-    cached = st.get_idempotent("solve", idempotency_key)
-    if cached is not None:
-        return cached
 
-    outcome = await record_solve(
-        st.db,
-        st.user_id,
-        payload.quest_id,
-        success=payload.success,
-        time_minutes=payload.time_minutes,
-        hints_used=payload.hints_used,
-        mode=payload.source,
-    )
-    if outcome is None:
-        raise HTTPException(
-            status_code=404, detail=f"Unknown quest_id: {payload.quest_id}"
+    async def write() -> dict:
+        outcome = await record_solve(
+            st.db,
+            st.user_id,
+            payload.quest_id,
+            success=payload.success,
+            time_minutes=payload.time_minutes,
+            hints_used=payload.hints_used,
+            mode=payload.source,
         )
+        if outcome is None:
+            raise HTTPException(
+                status_code=404, detail=f"Unknown quest_id: {payload.quest_id}"
+            )
 
-    result = {
-        "quest_id": outcome.quest_id,
-        "title": outcome.title,
-        "pattern_id": outcome.pattern_id,
-        "pattern_progress": outcome.pattern_progress,
-        "already_completed": outcome.already_completed,
-        "milestone_awarded": outcome.milestone_awarded,
-        "total_quests_completed": outcome.total_quests_completed,
-        "completed_at": outcome.completed_at.isoformat()
-        if outcome.completed_at
-        else None,
-    }
-    st.store_idempotent("solve", idempotency_key, result)
-    return result
+        return {
+            "quest_id": outcome.quest_id,
+            "title": outcome.title,
+            "pattern_id": outcome.pattern_id,
+            "pattern_progress": outcome.pattern_progress,
+            "already_completed": outcome.already_completed,
+            "milestone_awarded": outcome.milestone_awarded,
+            "total_quests_completed": outcome.total_quests_completed,
+            "completed_at": outcome.completed_at.isoformat()
+            if outcome.completed_at
+            else None,
+        }
+
+    return await once(
+        st.db, st.user_id, "solve", idempotency_key, payload.model_dump(), write
+    )
 
 
 @router.post("/progress/review")
@@ -74,17 +76,15 @@ async def review_quest(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     st = _state(request)
-    cached = st.get_idempotent("review", idempotency_key)
-    if cached is not None:
-        return cached
-
-    outcome = await record_review_result(
+    outcome = await review(
         st.db,
         st.user_id,
         payload.quest_id,
         success=payload.success,
         hints_used=payload.hints_used,
         next_review_in_days=payload.next_review_in_days,
+        session_id=payload.session_id,
+        key=idempotency_key,
     )
     if outcome is None:
         raise HTTPException(
@@ -101,7 +101,8 @@ async def review_quest(
         "stability_days": outcome.stability_days,
         "memory_summary": outcome.memory_summary,
     }
-    st.store_idempotent("review", idempotency_key, result)
+    if payload.session_id:
+        result.update(quest_id=payload.quest_id, pattern_id=None)
     return result
 
 
@@ -189,17 +190,41 @@ async def delete_takeaway(pattern_id: str, takeaway_id: str, request: Request) -
 
 @router.post("/drill/record")
 async def record_pattern_drill_result(
-    payload: RecordDrillRequest, request: Request
+    payload: RecordDrillRequest,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     """Persist a Pattern Recognition Drill or inline recognition check outcome."""
     st = _state(request)
-    stat = await st.db.record_pattern_recognition(
-        st.user_id, payload.pattern_id, correct=payload.correct
+
+    async def write() -> dict:
+        if payload.session_id:
+            session = await st.db.get_session(payload.session_id)
+            if not session or session.metadata.get("mock_started_at"):
+                raise AttemptConflictError("Recognition is unavailable")
+            item = current(session)
+            if item and (
+                session.metadata.get("warmup_state") != "active"
+                or item.get("activity") == "relearning"
+                or item["status"] != "pending"
+            ):
+                raise AttemptConflictError("This practice is ungraded.")
+            if item and item["status"] == "pending":
+                item["recognized"] = True
+                await st.db.update_session_metadata(
+                    session.id, {"review_queue": session.metadata["review_queue"]}
+                )
+        stat = await st.db.record_pattern_recognition(
+            st.user_id, payload.pattern_id, correct=payload.correct
+        )
+        return {
+            "pattern_id": stat.pattern_id,
+            "attempts": stat.attempts,
+            "passes": stat.passes,
+            "stability_days": stat.stability_days,
+            "peak_stability_days": stat.peak_stability_days,
+        }
+
+    return await once(
+        st.db, st.user_id, "drill", idempotency_key, payload.model_dump(), write
     )
-    return {
-        "pattern_id": stat.pattern_id,
-        "attempts": stat.attempts,
-        "passes": stat.passes,
-        "stability_days": stat.stability_days,
-        "peak_stability_days": stat.peak_stability_days,
-    }

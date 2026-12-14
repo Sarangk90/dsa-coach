@@ -14,7 +14,7 @@ interface UpNextTabProps {
   dashboard: DashboardSummary;
   schedule: ScheduleResponse | undefined;
   source: CurriculumSource;
-  onStartReview: (item: ReviewItem, blind: boolean) => void;
+  onStartReview: (item: ReviewItem, blind: boolean, batch?: boolean) => void;
   onStartQuest: (questId: string, patternId: string, title: string, blind?: boolean) => void;
   onReschedule: (questId: string, days: number) => Promise<void>;
   onDrillRecorded?: () => void;
@@ -68,27 +68,26 @@ export function UpNextTab({
   const [drillOpen, setDrillOpen] = useState(false);
 
   const plan = dashboard.smart_review_plan;
-  const displayBatch =
-    plan && plan.items.length > 0 ? plan.items : dashboard.review_batch.today;
-  const overflowCount = Math.max(
-    0,
-    dashboard.review_batch.all_due_count - displayBatch.length
-  );
-
+  const displayBatch = plan && plan.items.length > 0 ? plan.items : dashboard.review_batch.today;
   const mem = dashboard.stats.memory_health || { fresh: 0, fading: 0, rusty: 0 };
   const memTotal = mem.fresh + mem.fading + mem.rusty;
 
-  const focusHeading =
-    plan?.mode === "rusty_pattern" && plan.pattern_name
+  const focusHeading = dashboard.warmup_closed
+    ? "Done for today"
+    : plan?.mode === "rusty_pattern" && plan.pattern_name
       ? `Pattern Refresh · ${plan.pattern_name}`
       : plan?.mode === "yesterday"
-      ? `Recent Consolidation (${plan.time_phrase || "yesterday"})`
-      : "Today's Focus";
+        ? `Recent Consolidation (${plan.time_phrase || "yesterday"})`
+        : "Today's Focus";
 
-  const focusSubtext =
-    plan?.mode === "rusty_pattern"
-      ? "Grouped by one rusty pattern so the mental model clicks back cleanly without jumping around."
-      : `Capped at ${dashboard.review_batch.cap} reviews per day to keep retention sharp without burnout.`;
+  const focusSubtext = dashboard.warmup_closed
+    ? (dashboard.profile.days_to_interview ?? 0) > 0 &&
+      (dashboard.profile.days_to_interview ?? 0) < 7
+      ? "Try a timed mock or a targeted review."
+      : "Choose what to practice next."
+    : plan?.mode === "rusty_pattern"
+      ? "These questions use the same pattern. Try recalling each approach first."
+      : `Start with a short recall before moving on to something new.`;
 
   return (
     <div className="space-y-8">
@@ -104,11 +103,9 @@ export function UpNextTab({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-[0.94rem] font-semibold tracking-[-0.01em]">
-                Memory Health
-              </h2>
+              <h2 className="text-[0.94rem] font-semibold tracking-[-0.01em]">Memory Health</h2>
               <p className="text-[0.78rem]" style={{ color: "var(--text-secondary)" }}>
-                Honest decay across your {memTotal} learned problems — refreshing fading items locks them in fastest.
+                How well you may remember the {memTotal} problems you’ve practiced.
               </p>
             </div>
             <div
@@ -120,7 +117,7 @@ export function UpNextTab({
                   <strong style={{ color: "var(--text-primary)" }}>
                     {dashboard.stats.weekly_reps}
                   </strong>{" "}
-                  reps this week
+                  reps in the last seven days
                 </span>
               )}
               {typeof dashboard.stats.cold_recall_rate === "number" && (
@@ -128,7 +125,7 @@ export function UpNextTab({
                   <strong style={{ color: "var(--status-ok)" }}>
                     {dashboard.stats.cold_recall_rate}%
                   </strong>{" "}
-                  cold recall
+                  cold recall across all tracks
                 </span>
               )}
             </div>
@@ -175,7 +172,7 @@ export function UpNextTab({
                 style={{ backgroundColor: "var(--status-ok)" }}
               />
               <strong>{mem.fresh}</strong> Fresh{" "}
-              <span style={{ color: "var(--text-muted)" }}>(interview-ready)</span>
+              <span style={{ color: "var(--text-muted)" }}>(likely to recall)</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -183,7 +180,7 @@ export function UpNextTab({
                 style={{ backgroundColor: "var(--status-warn)" }}
               />
               <strong>{mem.fading}</strong> Fading{" "}
-              <span style={{ color: "var(--text-muted)" }}>(best ROI to refresh)</span>
+              <span style={{ color: "var(--text-muted)" }}>(review soon)</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -191,19 +188,37 @@ export function UpNextTab({
                 style={{ backgroundColor: "var(--status-danger)" }}
               />
               <strong>{mem.rusty}</strong> Rusty{" "}
-              <span style={{ color: "var(--text-muted)" }}>(quick refresher needed)</span>
+              <span style={{ color: "var(--text-muted)" }}>(revisit the idea)</span>
             </span>
           </div>
         </section>
       )}
 
-      {/* Today's Adaptive Action Card */}
+      <details className="text-sm">
+        <summary>Practice details</summary>
+        <p>Average stability · {dashboard.stats.avg_stability_days ?? "—"} days</p>
+        <p>
+          Blind recall this week ·{" "}
+          {dashboard.stats.cold_recall_rate == null
+            ? "No tracked attempts"
+            : dashboard.stats.cold_recall_rate + "%"}
+        </p>
+        <p>Days since practice · {dashboard.stats.days_since_last_practice ?? "—"}</p>
+        <p>Interview · {dashboard.profile.interview_date || "Not set"}</p>
+      </details>
+      {dashboard.warmup_closed && dashboard.extra_review && (
+        <button
+          className="studio-primary"
+          onClick={() => onStartReview(dashboard.extra_review!, true)}
+        >
+          More reviews ({dashboard.review_batch.all_due_count} due)
+        </button>
+      )}
+
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[1rem] font-semibold tracking-[-0.01em]">
-              {focusHeading}
-            </h2>
+            <h2 className="text-[1rem] font-semibold tracking-[-0.01em]">{focusHeading}</h2>
             <p className="text-[0.82rem]" style={{ color: "var(--text-secondary)" }}>
               {focusSubtext}
             </p>
@@ -226,10 +241,10 @@ export function UpNextTab({
             {displayBatch.length > 0 && (
               <button
                 type="button"
-                onClick={() => onStartReview(displayBatch[0], true)}
+                onClick={() => onStartReview(displayBatch[0], true, true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[0.8rem] font-medium cursor-pointer"
                 style={{
-                  backgroundColor: "var(--accent)",
+                  backgroundColor: "var(--action)",
                   color: "var(--accent-text)",
                 }}
               >
@@ -245,9 +260,7 @@ export function UpNextTab({
           <PatternDrillCard
             source={source}
             onClose={() => setDrillOpen(false)}
-            onPracticeBlind={(qid, pid, title) =>
-              onStartQuest(qid, pid, title, true)
-            }
+            onPracticeBlind={(qid, pid, title) => onStartQuest(qid, pid, title, true)}
             onRecorded={onDrillRecorded}
             onNotify={onNotify}
           />
@@ -274,10 +287,7 @@ export function UpNextTab({
                     <MemoryPill state={item.memory_state} />
                     <MasteryBadge state={item.mastery_state} />
                   </div>
-                  <div
-                    className="text-[0.78rem] mt-0.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
+                  <div className="text-[0.78rem] mt-0.5" style={{ color: "var(--text-muted)" }}>
                     {item.pattern_name} · {item.difficulty}
                     {item.memory_summary ? ` · ${item.memory_summary}` : ""}
                   </div>
@@ -310,17 +320,6 @@ export function UpNextTab({
                 </div>
               </div>
             ))}
-            {overflowCount > 0 && (
-              <div
-                className="px-4 py-2.5 text-[0.78rem]"
-                style={{
-                  backgroundColor: "var(--bg-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                +{overflowCount} more fading/rusty items queued calmly across upcoming days — no rush.
-              </div>
-            )}
           </div>
         ) : dashboard.next_up ? (
           <div
@@ -337,9 +336,7 @@ export function UpNextTab({
               >
                 All caught up on reviews · Next recommended
               </div>
-              <div className="text-[0.96rem] font-semibold mt-0.5">
-                {dashboard.next_up.title}
-              </div>
+              <div className="text-[0.96rem] font-semibold mt-0.5">{dashboard.next_up.title}</div>
               <div className="text-[0.8rem] mt-0.5" style={{ color: "var(--text-secondary)" }}>
                 {dashboard.next_up.pattern_name} · {dashboard.next_up.reason}
               </div>
@@ -356,7 +353,7 @@ export function UpNextTab({
               }
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[0.82rem] font-medium cursor-pointer"
               style={{
-                backgroundColor: "var(--accent)",
+                backgroundColor: "var(--action)",
                 color: "var(--accent-text)",
               }}
             >
@@ -370,7 +367,10 @@ export function UpNextTab({
       {/* Upcoming 7-Day Decay Forecast */}
       <section className="space-y-3">
         <h2 className="text-[1rem] font-semibold tracking-[-0.01em]">
-          7-Day Decay Forecast
+          7-Day Decay Forecast{" "}
+          {schedule?.unplaced_overflow_count
+            ? " · " + schedule.unplaced_overflow_count + " more beyond this preview"
+            : ""}
         </h2>
         <div
           className="rounded-xl border divide-y"
@@ -389,9 +389,7 @@ export function UpNextTab({
                 <span
                   className="text-[0.82rem] font-semibold tabular-nums"
                   style={{
-                    color: day.is_today
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
+                    color: day.is_today ? "var(--accent)" : "var(--text-secondary)",
                   }}
                 >
                   {formatDayLabel(day.date, day.is_today)}
@@ -399,10 +397,7 @@ export function UpNextTab({
               </div>
               <div className="flex-1 flex flex-wrap gap-1.5">
                 {day.items.length === 0 ? (
-                  <span
-                    className="text-[0.8rem]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
+                  <span className="text-[0.8rem]" style={{ color: "var(--text-muted)" }}>
                     Open for new pattern learning
                   </span>
                 ) : (

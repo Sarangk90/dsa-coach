@@ -23,7 +23,7 @@ const CONFIG: Record<
     title: "Solved with hints or coach guidance — redeem via a clean cold review",
   },
   legacy: {
-    label: "Legacy",
+    label: "Help unknown",
     bg: "var(--status-neutral-bg)",
     color: "var(--status-neutral)",
     title: "Completed before explicit hint tracking was enabled",

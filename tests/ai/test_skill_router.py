@@ -38,6 +38,7 @@ def test_core_prompt_is_lean_and_free_of_legacy_clutter():
 def test_all_declared_skill_files_load_and_are_non_empty():
     assert set(ALL_SKILL_NAMES) == {
         "learn_pattern",
+        "relearning",
         "guided_practice",
         "blind_review",
         "sprint_15m",
@@ -77,13 +78,13 @@ def test_select_skills_routes_deterministically_by_mode_budget_and_friction():
         has_friction=False,
     ) == ["guided_practice", "code_review"]
 
-    # Mock interview -> mock_interview + code_review (no stuck_recovery coddling)
+    # Mock interview -> mock_interview (no stuck_recovery coddling)
     assert select_skills(
         mode=SessionMode.SIMULATING,
         blind_mode=True,
         time_budget_mins=45,
         has_friction=True,
-    ) == ["mock_interview", "code_review"]
+    ) == ["mock_interview"]
 
 
 def test_compose_active_skills_and_system_blocks_preserve_prompt_cache_split():
@@ -142,3 +143,31 @@ async def test_sdk_agent_scopes_tools_to_active_workflow_mode(tmp_path: Path):
         learn_tool_names = {t["name"] for t in agent.get_tools_for_llm()}
         assert "diagnose_understanding" in learn_tool_names
         assert "show_visual_trace" in learn_tool_names
+
+
+def test_teaching_priority_and_request_scope():
+    from dsa_coach.ai.client import LLMConfig, teaching_config
+
+    assert select_skills(
+        relearning=True, user_message="Code and key idea", has_friction=True
+    ) == ["relearning"]
+    assert select_skills(relearning=True, user_message="Review my current Python") == [
+        "relearning",
+        "code_review",
+    ]
+    assert "relearning" not in select_skills(
+        relearning=True, blind_mode=True, mode=SessionMode.REVIEWING
+    )
+    assert select_skills(relearning=True, mode=SessionMode.SIMULATING) == [
+        "mock_interview"
+    ]
+    cfg = LLMConfig(
+        provider="openai", model="gpt-6-sol", openai_reasoning_effort="none"
+    )
+    assert teaching_config(cfg).openai_reasoning_effort == "low"
+    assert cfg.openai_reasoning_effort == "none"
+    for effort in ("off", "high"):
+        cfg.openai_reasoning_effort = effort
+        assert teaching_config(cfg).openai_reasoning_effort == effort
+    cfg = LLMConfig(provider="anthropic", thinking_budget=0)
+    assert teaching_config(cfg).thinking_budget == 0

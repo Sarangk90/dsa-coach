@@ -199,7 +199,7 @@ async def test_v9_migration_creates_backup_backfills_stability_and_persists_reco
 
     # Re-open at v9 — should backup + migrate cleanly
     async with Database(db_path) as db:
-        backups = list((tmp_path / "backups").glob("legacy_v8.db.v9_premigrate.*.bak"))
+        backups = list((tmp_path / "backups").glob("legacy_v8.db.v10_premigrate.*.bak"))
         assert len(backups) >= 1
 
         c_strong = await db.get_quest_completion("default", "arrays_hashing_two_sum")

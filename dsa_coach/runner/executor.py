@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -27,7 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .problem_specs import ProblemSpec, get_problem_spec
+from .problem_specs import ProblemSpec, get_problem_spec, list_problem_spec_ids
+from .snippets import normalized
 
 MAX_OUTPUT_BYTES = 16 * 1024
 DEFAULT_TIMEOUT_SECONDS = 2.0
@@ -35,6 +37,7 @@ DEFAULT_TIMEOUT_SECONDS = 2.0
 _RUN_SEMAPHORE = asyncio.Semaphore(1)
 
 _HARNESS_TEMPLATE = r"""
+import __future__
 import collections
 import copy
 import json
@@ -265,32 +268,46 @@ def _main():
         "Node": Node,
     }
     try:
-        compiled = compile(source, str(user_path), "exec")
+        source, path, note = prepare(source, spec)
+        replay = Replay(str(user_path), source)
+        if not path:
+            ns["__name__"] = "__main__"
+            if spec.get("trace"):
+                sys.settrace(replay.capture)
+        compiled = compile(source, str(user_path), "exec", flags=__future__.annotations.compiler_flag)
         exec(compiled, ns)
+        sys.settrace(None)
+        if not path:
+            result_path.write_text(json.dumps({"script": True, "steps":replay.steps}),encoding="utf-8")
+            return
+        entry_name = spec["entrypoint"]
+        adapter = spec["adapter"]
+        if path.startswith("Solution."):
+            method=path.split(".")[1]
+            def target(*args):
+                return getattr(ns["Solution"](), method)(*args)
+        else:
+            target = ns[path]
     except Exception:
+        sys.settrace(None)
         traceback.print_exc()
         result_path.write_text(json.dumps({"compile_error": True, "cases": []}), encoding="utf-8")
         return
 
-    entry_name = spec["entrypoint"]
-    adapter = spec["adapter"]
-    target = ns.get(entry_name)
-    if target is None:
-        msg = f"Expected `{entry_name}` to be defined in your solution."
-        print(msg, file=sys.stderr)
-        result_path.write_text(
-            json.dumps({"compile_error": True, "cases": [], "error": msg}),
-            encoding="utf-8",
-        )
-        return
-
     outcomes = []
+    selected=[]
+    selected_case=""
+    captured_failure=False
     for tc in spec["cases"]:
         name = tc["name"]
         raw_args = copy.deepcopy(tc["args"])
         expected = tc["expected"]
         hidden = bool(tc.get("hidden", False))
         preview = repr(raw_args[0] if len(raw_args) == 1 else tuple(raw_args))[:140]
+        capture=spec.get("trace") and not hidden and not captured_failure
+        if capture:
+            replay.steps=[]
+            sys.settrace(replay.capture)
         try:
             if adapter == "function":
                 actual = target(*raw_args)
@@ -408,7 +425,15 @@ def _main():
                 "hidden": hidden,
             })
 
-    result_path.write_text(json.dumps({"compile_error": False, "cases": outcomes}), encoding="utf-8")
+        finally:
+            sys.settrace(None)
+
+        if capture and replay.steps and (not selected or not outcomes[-1]["passed"]):
+            selected=replay.steps
+            captured_failure=not outcomes[-1]["passed"]
+            selected_case=("Failing case · " if captured_failure else "Visible case · ")+name
+
+    result_path.write_text(json.dumps({"compile_error": False, "cases": outcomes,"note":note,"steps":selected,"case":selected_case}), encoding="utf-8")
 
 if __name__ == "__main__":
     _main()
@@ -439,6 +464,7 @@ class RunResult:
     stdout: str = ""
     stderr: str = ""
     notice: str | None = None
+    trace: dict[str, Any] | None = None
 
 
 def _build_safe_env() -> dict[str, str]:
@@ -552,6 +578,7 @@ async def _exec_subprocess(
 def _serialize_spec(spec: ProblemSpec) -> dict[str, Any]:
     return {
         "problem_id": spec.problem_id,
+        "starter_code": spec.starter_code,
         "entrypoint": spec.entrypoint,
         "adapter": spec.adapter,
         "cases": [
@@ -566,14 +593,33 @@ def _serialize_spec(spec: ProblemSpec) -> dict[str, Any]:
     }
 
 
+def _matching_suite(code: str) -> ProblemSpec | None:
+    """Infer one unambiguous curriculum entry point from a definitions-only snippet."""
+    if re.search(r"^(?!class |def |import |from |#|@)\S", code, re.MULTILINE):
+        return None
+    names = {
+        normalized(n)
+        for n in re.findall(r"^[ \t]*(?:def|class) +([a-zA-Z_]\w*)", code, re.MULTILINE)
+    }
+    matches = [
+        s
+        for pid in list_problem_spec_ids()
+        if (s := get_problem_spec(pid)) and normalized(s.entrypoint) in names
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 async def run_solution_code(
     quest_id: str,
     code: str,
     *,
+    trace: bool = False,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> RunResult:
     """Execute user Python code against curated ProblemSpec tests or as a standalone script."""
-    spec = get_problem_spec(quest_id)
+    spec = (
+        _matching_suite(code) if quest_id == "scratch" else get_problem_spec(quest_id)
+    )
 
     async with _RUN_SEMAPHORE:
         with tempfile.TemporaryDirectory(prefix="dsa_coach_run_") as tmp_dir_str:
@@ -581,7 +627,7 @@ async def run_solution_code(
             user_path = tmp_dir / "solution.py"
             user_path.write_text(code, encoding="utf-8")
 
-            if spec is None:
+            if spec is None and not trace:
                 (
                     returncode,
                     timed_out,
@@ -604,15 +650,28 @@ async def run_solution_code(
                     cases=[],
                     stdout=stdout,
                     stderr=stderr,
-                    notice="Ran script (no curated test suite yet)",
+                    notice=(
+                        "Script finished · Add a call or print to see output"
+                        if returncode == 0 and not stdout
+                        else "Ran script (no curated test suite yet)"
+                    )
+                    if quest_id == "scratch"
+                    else "Ran script (no curated test suite yet)",
                 )
 
             spec_path = tmp_dir / "spec.json"
             harness_path = tmp_dir / "harness.py"
             result_path = tmp_dir / "result.json"
 
-            spec_path.write_text(json.dumps(_serialize_spec(spec)), encoding="utf-8")
-            harness_path.write_text(_HARNESS_TEMPLATE, encoding="utf-8")
+            config = _serialize_spec(spec) if spec else {}
+            config["trace"] = trace
+            spec_path.write_text(json.dumps(config), encoding="utf-8")
+            helpers = (
+                Path(__file__).with_name("snippets.py").read_text(encoding="utf-8")
+            )
+            harness_path.write_text(
+                helpers + "\n" + _HARNESS_TEMPLATE, encoding="utf-8"
+            )
 
             returncode, timed_out, stdout, stderr, duration_ms = await _exec_subprocess(
                 [
@@ -635,7 +694,7 @@ async def run_solution_code(
                     timed_out=True,
                     duration_ms=duration_ms,
                     passed_count=0,
-                    total_count=len(spec.cases),
+                    total_count=len(spec.cases) if spec else 0,
                     cases=[],
                     stdout=stdout,
                     stderr=stderr
@@ -650,13 +709,40 @@ async def run_solution_code(
                     timed_out=False,
                     duration_ms=duration_ms,
                     passed_count=0,
-                    total_count=len(spec.cases),
+                    total_count=len(spec.cases) if spec else 0,
                     cases=[],
                     stdout=stdout,
                     stderr=stderr or f"Process exited with code {returncode}",
                 )
 
             payload = json.loads(result_path.read_text(encoding="utf-8"))
+            replay = None
+            if steps := payload.get("steps"):
+                replay = {
+                    "kind": "array",
+                    "title": "Execution replay",
+                    "subtitle": (
+                        "Your script" if payload.get("script") else payload["case"]
+                    )
+                    + " · Up to 60 steps · First 30 items",
+                    "steps": steps,
+                }
+            if payload.get("script") or spec is None:
+                return RunResult(
+                    quest_id=quest_id,
+                    mode="script_only",
+                    passed=not payload.get("compile_error"),
+                    timed_out=False,
+                    duration_ms=duration_ms,
+                    passed_count=0,
+                    total_count=0,
+                    stdout=stdout,
+                    stderr=stderr,
+                    trace=replay,
+                    notice=f"Script only · Define {spec.entrypoint} to run the test suite."
+                    if spec
+                    else "Script only · No problem tests",
+                )
             cases = [
                 TestCaseOutcome(
                     name=c["name"],
@@ -685,6 +771,10 @@ async def run_solution_code(
                 passed_count=passed_count,
                 total_count=total_count,
                 cases=cases,
+                trace=replay,
+                notice=f"Matched {spec.entrypoint} · Local tests only"
+                if quest_id == "scratch"
+                else payload.get("note"),
                 stdout=stdout,
                 stderr=stderr,
             )

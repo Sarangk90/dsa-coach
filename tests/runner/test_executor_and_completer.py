@@ -285,3 +285,104 @@ async def test_api_run_and_editor_complete_endpoints(tmp_path: Path):
             assert comp_resp.status_code == 200
             labels = {i["label"] for i in comp_resp.json()["items"]}
             assert "heappush" in labels
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "",
+        "def twoSum(nums, target):",
+        "def twoSum(self, nums: List[int], target: int):",
+        "class Solution:\n    def twoSum(self, nums: List[int], target: int):",
+        "def solve(nums, target):",
+    ],
+)
+async def test_snippet_adaptation_and_replay(signature):
+    from textwrap import indent
+
+    body = """seen = {}
+for i, n in enumerate(nums):
+    if target - n in seen:
+        return [seen[target - n], i]
+    seen[n] = i"""
+    snippet = (
+        signature
+        + "\n"
+        + indent(
+            body,
+            "        "
+            if signature.startswith("class")
+            else "    "
+            if signature
+            else "",
+        )
+    )
+    result = await run_solution_code("arrays_hashing_two_sum", snippet, trace=True)
+    assert result.passed and result.passed_count == 5, result.stderr
+    assert result.trace and 0 < len(result.trace["steps"]) <= 60
+    assert any(step["pointers"].get("i") == 1 for step in result.trace["steps"])
+    assert "-3" not in str(result.trace)
+
+
+@pytest.mark.asyncio
+async def test_scratch_never_awards_suite_credit():
+    for q in ("scratch", "arrays_hashing_two_sum"):
+        result = await run_solution_code(
+            q, "total=0\nfor i in range(100):\n    total+=i\nprint(total)", trace=True
+        )
+        assert result.mode == "script_only" and result.total_count == 0
+        assert result.stdout.strip() == "4950"
+        assert result.trace and len(result.trace["steps"]) == 60
+
+
+@pytest.mark.asyncio
+async def test_scratch_recognizes_unique_method_but_leaves_explicit_script_alone():
+    source = (
+        "class Solution:\n    def twoSum(self, nums, target):\n        return [0, 1]\n"
+    )
+    matched = await run_solution_code("scratch", source)
+    assert matched.total_count == 5 and not matched.passed
+    script = await run_solution_code("scratch", source + "print('explicit')\n")
+    assert script.mode == "script_only" and script.stdout.strip() == "explicit"
+
+
+@pytest.mark.asyncio
+async def test_replay_prefers_first_visible_failure():
+    result = await run_solution_code(
+        "arrays_hashing_two_sum",
+        "def two_sum(nums,target):\n    return [0,1]",
+        trace=True,
+    )
+    assert not result.passed and result.trace
+    assert "middle_pair" in result.trace["subtitle"]
+    assert "-3" not in str(result.trace)
+
+
+@pytest.mark.asyncio
+async def test_replay_keeps_pointer_after_many_locals():
+    source = (
+        "nums = [1,2]\n"
+        + "\n".join(f"local{k}=0" for k in range(14))
+        + "\ni=1\nprint(i)"
+    )
+    result = await run_solution_code("scratch", source, trace=True)
+    assert result.trace and any(
+        step["pointers"].get("i") == 1 for step in result.trace["steps"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_replay_preserves_linked_cycle():
+    result = await run_solution_code(
+        "scratch",
+        "head=ListNode(1)\nhead.next=ListNode(2)\nhead.next.next=head\nprint(head.val)",
+        trace=True,
+    )
+    assert result.trace
+    final = result.trace["steps"][-1]
+    assert [node["label"] for node in final["nodes"]] == ["1", "2"]
+    assert [(edge["from"], edge["to"]) for edge in final["edges"]] == [
+        ("0", "1"),
+        ("1", "0"),
+    ]

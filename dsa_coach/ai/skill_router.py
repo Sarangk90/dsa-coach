@@ -18,6 +18,7 @@ SKILLS_DIR = Path(__file__).parent / "skills"
 
 ALL_SKILL_NAMES: tuple[str, ...] = (
     "learn_pattern",
+    "relearning",
     "guided_practice",
     "blind_review",
     "sprint_15m",
@@ -74,6 +75,7 @@ def select_skills(
     time_budget_mins: int | None = None,
     has_friction: bool = False,
     user_message: str = "",
+    relearning: bool = False,
 ) -> list[str]:
     """Deterministically select the minimal set of active coaching skills for a turn."""
     selected: list[str] = []
@@ -81,6 +83,21 @@ def select_skills(
     wants_mock = any(m in low_msg for m in _MOCK_INTENT_MARKERS)
     wants_quick = any(m in low_msg for m in _QUICK_INTENT_MARKERS)
 
+    if mode == SessionMode.SIMULATING:
+        return ["mock_interview"]
+    if relearning and not blind_mode:
+        feedback = any(
+            request in low_msg
+            for request in (
+                "review my",
+                "check my code",
+                "debug my",
+                "feedback on",
+                "why does my",
+                "what's wrong with",
+            )
+        )
+        return ["relearning", "code_review"] if feedback else ["relearning"]
     if mode == SessionMode.LEARNING:
         selected.append("learn_pattern")
     elif mode == SessionMode.PRACTICING:
@@ -92,7 +109,7 @@ def select_skills(
             selected.append("guided_practice")
         if (time_budget_mins is None or time_budget_mins > 20) and not wants_quick:
             selected.append("code_review")
-    elif mode == SessionMode.SIMULATING or wants_mock:
+    elif wants_mock:
         selected.extend(["mock_interview", "code_review"])
     else:
         selected.append("guided_practice")
@@ -101,7 +118,7 @@ def select_skills(
         selected.append("sprint_15m")
 
     # Never inject recovery coddling into a strict mock interview.
-    if has_friction and mode != SessionMode.SIMULATING and not wants_mock:
+    if has_friction and not wants_mock:
         selected.append("stuck_recovery")
 
     # Deduplicate while preserving order.

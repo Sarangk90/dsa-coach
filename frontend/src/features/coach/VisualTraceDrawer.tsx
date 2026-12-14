@@ -1,13 +1,31 @@
-import { useEffect, useId, useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, HelpCircle } from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Play, Pause, ChevronLeft, ChevronRight, HelpCircle } from "lucide-react";
 import type { VisualTracePayload } from "../../api/types";
 
+export const TraceActions = createContext<{
+  expand?: (trace: VisualTracePayload) => void;
+  ask?: (question: string) => void;
+  restricted?: boolean;
+  compact?: boolean;
+}>({});
 interface VisualTraceDrawerProps {
+  inline?: boolean;
+  onStep?: (context: string) => void;
   trace: VisualTracePayload;
   keyboardNavigation?: boolean;
 }
 
 interface TraceStepData {
+  sequence?: string;
   label?: string;
   explanation?: string;
   prediction_prompt?: string | null;
@@ -19,34 +37,90 @@ interface TraceStepData {
   rows?: (string | number)[][];
   active_cells?: number[][];
   dependency_cells?: number[][];
-  nodes?: { id: string; label?: string; value?: string | number; status?: string; next_id?: string | null }[];
-  edges?: { from: string; to: string; weight?: string | number | null; directed?: boolean; highlighted?: boolean }[];
+  nodes?: {
+    id: string;
+    label?: string;
+    value?: string | number;
+    status?: string;
+    next_id?: string | null;
+  }[];
+  edges?: {
+    from: string;
+    to: string;
+    weight?: string | number | null;
+    directed?: boolean;
+    highlighted?: boolean;
+  }[];
   frontier?: string[];
   frontier_label?: string;
+}
+
+// Inline and Workbench render the same trace object. Keep the cursor only
+// for its lifetime, so a new example or attempt starts at the first step.
+function createCursor() {
+  let state = { idx: 0, predictMode: false, revealed: true };
+  const listeners = new Set<() => void>();
+  return {
+    read: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    move(change: Partial<typeof state>) {
+      state = { ...state, ...change };
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
+const cursors = new WeakMap<VisualTracePayload, ReturnType<typeof createCursor>>();
+function cursorFor(trace: VisualTracePayload) {
+  let cursor = cursors.get(trace);
+  if (!cursor) {
+    cursor = createCursor();
+    cursors.set(trace, cursor);
+  }
+  return cursor;
 }
 
 export function VisualTraceDrawer({
   trace,
   keyboardNavigation = true,
+  inline,
+  onStep,
 }: VisualTraceDrawerProps) {
+  const { expand, ask, compact } = useContext(TraceActions);
+  const canvas = useRef<HTMLDivElement>(null);
+  const previous = useRef(new Map<string, number>());
   const steps = (trace.steps || []) as TraceStepData[];
-  const [idx, setIdx] = useState(0);
-  const [predictMode, setPredictMode] = useState(false);
-  const [revealed, setRevealed] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const cursor = cursorFor(trace);
+  const { idx, predictMode, revealed } = useSyncExternalStore(cursor.subscribe, cursor.read);
+
+  useEffect(() => setPlaying(false), [trace]);
 
   useEffect(() => {
-    setIdx(0);
-    setRevealed(true);
-  }, [trace]);
-
-  const goTo = (nextIdx: number) => {
-    const clamped = Math.max(0, Math.min(steps.length - 1, nextIdx));
-    setIdx(clamped);
-    if (predictMode && clamped > idx) {
-      setRevealed(false);
-    } else {
-      setRevealed(true);
+    if (compact || predictMode) {
+      setPlaying(false);
+      return;
     }
+    if (!playing) return;
+    if (idx >= steps.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!cursor.read().predictMode) cursor.move({ idx: idx + 1 });
+    }, 1050);
+    return () => clearTimeout(timer);
+  }, [playing, idx, steps.length, compact, predictMode, cursor]);
+  const goTo = (nextIdx: number) => {
+    setPlaying(false);
+    if (!revealed && nextIdx >= idx) return;
+    const limit = predictMode ? Math.min(idx + 1, steps.length - 1) : steps.length - 1;
+    const clamped = Math.max(0, Math.min(limit, nextIdx));
+    cursor.move({ idx: clamped, revealed: !predictMode || clamped <= idx });
   };
 
   useEffect(() => {
@@ -57,20 +131,51 @@ export function VisualTraceDrawer({
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
       }
       if (e.key === "ArrowLeft") goTo(idx - 1);
       if (e.key === "ArrowRight") {
-        if (!revealed) setRevealed(true);
-        else goTo(idx + 1);
+        if (revealed && !e.repeat) goTo(idx + 1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [idx, keyboardNavigation, revealed, predictMode]);
+  }, [idx, keyboardNavigation, revealed, predictMode, steps.length]);
 
+  // Follow the same pointer or list node across steps, even when React
+  // mounts a new element under a different array cell.
+  useLayoutEffect(() => {
+    const root = canvas.current;
+    const positions = new Map<string, number>();
+    const animations: Animation[] = [];
+    if (root && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      const origin = root.getBoundingClientRect().left - root.scrollLeft;
+      for (const el of root.querySelectorAll<HTMLElement>("[data-trace-item]")) {
+        const id = el.dataset.traceItem!;
+        const x = el.getBoundingClientRect().left - origin;
+        positions.set(id, x);
+        const delta = (previous.current.get(id) ?? x) - x;
+        // A long seek should snap to its destination, not cross the entire canvas.
+        if (Math.abs(delta) > 1 && Math.abs(delta) < 180) {
+          animations.push(
+            el.animate(
+              [{ transform: "translateX(" + delta + "px)" }, { transform: "translateX(0)" }],
+              { duration: 175, easing: "cubic-bezier(.2,.75,.25,1)" }
+            )
+          );
+        }
+      }
+    }
+    previous.current = positions;
+    return () => animations.forEach((animation) => animation.cancel());
+  }, [idx, revealed, trace]);
+
+  const visibleIndex = revealed ? idx : Math.max(0, idx - 1);
+  const context = trace.title + " · Step " + (visibleIndex + 1) + " of " + steps.length;
+  useEffect(() => onStep?.(context), [context, onStep]);
   if (steps.length === 0) {
     return (
       <p className="text-[0.84rem]" style={{ color: "var(--text-muted)" }}>
@@ -79,11 +184,11 @@ export function VisualTraceDrawer({
     );
   }
 
-  const step = steps[idx] || steps[0];
+  const step = steps[visibleIndex] || steps[0];
   const stateEntries = Object.entries(step.state || {});
 
   return (
-    <div className="space-y-4" data-testid="visual-trace-drawer">
+    <div className="studio-trace space-y-2" data-testid="visual-trace-drawer">
       {/* Trace Header */}
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -91,7 +196,9 @@ export function VisualTraceDrawer({
             className="text-[0.7rem] font-semibold uppercase tracking-wider"
             style={{ color: "var(--accent)" }}
           >
-            {(trace.kind || "array").replace("_", " ")} trace
+            {step.sequence !== undefined
+              ? "Local execution"
+              : (trace.kind || "array").replace("_", " ") + " trace"}
           </span>
           <h3 className="text-[0.98rem] font-semibold leading-snug">{trace.title}</h3>
           {trace.subtitle && (
@@ -104,9 +211,8 @@ export function VisualTraceDrawer({
         <button
           type="button"
           onClick={() => {
-            const next = !predictMode;
-            setPredictMode(next);
-            if (!next) setRevealed(true);
+            setPlaying(false);
+            cursor.move({ predictMode: !predictMode, idx: visibleIndex, revealed: true });
           }}
           aria-pressed={predictMode}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[0.73rem] font-medium cursor-pointer shrink-0"
@@ -128,6 +234,91 @@ export function VisualTraceDrawer({
         </button>
       </div>
 
+      <div
+        ref={canvas}
+        className="studio-canvas rounded-xl border p-4 overflow-x-auto scroll-contain"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-hairline)",
+        }}
+      >
+        {step.sequence !== undefined && (
+          <div className="studio-step-code">
+            <span>{step.label}</span>
+            <code>{step.explanation}</code>
+            {step.sequence && <strong>{step.sequence}</strong>}
+          </div>
+        )}
+        {trace.kind === "array" &&
+          (step.nodes?.length ? <GraphRenderer step={step} /> : <ArrayRenderer step={step} />)}
+        {trace.kind === "grid" && <GridRenderer step={step} />}
+        {trace.kind === "graph" && <GraphRenderer step={step} />}
+        {trace.kind === "linked_list" && <LinkedListRenderer step={step} />}
+      </div>
+
+      {/* Step Explanation & Variable State */}
+      <div
+        aria-live="polite"
+        key={visibleIndex}
+        className="studio-step rounded-xl border p-3.5 space-y-2.5"
+        style={{
+          backgroundColor: "var(--bg-subtle)",
+          borderColor: "var(--border-hairline)",
+        }}
+      >
+        <div className="text-[0.86rem] font-semibold">
+          {step.sequence !== undefined ? "Local variables" : step.label}
+        </div>
+        <p className="text-[0.82rem] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+          {step.sequence === undefined
+            ? step.explanation
+            : stateEntries.length
+              ? "Changes highlighted since the previous step."
+              : "No values assigned yet."}
+        </p>
+        {stateEntries.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {stateEntries.map(([k, v]) => (
+              <span
+                key={k}
+                data-changed={visibleIndex > 0 && steps[visibleIndex - 1]?.state?.[k] !== v}
+                className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded border font-mono text-[0.74rem] [overflow-wrap:anywhere]"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-hairline)",
+                }}
+              >
+                <span style={{ color: "var(--text-muted)" }}>{k}=</span>
+                <span className="font-medium">{String(v)}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {!revealed && (
+        <div
+          role="status"
+          className="studio-step rounded-xl border p-3 space-y-1"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            borderColor: "var(--accent)",
+          }}
+        >
+          <p
+            className="text-[0.76rem] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--accent)" }}
+          >
+            Predict Step {idx + 1}
+          </p>
+          <p className="text-[0.9rem] font-medium">
+            {step.sequence !== undefined
+              ? "Predict the effect of this line"
+              : step.prediction_prompt ||
+                "Before revealing: which pointer, cell, or frontier element changes next and why?"}
+          </p>
+        </div>
+      )}
       {/* Step Scrubber Bar */}
       <div
         className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border"
@@ -156,90 +347,86 @@ export function VisualTraceDrawer({
         <button
           type="button"
           disabled={idx >= steps.length - 1 && revealed}
-          onClick={() => (!revealed ? setRevealed(true) : goTo(idx + 1))}
+          onClick={() => (!revealed ? cursor.move({ revealed: true }) : goTo(idx + 1))}
           className="inline-flex items-center gap-1 px-2 py-1 rounded text-[0.78rem] font-medium cursor-pointer disabled:opacity-35"
           style={{ color: "var(--accent)" }}
         >
-          {!revealed ? "Reveal" : "Next"}
+          {!revealed ? "Reveal Step" : "Next"}
           <ChevronRight className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Main Visualization Canvas OR Predict Pause Card */}
-      {!revealed ? (
-        <div
-          className="rounded-xl border p-5 text-center space-y-3"
-          style={{
-            backgroundColor: "var(--bg-subtle)",
-            borderColor: "var(--accent)",
-          }}
-        >
-          <p className="text-[0.76rem] font-semibold uppercase tracking-wider" style={{ color: "var(--accent)" }}>
-            Predict Step {idx + 1}
-          </p>
-          <p className="text-[0.9rem] font-medium">
-            {step.prediction_prompt ||
-              "Before revealing: which pointer, cell, or frontier element changes next and why?"}
-          </p>
+      {!inline && (
+        <div className="studio-timeline">
           <button
-            type="button"
-            onClick={() => setRevealed(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[0.8rem] font-medium cursor-pointer"
-            style={{
-              backgroundColor: "var(--accent)",
-              color: "var(--accent-text)",
+            aria-label={playing ? "Pause playback" : "Play steps"}
+            disabled={predictMode || steps.length < 2}
+            onClick={() => {
+              if (idx === steps.length - 1) cursor.move({ idx: 0 });
+              setPlaying(!playing);
             }}
           >
-            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-            Reveal Step
+            {playing ? <Pause size={16} /> : <Play size={16} />}
           </button>
+          <input
+            type="range"
+            aria-label="Trace step"
+            disabled={predictMode}
+            min={1}
+            max={steps.length}
+            value={idx + 1}
+            onChange={(e) => goTo(Number(e.target.value) - 1)}
+          />
         </div>
-      ) : (
-        <>
-          <div
-            className="rounded-xl border p-4 overflow-x-auto scroll-contain"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-hairline)",
-            }}
-          >
-            {trace.kind === "array" && <ArrayRenderer step={step} />}
-            {trace.kind === "grid" && <GridRenderer step={step} />}
-            {trace.kind === "graph" && <GraphRenderer step={step} />}
-            {trace.kind === "linked_list" && <LinkedListRenderer step={step} />}
-          </div>
+      )}
+      {(ask || (inline && expand)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {inline && expand && (
+            <button className="studio-visualize" onClick={() => expand(trace)}>
+              Expand in Workbench
+            </button>
+          )}
+          {ask && (
+            <button
+              className="studio-visualize"
+              onClick={() => {
+                setPlaying(false);
 
-          {/* Step Explanation & Variable State */}
-          <div
-            className="rounded-xl border p-3.5 space-y-2.5"
-            style={{
-              backgroundColor: "var(--bg-subtle)",
-              borderColor: "var(--border-hairline)",
-            }}
-          >
-            <div className="text-[0.86rem] font-semibold">{step.label}</div>
-            <p className="text-[0.82rem] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-              {step.explanation}
-            </p>
-            {stateEntries.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {stateEntries.map(([k, v]) => (
-                  <span
-                    key={k}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border font-mono text-[0.74rem]"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-hairline)",
-                    }}
-                  >
-                    <span style={{ color: "var(--text-muted)" }}>{k}=</span>
-                    <span className="font-medium">{String(v)}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </>
+                const local = step.sequence !== undefined;
+                const subject = local ? "Execution replay" : trace.title;
+                const question = revealed
+                  ? "Why does this step work?"
+                  : "What should I consider before the next move? Please leave the result hidden.";
+                const detail = local
+                  ? ""
+                  : [
+                      step.label,
+                      ...Object.entries(step.pointers || {}).map(([k, v]) => k + "=" + v),
+                      ...stateEntries
+                        .filter(([, v]) => typeof v === "number" || typeof v === "boolean")
+                        .map(([k, v]) => k + "=" + v),
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                      .slice(0, 150);
+                ask(
+                  question +
+                    " (" +
+                    subject +
+                    ", step " +
+                    (visibleIndex + 1) +
+                    (detail ? " · " + detail : "") +
+                    ")"
+                );
+              }}
+            >
+              Ask Coach about step {visibleIndex + 1}
+            </button>
+          )}
+          {ask && step.sequence !== undefined && (
+            <small>Code and variables stay local. Add any details you want to share.</small>
+          )}
+        </div>
       )}
     </div>
   );
@@ -269,9 +456,10 @@ function ArrayRenderer({ step }: { step: TraceStepData }) {
               {ptrs.map((p) => (
                 <span
                   key={p}
+                  data-trace-item={p}
                   className="px-1.5 py-0.2 rounded text-[0.68rem] font-mono font-semibold"
                   style={{
-                    backgroundColor: "var(--accent)",
+                    backgroundColor: "var(--action)",
                     color: "var(--accent-text)",
                   }}
                 >
@@ -280,24 +468,27 @@ function ArrayRenderer({ step }: { step: TraceStepData }) {
               ))}
             </div>
             <div
-              className="w-10 h-10 rounded-lg border flex items-center justify-center font-mono text-[0.86rem] font-semibold"
+              className="min-w-10 px-2 h-10 whitespace-nowrap rounded-lg border flex items-center justify-center font-mono text-[0.86rem] font-semibold"
               style={{
                 backgroundColor: isHighlighted
                   ? "var(--status-warn-bg)"
                   : inWindow
-                  ? "var(--accent-soft)"
-                  : "var(--bg-subtle)",
+                    ? "var(--accent-soft)"
+                    : "var(--bg-subtle)",
                 borderColor: isHighlighted
                   ? "var(--status-warn)"
                   : inWindow
-                  ? "var(--accent)"
-                  : "var(--border-hairline)",
+                    ? "var(--accent)"
+                    : "var(--border-hairline)",
                 color: "var(--text-primary)",
               }}
             >
               {String(val)}
             </div>
-            <span className="text-[0.68rem] font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>
+            <span
+              className="text-[0.68rem] font-mono tabular-nums"
+              style={{ color: "var(--text-muted)" }}
+            >
               {i}
             </span>
           </div>
@@ -314,6 +505,16 @@ function GridRenderer({ step }: { step: TraceStepData }) {
 
   return (
     <table className="border-collapse font-mono text-[0.78rem]">
+      <thead>
+        <tr>
+          <td />
+          {Array.from({ length: Math.max(0, ...rows.map((row) => row.length)) }, (_, i) => (
+            <th key={i} scope="col" className="text-xs font-normal pb-1">
+              {i}
+            </th>
+          ))}
+        </tr>
+      </thead>
       <tbody>
         {rows.map((row, r) => (
           <tr key={r}>
@@ -332,13 +533,13 @@ function GridRenderer({ step }: { step: TraceStepData }) {
                     backgroundColor: isActive
                       ? "var(--accent-soft)"
                       : isDep
-                      ? "var(--status-warn-bg)"
-                      : "var(--bg-subtle)",
+                        ? "var(--status-warn-bg)"
+                        : "var(--bg-subtle)",
                     borderColor: isActive
                       ? "var(--accent)"
                       : isDep
-                      ? "var(--status-warn)"
-                      : "var(--border-hairline)",
+                        ? "var(--status-warn)"
+                        : "var(--border-hairline)",
                     color: isActive ? "var(--accent)" : "var(--text-primary)",
                   }}
                 >
@@ -375,7 +576,8 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
   });
 
   const statusFill = (status?: string) => {
-    if (status === "active") return "var(--accent)";
+    if (status === "target") return "var(--accent-soft)";
+    if (status === "active") return "var(--action)";
     if (status === "visited") return "var(--status-ok-bg)";
     if (status === "queued") return "var(--status-warn-bg)";
     return "var(--bg-subtle)";
@@ -404,17 +606,42 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
           const p1 = coords[e.from];
           const p2 = coords[e.to];
           if (!p1 || !p2) return null;
+          const dx = p2.x - p1.x,
+            dy = p2.y - p1.y;
+          const length = Math.hypot(dx, dy) || 1;
+          const bend = edges.some((other) => other.from === e.to && other.to === e.from) ? 24 : 0;
+          const mx = (p1.x + p2.x) / 2,
+            my = (p1.y + p2.y) / 2;
+          const x = mx - (dy / length) * bend,
+            y = my + (dx / length) * bend;
+          const self = e.from === e.to;
+          const d = self
+            ? "M " + p1.x + " " + p1.y + " c 42 -38 42 38 0 0"
+            : "M " + p1.x + " " + p1.y + " Q " + x + " " + y + " " + p2.x + " " + p2.y;
           return (
-            <line
-              key={`${e.from}-${e.to}-${i}`}
-              x1={p1.x}
-              y1={p1.y}
-              x2={p2.x}
-              y2={p2.y}
-              stroke={e.highlighted ? "var(--accent)" : "var(--border-strong)"}
-              strokeWidth={e.highlighted ? 2.2 : 1.5}
-              markerEnd={e.directed === false ? undefined : `url(#${markerId})`}
-            />
+            <g key={i}>
+              <path
+                d={d}
+                fill="none"
+                stroke={e.highlighted ? "var(--accent)" : "var(--border-strong)"}
+                strokeWidth={e.highlighted ? 2.2 : 1.5}
+                markerEnd={e.directed === false ? undefined : "url(#" + markerId + ")"}
+              />
+              {e.weight != null && (
+                <text
+                  x={self ? mx + 38 : (mx + x) / 2}
+                  y={(my + y) / 2 + 4}
+                  textAnchor="middle"
+                  fontSize="12"
+                  fill="var(--text-primary)"
+                  stroke="var(--bg-surface)"
+                  strokeWidth="5"
+                  paintOrder="stroke"
+                >
+                  {e.weight}
+                </text>
+              )}
+            </g>
           );
         })}
         {nodes.map((n) => {
@@ -422,6 +649,17 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
           if (!p) return null;
           return (
             <g key={n.id}>
+              {n.status === "target" && (
+                <circle
+                  aria-label="Target"
+                  cx={p.x}
+                  cy={p.y}
+                  r="21"
+                  fill="none"
+                  stroke="var(--accent)"
+                  strokeWidth="2"
+                />
+              )}
               <circle
                 cx={p.x}
                 cy={p.y}
@@ -474,6 +712,7 @@ function GraphRenderer({ step }: { step: TraceStepData }) {
 function LinkedListRenderer({ step }: { step: TraceStepData }) {
   const nodes = step.nodes || [];
   const pointers = step.pointers || {};
+  const explicit = nodes.some((n) => n.next_id != null);
   const ptrsByIdx: Record<number, string[]> = {};
   for (const [k, i] of Object.entries(pointers)) {
     if (!ptrsByIdx[i]) ptrsByIdx[i] = [];
@@ -491,9 +730,10 @@ function LinkedListRenderer({ step }: { step: TraceStepData }) {
                 {ptrs.map((p) => (
                   <span
                     key={p}
+                    data-trace-item={"pointer-" + p}
                     className="px-1.5 py-0.2 rounded text-[0.68rem] font-mono font-semibold"
                     style={{
-                      backgroundColor: "var(--accent)",
+                      backgroundColor: "var(--action)",
                       color: "var(--accent-text)",
                     }}
                   >
@@ -502,32 +742,42 @@ function LinkedListRenderer({ step }: { step: TraceStepData }) {
                 ))}
               </div>
               <div
+                data-trace-item={n.id}
                 className="px-3 py-2 rounded-lg border font-mono text-[0.84rem] font-semibold"
                 style={{
                   backgroundColor:
                     n.status === "active"
                       ? "var(--accent-soft)"
                       : n.status === "visited"
-                      ? "var(--status-ok-bg)"
-                      : "var(--bg-subtle)",
-                  borderColor:
-                    n.status === "active" ? "var(--accent)" : "var(--border-hairline)",
+                        ? "var(--status-ok-bg)"
+                        : "var(--bg-subtle)",
+                  borderColor: n.status === "active" ? "var(--accent)" : "var(--border-hairline)",
                 }}
               >
                 {String(n.value ?? n.label ?? n.id)}
               </div>
             </div>
-            {idx < nodes.length - 1 && (
-              <span className="font-mono text-[0.84rem] mb-2" style={{ color: "var(--text-muted)" }}>
+            {explicit && (
+              <span className="text-xs font-mono self-end pb-2 pr-3">
+                → {n.next_id == null ? "None" : n.next_id === nodes[idx + 1]?.id ? "" : n.next_id}
+              </span>
+            )}
+            {!explicit && idx < nodes.length - 1 && (
+              <span
+                className="font-mono text-[0.84rem] mb-2"
+                style={{ color: "var(--text-muted)" }}
+              >
                 →
               </span>
             )}
           </div>
         );
       })}
-      <span className="font-mono text-[0.76rem] mb-2 ml-1" style={{ color: "var(--text-muted)" }}>
-        → None
-      </span>
+      {!explicit && (
+        <span className="font-mono text-[0.76rem] mb-2 ml-1" style={{ color: "var(--text-muted)" }}>
+          → None
+        </span>
+      )}
     </div>
   );
 }

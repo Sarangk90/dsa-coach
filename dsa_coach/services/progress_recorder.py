@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from ..constants import INTERVIEW_REVIEW_BUFFER_DAYS, MASTERY_THRESHOLD
+from ..constants import MASTERY_THRESHOLD
 from ..curriculum import (
     DEFAULT_CURRICULUM_MODE,
     count_total_quests_for_pattern,
@@ -64,12 +64,10 @@ class ReviewOutcome:
     memory_summary: str = ""
 
 
-async def _resolve_review_deadline(db: Database, user_id: str) -> date | None:
-    """Review deadline = interview_date - buffer; None when no interview date set."""
-    iso = await db.get_interview_date(user_id)
-    if not iso:
-        return None
-    return date.fromisoformat(iso) - timedelta(days=INTERVIEW_REVIEW_BUFFER_DAYS)
+def retention_target(today: date, interview: date | None) -> float:
+    if interview and 1 <= (interview - today).days <= 14:
+        return INTERVIEW_TARGET_RETENTION
+    return DEFAULT_TARGET_RETENTION
 
 
 async def record_solve(
@@ -246,6 +244,8 @@ async def record_review_result(
     success: bool = True,
     hints_used: int = 0,
     next_review_in_days: int | None = None,
+    was_blind: bool | None = None,
+    recognition_recorded: bool = False,
 ) -> ReviewOutcome | None:
     """Record a spaced-repetition review of ``quest_id``.
 
@@ -290,12 +290,8 @@ async def record_review_result(
         elif not success:
             completion.next_review_in = 1
         else:
-            deadline = await _resolve_review_deadline(db, user_id)
-            target_r = (
-                INTERVIEW_TARGET_RETENTION
-                if (deadline is not None and today < deadline)
-                else DEFAULT_TARGET_RETENTION
-            )
+            iso = await db.get_interview_date(user_id)
+            target_r = retention_target(today, date.fromisoformat(iso) if iso else None)
             completion.next_review_in = days_until_target_retention(
                 new_stability, target_retention=target_r
             )
@@ -308,6 +304,8 @@ async def record_review_result(
             quest_id=canonical_quest_id,
             pattern_id=completion.pattern_id,
             event_type="review",
+            was_blind=was_blind,
+            recognition_recorded=recognition_recorded,
             success=success,
             hints_used=hints_used,
             assistance_tracked=True,
@@ -355,5 +353,7 @@ async def record_review_result(
             next_review_in_days=completion.next_review_in,
             next_review_date=next_review_date.date().isoformat(),
             stability_days=completion.stability_days,
-            memory_summary=human_memory_summary(1.0, completion.stability_days),
+            memory_summary=human_memory_summary(1.0, completion.stability_days)
+            if success
+            else "Needs another review",
         )

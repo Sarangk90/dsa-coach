@@ -7,7 +7,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class CreateSessionRequest(BaseModel):
+class Launch(BaseModel):
+    source: Literal["fast_track", "neetcode_150", "all"] = "fast_track"
+    launch: Literal["one", "full", "extra", "mock"] | None = None
+    presented_refs: list[str] | None = None
+
+
+class CreateSessionRequest(Launch):
     mode: Literal["greeting", "learning", "practicing", "reviewing", "simulating"] = (
         "greeting"
     )
@@ -17,7 +23,7 @@ class CreateSessionRequest(BaseModel):
     time_budget_mins: int | None = Field(default=None, ge=5, le=180)
 
 
-class UpdateSessionModeRequest(BaseModel):
+class UpdateSessionModeRequest(Launch):
     mode: Literal["greeting", "learning", "practicing", "reviewing", "simulating"]
     pattern_id: str | None = None
     quest_id: str | None = None
@@ -25,7 +31,9 @@ class UpdateSessionModeRequest(BaseModel):
     time_budget_mins: int | None = Field(default=None, ge=5, le=180)
 
 
-class ChatTurnRequest(BaseModel):
+class ChatTurnRequest(Launch):
+    attempt_key: str | None = None
+    assistance: bool = False
     message: str = Field(..., min_length=1, max_length=20_000)
     turn_id: str | None = None
     enable_thinking: bool | None = None
@@ -40,6 +48,7 @@ class RecordSolveRequest(BaseModel):
 
 
 class RecordReviewRequest(BaseModel):
+    session_id: str | None = None
     quest_id: str = Field(..., min_length=1)
     success: bool = True
     hints_used: int = Field(default=0, ge=0, le=50)
@@ -58,14 +67,19 @@ class UpdateInterviewDateRequest(BaseModel):
 
 
 class SaveSolutionRequest(BaseModel):
+    session_id: str | None = None
     content: str = Field(..., max_length=200_000)
 
 
 class RunSolutionRequest(BaseModel):
+    scratch: bool = False
+    trace: bool = False
+    session_id: str | None = None
     code: str = Field(..., max_length=200_000)
 
 
 class CompleteCodeRequest(BaseModel):
+    session_id: str | None = None
     code: str = Field(..., max_length=200_000)
     line: int = Field(..., ge=1, le=50_000)
     column: int = Field(..., ge=0, le=10_000)
@@ -78,6 +92,7 @@ class CreateTakeawayRequest(BaseModel):
 
 
 class RecordDrillRequest(BaseModel):
+    session_id: str | None = None
     pattern_id: str = Field(..., min_length=1)
     correct: bool
     quest_id: str | None = None

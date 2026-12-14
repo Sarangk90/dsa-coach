@@ -114,6 +114,18 @@ async def _mock_stream_ai_response_with_tools(
         )
         return
 
+    if user_text == "Teach me this again.":
+        text = '\x60\x60\x60qna\n{"question":"Where should we start?","options":["Help me start from scratch","Just the key idea","Show code"]}\n\x60\x60\x60'
+        yield StreamChunk(type="text_delta", text=text)
+        yield StreamChunk(type="response_complete", response=LLMResponse(content=text))
+        return
+
+    if "scratch example" in user_text.lower():
+        text = "Try this example.\n\n```python\nnums = [3, 4, 8]\ntotal = 0\nfor i, n in enumerate(nums):\n    total += n\nprint(total)\n```"
+        yield StreamChunk(type="text_delta", text=text)
+        yield StreamChunk(type="response_complete", response=LLMResponse(content=text))
+        return
+
     if "trace" in user_text.lower() or "visual" in user_text.lower():
         yield StreamChunk(
             type="thinking_delta",

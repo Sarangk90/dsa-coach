@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { api } from "../../api/client";
 import type { CurriculumSource, PatternDrillItem } from "../../api/types";
@@ -24,46 +24,69 @@ export function PatternDrillCard({
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [score, setScore] = useState(0);
 
+  const generation = useRef(0);
+  const picked = useRef(false);
+  const [misses, setMisses] = useState<string[]>([]);
+  const [retry, setRetry] = useState<null | (() => void)>(null);
+  const [saving, setSaving] = useState(false);
+  const [track, setTrack] = useState(source);
   const loadDrill = useCallback(async () => {
+    const gen = ++generation.current;
+    picked.current = false;
+    setMisses([]);
+    setRetry(null);
     setLoading(true);
     setIdx(0);
     setSelectedChoice(null);
     setScore(0);
     try {
-      const res = await api.getPatternDrill(5, source);
+      const res = await api.getPatternDrill(5, track);
+      if (gen !== generation.current) return;
       setItems(res.items);
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : "Could not load pattern drill",
-        "error"
-      );
+      if (gen !== generation.current) return;
+      onNotify(err instanceof Error ? err.message : "Could not load pattern drill", "error");
       onClose();
     } finally {
-      setLoading(false);
+      if (gen === generation.current) setLoading(false);
     }
-  }, [source, onNotify, onClose]);
+  }, [track]);
 
   useEffect(() => {
     void loadDrill();
+    return () => {
+      generation.current++;
+    };
   }, [loadDrill]);
 
   const active = items[idx];
 
   const handlePick = (patternId: string) => {
-    if (!active || selectedChoice !== null) return;
+    if (!active || picked.current || selectedChoice !== null) return;
+    picked.current = true;
     const isCorrect = patternId === active.correct_pattern_id;
     setSelectedChoice(patternId);
     if (isCorrect) setScore((s) => s + 1);
-    void api
-      .recordPatternDrill({
-        pattern_id: active.correct_pattern_id,
-        correct: isCorrect,
-        quest_id: active.quest_id,
-      })
-      .then(() => onRecorded?.())
-      .catch(() => {
-        // Non-fatal persistence error; keep drill responsive
-      });
+    if (!isCorrect) setMisses((m) => [...m, active.title]);
+    const key = crypto.randomUUID();
+    const gen = generation.current;
+    const save = () => {
+      setSaving(true);
+      setRetry(null);
+      void api
+        .recordPatternDrill(
+          { pattern_id: active.correct_pattern_id, correct: isCorrect, quest_id: active.quest_id },
+          key
+        )
+        .then(() => onRecorded?.())
+        .catch(() => {
+          if (gen === generation.current) setRetry(() => save);
+        })
+        .finally(() => {
+          if (gen === generation.current) setSaving(false);
+        });
+    };
+    save();
   };
 
   return (
@@ -82,9 +105,7 @@ export function PatternDrillCard({
           style={{ color: "var(--accent)" }}
         >
           Pattern Recognition Drill ·{" "}
-          {items.length > 0
-            ? `${Math.min(idx + 1, items.length)}/${items.length}`
-            : "Loading…"}
+          {items.length > 0 ? `${Math.min(idx + 1, items.length)}/${items.length}` : "Loading…"}
         </span>
         <button
           type="button"
@@ -96,24 +117,33 @@ export function PatternDrillCard({
         </button>
       </div>
 
+      {track !== source && (
+        <p>
+          Finish this set or{" "}
+          <button onClick={() => setTrack(source)}>restart on the new track</button>
+        </p>
+      )}
+      {retry && <button onClick={retry}>Score wasn’t saved · Retry</button>}
       {loading ? (
         <p className="text-[0.86rem]" style={{ color: "var(--text-muted)" }}>
           Preparing unlabeled problem snippets…
         </p>
+      ) : !items.length ? (
+        <p>No questions available on this track.</p>
       ) : !active ? (
         <div className="space-y-2">
           <p className="text-[0.95rem] font-semibold">
             Drill complete — {score}/{items.length} recognized cold.
           </p>
           <p className="text-[0.8rem]" style={{ color: "var(--text-secondary)" }}>
-            Recognition memory updated across tested patterns.
+            {misses.length ? "Revisit " + misses.join(", ") : "All patterns recognized."}
           </p>
           <button
             type="button"
             onClick={() => void loadDrill()}
             className="px-3 py-1.5 rounded-md text-[0.8rem] font-medium cursor-pointer"
             style={{
-              backgroundColor: "var(--accent)",
+              backgroundColor: "var(--action)",
               color: "var(--accent-text)",
             }}
           >
@@ -121,7 +151,7 @@ export function PatternDrillCard({
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div key={idx} className="studio-step space-y-3">
           <div>
             <h3 className="text-[0.96rem] font-semibold">{active.title}</h3>
             <p
@@ -131,10 +161,7 @@ export function PatternDrillCard({
               {active.prompt_snippet}
             </p>
             {active.constraints && (
-              <p
-                className="text-[0.76rem] font-mono mt-1.5"
-                style={{ color: "var(--text-muted)" }}
-              >
+              <p className="text-[0.76rem] font-mono mt-1.5" style={{ color: "var(--text-muted)" }}>
                 Constraints: {active.constraints}
               </p>
             )}
@@ -185,26 +212,20 @@ export function PatternDrillCard({
 
           {selectedChoice && (
             <div
-              className="p-3 rounded-lg border text-[0.82rem] flex flex-wrap items-center justify-between gap-2"
+              className="studio-feedback p-3 rounded-lg border text-[0.82rem] flex flex-wrap items-center justify-between gap-2"
               style={{
                 backgroundColor: "var(--bg-subtle)",
                 borderColor: "var(--border-hairline)",
               }}
             >
-              <p style={{ color: "var(--text-secondary)" }}>
-                {active.signal_explanation}
-              </p>
+              <p style={{ color: "var(--text-secondary)" }}>{active.signal_explanation}</p>
               <div className="flex items-center gap-2 shrink-0">
                 {selectedChoice !== active.correct_pattern_id && (
                   <button
                     type="button"
                     onClick={() => {
                       onClose();
-                      onPracticeBlind(
-                        active.quest_id,
-                        active.correct_pattern_id,
-                        active.title
-                      );
+                      onPracticeBlind(active.quest_id, active.correct_pattern_id, active.title);
                     }}
                     className="px-2.5 py-1 rounded-md border text-[0.76rem] font-medium cursor-pointer"
                     style={{
@@ -218,13 +239,15 @@ export function PatternDrillCard({
                 )}
                 <button
                   type="button"
+                  disabled={saving || !!retry}
                   onClick={() => {
+                    picked.current = false;
                     setSelectedChoice(null);
                     setIdx((i) => i + 1);
                   }}
                   className="px-3 py-1 rounded-md text-[0.78rem] font-medium cursor-pointer"
                   style={{
-                    backgroundColor: "var(--accent)",
+                    backgroundColor: "var(--action)",
                     color: "var(--accent-text)",
                   }}
                 >

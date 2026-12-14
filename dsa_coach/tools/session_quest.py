@@ -57,7 +57,9 @@ async def get_dashboard(
         - alerts: Important notifications (reviews due, etc.)
     """
     # Get profile
-    profile = await db.get_or_create_profile(user_id)
+    profile = await getattr(db, "get_profile_or_default", db.get_or_create_profile)(
+        user_id
+    )
 
     # Get session state
     session = await _resolve_session(db, user_id, session_id)

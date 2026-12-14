@@ -58,7 +58,7 @@ export function SessionsDrawer({
         aria-hidden="true"
       />
       <aside
-        className="relative z-10 w-full max-w-sm h-full flex flex-col border-l"
+        className="studio-drawer relative z-10 w-full max-w-sm h-full flex flex-col border-l"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-hairline)",
@@ -79,7 +79,7 @@ export function SessionsDrawer({
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[0.78rem] font-medium rounded-md cursor-pointer"
               style={{
-                backgroundColor: "var(--accent)",
+                backgroundColor: "var(--action)",
                 color: "var(--accent-text)",
               }}
             >
@@ -109,7 +109,7 @@ export function SessionsDrawer({
           ) : (
             sessions.map((s) => {
               const isActive = s.id === activeSessionId;
-              const rawFirst = s.first_message?.trim() || "";
+              const rawFirst = s.display_title || s.first_message?.trim() || "";
               const isPromptBoilerplate =
                 rawFirst.startsWith("Welcome back!") ||
                 rawFirst.startsWith("15-minute Blind") ||
@@ -118,10 +118,10 @@ export function SessionsDrawer({
                 !isPromptBoilerplate && rawFirst
                   ? rawFirst
                   : s.current_quest
-                  ? s.current_quest.replace(/_/g, " ")
-                  : s.current_pattern
-                  ? `${s.current_pattern.replace(/_/g, " ")} session`
-                  : rawFirst || "Coaching session";
+                    ? s.current_quest.replace(/_/g, " ")
+                    : s.current_pattern
+                      ? `${s.current_pattern.replace(/_/g, " ")} session`
+                      : rawFirst || "Coaching session";
               return (
                 <button
                   key={s.id}

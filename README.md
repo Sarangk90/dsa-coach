@@ -5,7 +5,25 @@ A local-first, single-interface **Socratic DSA Mastery Studio** designed for bus
 ## Philosophy
 
 - **Core DSA Mastery (Zero Clutter):** Pattern-first intuition, invariant reasoning, blind cold recall, and spaced repetition — no bloated menus or scattered surfaces.
-- **Built for Real Schedules:** Jump into a **15-minute Sprint**, **45-minute Deep Rep**, or **45-minute Mock Interview** in one click with zero decision fatigue.
+- **Flexible practice** lets you choose a single question, a warm-up of up to three due questions, a pattern drill or a timed 45-minute interview.
+
+## Learn by tracing
+
+Open **Visual lab** from Coach to explore a sliding window, an LRU cache, breadth-first search or grid paths. Predict the next state, change the input and open the same example in the editor. **Visualize this** asks Coach for a walkthrough of a conversation.
+
+Use **Open in editor** on a Python block to try a separate scratch draft. The transfer never runs code or edits a solution automatically. Review the code before running it. Local Python runs as your user and is intended for trusted code.
+
+**Run** (Cmd/Ctrl + Enter) accepts scripts, functions and common LeetCode methods. With an active problem it can also wrap a function body containing a return statement using the starter signature. In a scratchpad without a problem, a unique matching definition can trigger local tests. Script output and scratch runs never grant practice credit.
+
+**Run & visualize** captures up to 60 steps from a script or the first failing visible test with recorded steps, falling back to the first visible replay. The replay shows selected locals before each line and on exit, with the first 30 elements of a sequence. Hidden tests are excluded from replay. No code is sent to Coach by these local actions.
+
+## Review and interview sessions
+
+Coach saves a review after you or the coach record it. The receipt shows the outcome. Only the session queue offers a next question. Pause keeps your place. Finishing early or skipping today leaves unresolved due dates unchanged. Extra practice remains available in Progress.
+
+Run and pattern drills stay local. Review Code and Debug send the snippet to the configured coach. Practice drafts in a blank workbench recover on reload in the same tab. Closing the tab can lose them. They never replace the reference solution. During a timed interview, asking for a hint marks the attempt assisted. Finish freezes the clock even if the debrief needs a retry.
+
+The local database migrates to schema 10 at startup after a backup of the previous schema. Restart the Python server after building the updated frontend. Historical reviews without blind-mode evidence remain unclassified for blind recall.
 - **One Clean Interface:** FastAPI + React studio with SSE streaming, collapsible Python 3 CodeMirror 6 workbench, curated test runner, inline visual traces (`dsviz` / `mermaid` / interactive Trace drawer), and honest mastery tracking.
 
 ## Quick Start

@@ -9,6 +9,7 @@ import {
   FileCode2,
   Play,
   RotateCcw,
+  Workflow,
   Save,
   Sparkles,
   X,
@@ -24,6 +25,8 @@ import type {
 import { PythonCodeEditor } from "./PythonCodeEditor";
 
 interface CodeDrawerProps {
+  snippet: { text: string; quest: string | null } | null;
+  onConsumed: () => void;
   open: boolean;
   onClose: () => void;
   questId: string | null;
@@ -39,9 +42,18 @@ interface CodeDrawerProps {
   onReviewCode: (questTitle: string, code: string) => void;
   onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
   onMarkSolved: (questId: string, hintsUsed: number) => Promise<void>;
-  onRecordReview: (questId: string, success: boolean, hintsUsed: number, days?: number) => Promise<void>;
+  onRecordReview: (
+    questId: string,
+    success: boolean,
+    hintsUsed: number,
+    days?: number
+  ) => Promise<void>;
   onFinishMock?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
+  sessionId?: string;
+  attempt: boolean;
+  resolved: boolean;
+  onEdit: () => void;
   onRunPassed?: () => void;
 }
 
@@ -68,7 +80,9 @@ function renderInlineCode(text: string) {
 export function CodeDrawer({
   open,
   onClose,
-  questId,
+  questId: activeId,
+  snippet,
+  onConsumed,
   blindMode,
   onRevealPattern,
   mode,
@@ -84,8 +98,26 @@ export function CodeDrawer({
   onRecordReview,
   onFinishMock,
   onNotify,
+  sessionId,
+  attempt,
+  resolved,
+  onEdit,
   onRunPassed,
 }: CodeDrawerProps) {
+  const questId = activeId || "scratch";
+  const [scratch, setScratch] = useState<{ id: string; text: string } | null>(null);
+  const scratchKey = "snippet." + sessionId + "." + questId;
+  const inScratch = !activeId || scratch?.id === questId;
+  const [replay, setReplay] = useState(false);
+  const revision = useRef(0);
+  const draftKey = sessionId + "." + questId;
+  const draft = () => {
+    try {
+      return sessionStorage.getItem(draftKey);
+    } catch {
+      return null;
+    }
+  };
   const [solution, setSolution] = useState<SolutionResponse | null>(null);
   const [code, setCode] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "conflict">("idle");
@@ -109,6 +141,51 @@ export function CodeDrawer({
   const pendingCodeRef = useRef<string | null>(null);
   const dirtyCodeRef = useRef<string | null>(null);
 
+  const editorText = inScratch ? (scratch?.id === questId ? scratch.text : "") : code;
+  const resetResult = () => {
+    revision.current++;
+    setRunResult(null);
+    setReplay(false);
+  };
+  const updateScratch = (text: string) => {
+    resetResult();
+    setScratch({ id: questId, text });
+    try {
+      sessionStorage.setItem(scratchKey, text);
+    } catch {
+      onNotify("Tab storage unavailable", "error");
+    }
+  };
+  useEffect(() => {
+    resetResult();
+    try {
+      const saved = sessionStorage.getItem(scratchKey);
+      setScratch(saved !== null ? { id: questId, text: saved } : null);
+    } catch {
+      setScratch(null);
+    }
+  }, [scratchKey]);
+  useEffect(() => {
+    if (!snippet) return;
+    onConsumed();
+    if (snippet.quest !== activeId) return;
+    if (
+      inScratch &&
+      editorText.trim() &&
+      editorText !== snippet.text &&
+      !window.confirm("Replace the current scratch draft? Your solution stays untouched.")
+    )
+      return;
+    updateScratch(snippet.text);
+    setStatementOpen(false);
+  }, [snippet]);
+  const closeScratch = () => {
+    resetResult();
+    setScratch(null);
+    try {
+      sessionStorage.removeItem(scratchKey);
+    } catch {}
+  };
   questIdRef.current = questId;
   blindModeRef.current = blindMode;
 
@@ -135,7 +212,8 @@ export function CodeDrawer({
         targetQuestId,
         nextCode,
         activeEtag,
-        targetBlind
+        targetBlind,
+        sessionId
       );
       if (questIdRef.current !== targetQuestId) return;
       etagRef.current = saved.etag;
@@ -176,12 +254,14 @@ export function CodeDrawer({
     const prevMode = loadedModeRef.current;
     const unsaved = dirtyCodeRef.current;
 
-    if (!open || !questId) {
+    if (!open || !activeId) {
       if (unsaved !== null && prevQuestId && etagRef.current) {
         dirtyCodeRef.current = null;
         void persistCode(unsaved, etagRef.current, prevQuestId, prevBlindMode);
       }
-      if (!questId) {
+      if (!activeId) {
+        setLoading(false);
+        setSolution(null);
         loadedQuestIdRef.current = null;
         loadedModeRef.current = null;
         setColdSlate(false);
@@ -202,10 +282,12 @@ export function CodeDrawer({
           if (cancelled) return;
         }
         if (prevQuestId !== questId) {
+          setHintsUsed(0);
+          revision.current++;
           setSolution(null);
           setRunResult(null);
         }
-        const res = await api.getSolution(questId, blindMode);
+        const res = await api.getSolution(questId, blindMode, sessionId);
         if (cancelled) return;
         loadedQuestIdRef.current = questId;
         loadedBlindModeRef.current = blindMode;
@@ -213,14 +295,22 @@ export function CodeDrawer({
         setSolution(res);
         setSavedDiskCode(res.content);
         const startBlankForRecall =
-          (mode === "reviewing" || mode === "simulating") &&
-          Boolean(res.has_saved_solution) &&
-          Boolean(res.starter_code);
+          attempt ||
+          ((mode === "reviewing" || mode === "simulating") &&
+            Boolean(res.has_saved_solution) &&
+            Boolean(res.starter_code));
         const switchedQuest = prevQuestId !== questId;
         const enteredRecallMode = prevMode !== mode && startBlankForRecall;
-        if (switchedQuest || enteredRecallMode) {
+        if (attempt || switchedQuest || enteredRecallMode) {
           setColdSlate(startBlankForRecall);
-          setCode(startBlankForRecall && res.starter_code ? res.starter_code : res.content);
+          if (!attempt || switchedQuest)
+            setCode(
+              attempt
+                ? (draft() ?? res.content)
+                : startBlankForRecall && res.starter_code
+                  ? res.starter_code
+                  : res.content
+            );
         } else {
           setCode((cur) => (coldSlate ? cur : res.content));
         }
@@ -239,6 +329,7 @@ export function CodeDrawer({
 
     return () => {
       cancelled = true;
+      revision.current++;
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -246,8 +337,35 @@ export function CodeDrawer({
     };
   }, [open, questId, blindMode, mode]);
 
+  useEffect(
+    () => () => {
+      if (dirtyCodeRef.current !== null && loadedQuestIdRef.current && etagRef.current) {
+        const pending = dirtyCodeRef.current;
+        dirtyCodeRef.current = null;
+        void persistCode(
+          pending,
+          etagRef.current,
+          loadedQuestIdRef.current,
+          loadedBlindModeRef.current
+        );
+      }
+    },
+    []
+  );
+
   const handleCodeChange = (nextCode: string) => {
+    revision.current++;
+    onEdit();
+    setRunResult(null);
     setCode(nextCode);
+    if (attempt) {
+      try {
+        sessionStorage.setItem(draftKey, nextCode);
+      } catch {
+        onNotify("Draft recovery unavailable", "error");
+      }
+      return;
+    }
     if (coldSlate) {
       // Cold Recall Slate stays in-memory so you never overwrite your saved reference file accidentally.
       return;
@@ -261,15 +379,21 @@ export function CodeDrawer({
     }, 650);
   };
 
-  const handleRunTests = async () => {
-    if (!questId) return;
+  const handleRunTests = async (trace = false) => {
+    if (running || !editorText.trim()) return;
+    setReplay(false);
     setRunning(true);
     try {
-      const res = await api.runSolution(questId, code);
+      const snapshot = revision.current;
+      const res = await api.runSolution(questId, editorText, sessionId, trace, inScratch);
+      if (snapshot !== revision.current || questId !== questIdRef.current) return;
       setRunResult(res);
+      setReplay(Boolean(res.trace));
+      if (trace && !res.trace && !res.stderr)
+        onNotify("No steps captured. Try calling the function with an example.", "info");
       if (res.passed && res.mode === "curated_suite") {
         onNotify(`All ${res.total_count} tests passed (${res.duration_ms}ms)`, "success");
-        onRunPassed?.();
+        if (!inScratch) onRunPassed?.();
       } else if (res.timed_out) {
         onNotify("Execution timed out after 2.0s", "error");
       }
@@ -282,12 +406,25 @@ export function CodeDrawer({
 
   if (!open) return null;
 
-  const showTabs = Boolean(visualTrace);
+  const showTabs = Boolean(visualTrace || runResult?.trace);
+  const showingReplay = activeTab === "code" && replay && !!runResult?.trace;
 
   return (
     <aside
       aria-label="Workbench drawer"
-      className="w-full lg:w-[46%] lg:min-w-[440px] lg:max-w-[660px] h-full flex flex-col border-l shrink-0"
+      onKeyDownCapture={(e) => {
+        if (
+          (e.metaKey || e.ctrlKey) &&
+          e.key === "Enter" &&
+          activeTab === "code" &&
+          !showingReplay
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleRunTests();
+        }
+      }}
+      className="studio-drawer max-lg:absolute max-lg:inset-0 max-lg:z-30 w-full lg:w-[46%] lg:min-w-[440px] lg:max-w-[660px] h-full flex flex-col border-l shrink-0"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-hairline)",
@@ -309,29 +446,54 @@ export function CodeDrawer({
             >
               <button
                 type="button"
-                onClick={() => onChangeTab("code")}
+                aria-pressed={activeTab === "code" && !showingReplay}
+                onClick={() => {
+                  setReplay(false);
+                  onChangeTab("code");
+                }}
                 className="px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
                 style={
-                  activeTab === "code"
+                  activeTab === "code" && !showingReplay
                     ? { backgroundColor: "var(--bg-surface)", color: "var(--text-primary)" }
                     : { color: "var(--text-secondary)" }
                 }
               >
                 Code
               </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab("trace")}
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
-                style={
-                  activeTab === "trace"
-                    ? { backgroundColor: "var(--bg-surface)", color: "var(--accent)" }
-                    : { color: "var(--text-secondary)" }
-                }
-              >
-                <Sparkles className="w-3 h-3" aria-hidden="true" />
-                Trace
-              </button>
+              {visualTrace && (
+                <button
+                  type="button"
+                  aria-pressed={activeTab === "trace"}
+                  onClick={() => onChangeTab("trace")}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
+                  style={
+                    activeTab === "trace"
+                      ? { backgroundColor: "var(--bg-surface)", color: "var(--accent)" }
+                      : { color: "var(--text-secondary)" }
+                  }
+                >
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  Visualization
+                </button>
+              )}
+              {runResult?.trace && (
+                <button
+                  type="button"
+                  aria-pressed={showingReplay}
+                  onClick={() => {
+                    setReplay(true);
+                    onChangeTab("code");
+                  }}
+                  className="px-2.5 py-0.5 text-[0.76rem] font-medium rounded cursor-pointer"
+                  style={
+                    showingReplay
+                      ? { backgroundColor: "var(--bg-surface)", color: "var(--accent)" }
+                      : { color: "var(--text-secondary)" }
+                  }
+                >
+                  Replay
+                </button>
+              )}
             </div>
           ) : (
             <span className="text-[0.82rem] font-semibold truncate">
@@ -339,7 +501,7 @@ export function CodeDrawer({
             </span>
           )}
 
-          {activeTab === "code" && solution && (
+          {activeTab === "code" && !showingReplay && solution?.difficulty && (
             <span
               className="text-[0.7rem] font-medium uppercase px-1.5 py-0.5 rounded"
               style={{
@@ -353,17 +515,17 @@ export function CodeDrawer({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {activeTab === "code" && saveState === "saved" && (
+          {!inScratch && activeTab === "code" && !showingReplay && saveState === "saved" && (
             <span className="text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
               Saved
             </span>
           )}
-          {activeTab === "code" && saveState === "saving" && (
+          {!inScratch && activeTab === "code" && !showingReplay && saveState === "saving" && (
             <span className="text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
               Saving…
             </span>
           )}
-          {solution?.leetcode_url && activeTab === "code" && (
+          {solution?.leetcode_url && activeTab === "code" && !showingReplay && (
             <a
               href={solution.leetcode_url}
               target="_blank"
@@ -388,249 +550,323 @@ export function CodeDrawer({
       </div>
 
       {/* Trace Tab */}
-      {activeTab === "trace" && visualTrace && renderTrace ? (
-        <div className="flex-1 overflow-y-auto scroll-contain p-4">
-          {renderTrace(visualTrace)}
+      {showingReplay && runResult?.trace && renderTrace ? (
+        <div className="flex-1 min-h-0 overflow-y-auto p-4">
+          <button className="studio-visualize" type="button" onClick={() => setReplay(false)}>
+            ← Back to code
+          </button>
+          {renderTrace(runResult.trace)}
         </div>
-      ) : !questId ? (
-        <div
-          className="flex-1 flex flex-col items-center justify-center p-8 text-center"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <p className="text-[0.9rem] font-medium" style={{ color: "var(--text-primary)" }}>
-            No active problem selected
-          </p>
-          <p className="text-[0.82rem] mt-1.5 max-w-xs">
-            Pick a problem from Progress or ask the Coach to start one — your Python file will open right here.
-          </p>
-        </div>
+      ) : activeTab === "trace" && visualTrace && renderTrace ? (
+        <div className="flex-1 overflow-y-auto scroll-contain p-4">{renderTrace(visualTrace)}</div>
       ) : (
         <>
-          {/* Context strip (path + cold slate controls + blind reveal + collapsible problem statement) */}
-          <div
-            className="px-4 py-2 border-b text-[0.78rem] space-y-2 shrink-0"
-            style={{
-              backgroundColor: "var(--bg-subtle)",
-              borderColor: "var(--border-hairline)",
-            }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono text-[0.73rem] truncate" style={{ color: "var(--text-secondary)" }}>
-                  {coldSlate
-                    ? "Cold Recall Scratchpad"
-                    : solution?.path_display || (blindMode ? "solutions/problem.py" : "Loading solution…")}
+          {inScratch ? (
+            <div className="studio-scratch">
+              <div>
+                <strong>Python scratchpad</strong>
+                <span>
+                  {activeId
+                    ? "Test against this problem · Solution unchanged"
+                    : "Run a script here · Saved in this tab"}
                 </span>
-                {coldSlate && (
-                  <span
-                    data-testid="cold-slate-badge"
-                    className="text-[0.68rem] font-medium px-1.5 py-0.5 rounded shrink-0"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    Blank Slate
-                  </span>
-                )}
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {solution?.has_saved_solution && solution?.starter_code && (
-                  <>
-                    {coldSlate ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void persistCode(code);
-                            setSavedDiskCode(code);
-                            setColdSlate(false);
-                            onNotify("Saved cold solution to file", "success");
-                          }}
-                          className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
-                          style={{
-                            borderColor: "var(--border-strong)",
-                            color: "var(--text-primary)",
-                            backgroundColor: "var(--bg-surface)",
-                          }}
-                        >
-                          <Save className="w-3 h-3" aria-hidden="true" />
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setColdSlate(false);
-                            setCode(savedDiskCode);
-                          }}
-                          className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
-                          style={{
-                            borderColor: "var(--border-hairline)",
-                            color: "var(--text-secondary)",
-                            backgroundColor: "var(--bg-surface)",
-                          }}
-                        >
-                          <FileCode2 className="w-3 h-3" aria-hidden="true" />
-                          View Saved
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (saveTimerRef.current) {
-                            window.clearTimeout(saveTimerRef.current);
-                            saveTimerRef.current = null;
-                          }
-                          if (dirtyCodeRef.current !== null) {
-                            const toFlush = dirtyCodeRef.current;
-                            dirtyCodeRef.current = null;
-                            void persistCode(toFlush);
-                          }
-                          setSavedDiskCode(code);
-                          setColdSlate(true);
-                          setCode(solution.starter_code || "");
-                          setRunResult(null);
-                        }}
-                        className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
-                        style={{
-                          borderColor: "var(--border-hairline)",
-                          color: "var(--text-secondary)",
-                          backgroundColor: "var(--bg-surface)",
-                        }}
-                      >
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        Blank Slate
-                      </button>
-                    )}
-                  </>
-                )}
-                {blindMode && (
-                  <button
-                    type="button"
-                    onClick={onRevealPattern}
-                    className="inline-flex items-center gap-1 text-[0.73rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
-                    style={{
-                      borderColor: "var(--border-strong)",
-                      color: "var(--text-primary)",
-                      backgroundColor: "var(--bg-surface)",
-                    }}
-                  >
-                    <Eye className="w-3 h-3" aria-hidden="true" />
-                    Reveal Pattern
-                  </button>
-                )}
-              </div>
+              {activeId && (
+                <button
+                  type="button"
+                  disabled={loading || !solution || !editorText.trim()}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        attempt
+                          ? "Replace your practice draft with this code?"
+                          : "Replace and save your current solution with this code?"
+                      )
+                    ) {
+                      handleCodeChange(editorText);
+                      closeScratch();
+                    }
+                  }}
+                >
+                  {attempt ? "Use as draft" : "Use as solution"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!editorText.trim() || window.confirm("Discard this scratch draft?"))
+                    closeScratch();
+                }}
+              >
+                {activeId ? "Back to solution" : "Clear"}
+              </button>
             </div>
-
-            {solution?.problem_summary && (
+          ) : (
+            <>
+              {/* Context strip (path + cold slate controls + blind reveal + collapsible problem statement) */}
               <div
-                data-testid="problem-statement-panel"
-                className="rounded-lg border px-3 py-2"
+                className="px-4 py-2 border-b text-[0.78rem] space-y-2 shrink-0"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
+                  backgroundColor: "var(--bg-subtle)",
                   borderColor: "var(--border-hairline)",
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => setStatementOpen((v) => !v)}
-                  aria-expanded={statementOpen}
-                  className="w-full flex items-center justify-between gap-2 text-left text-[0.73rem] font-semibold uppercase tracking-wider cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <span>Problem Statement</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${statementOpen ? "rotate-180" : ""}`}
-                    aria-hidden="true"
-                  />
-                </button>
-                {statementOpen && (
-                  <div className="mt-1.5 space-y-1.5 text-[0.79rem] leading-relaxed">
-                    <p style={{ color: "var(--text-primary)" }}>
-                      {renderInlineCode(solution.problem_summary)}
-                    </p>
-                    {solution.problem_examples && solution.problem_examples.length > 0 && (
-                      <div className="space-y-1 pt-0.5">
-                        {solution.problem_examples.map((ex, i) => (
-                          <div
-                            key={i}
-                            className="font-mono text-[0.73rem] px-2 py-1 rounded"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="font-mono text-[0.73rem] truncate"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {coldSlate
+                        ? "Cold Recall Scratchpad"
+                        : solution?.path_display ||
+                          (blindMode ? "solutions/problem.py" : "Loading solution…")}
+                    </span>
+                    {coldSlate && (
+                      <span
+                        data-testid="cold-slate-badge"
+                        className="text-[0.68rem] font-medium px-1.5 py-0.5 rounded shrink-0"
+                        style={{
+                          backgroundColor: "var(--accent-soft)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        Blank Slate
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {attempt && (
+                      <button
+                        className="text-xs"
+                        title="Recoverable in this tab only. Your saved solution is unchanged."
+                        onClick={() => {
+                          if (window.confirm("Discard this tab’s practice draft?")) {
+                            handleCodeChange(solution?.starter_code || "");
+                            try {
+                              sessionStorage.removeItem(draftKey);
+                            } catch {}
+                          }
+                        }}
+                      >
+                        Tab draft · Discard
+                      </button>
+                    )}
+                    {!attempt && solution?.starter_code && !solution.has_saved_solution && (
+                      <button
+                        type="button"
+                        className="studio-visualize"
+                        onClick={() => {
+                          if (
+                            !code.trim() ||
+                            window.confirm(
+                              "Load the problem starter into the editor and save it in place of the current text?"
+                            )
+                          )
+                            handleCodeChange(solution.starter_code || "");
+                        }}
+                      >
+                        Load starter
+                      </button>
+                    )}
+                    {solution?.has_saved_solution && solution?.starter_code && (
+                      <>
+                        {coldSlate ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void persistCode(code);
+                                setSavedDiskCode(code);
+                                setColdSlate(false);
+                                onNotify("Saved cold solution to file", "success");
+                              }}
+                              className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                              style={{
+                                borderColor: "var(--border-strong)",
+                                color: "var(--text-primary)",
+                                backgroundColor: "var(--bg-surface)",
+                              }}
+                            >
+                              <Save className="w-3 h-3" aria-hidden="true" />
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setColdSlate(false);
+                                setCode(savedDiskCode);
+                              }}
+                              className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                              style={{
+                                borderColor: "var(--border-hairline)",
+                                color: "var(--text-secondary)",
+                                backgroundColor: "var(--bg-surface)",
+                              }}
+                            >
+                              <FileCode2 className="w-3 h-3" aria-hidden="true" />
+                              View Saved
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (saveTimerRef.current) {
+                                window.clearTimeout(saveTimerRef.current);
+                                saveTimerRef.current = null;
+                              }
+                              if (dirtyCodeRef.current !== null) {
+                                const toFlush = dirtyCodeRef.current;
+                                dirtyCodeRef.current = null;
+                                void persistCode(toFlush);
+                              }
+                              setSavedDiskCode(code);
+                              setColdSlate(true);
+                              setCode(solution.starter_code || "");
+                              setRunResult(null);
+                            }}
+                            className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
                             style={{
-                              backgroundColor: "var(--bg-subtle)",
+                              borderColor: "var(--border-hairline)",
                               color: "var(--text-secondary)",
+                              backgroundColor: "var(--bg-surface)",
                             }}
                           >
-                            {ex}
-                          </div>
-                        ))}
-                      </div>
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                            Blank Slate
+                          </button>
+                        )}
+                      </>
                     )}
-                    {solution.problem_constraints && solution.problem_constraints.length > 0 && (
-                      <div
-                        className="text-[0.72rem] font-mono pt-0.5"
-                        style={{ color: "var(--text-muted)" }}
+                    {blindMode && mode !== "simulating" && (
+                      <button
+                        type="button"
+                        onClick={onRevealPattern}
+                        className="inline-flex items-center gap-1 text-[0.73rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text-primary)",
+                          backgroundColor: "var(--bg-surface)",
+                        }}
                       >
-                        Constraints: {solution.problem_constraints.join(" · ")}
+                        <Eye className="w-3 h-3" aria-hidden="true" />
+                        Reveal Pattern
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {solution?.problem_summary && (
+                  <div
+                    data-testid="problem-statement-panel"
+                    className="rounded-lg border px-3 py-2"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-hairline)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setStatementOpen((v) => !v)}
+                      aria-expanded={statementOpen}
+                      className="w-full flex items-center justify-between gap-2 text-left text-[0.73rem] font-semibold uppercase tracking-wider cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <span>Problem Statement</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${statementOpen ? "rotate-180" : ""}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {statementOpen && (
+                      <div className="mt-1.5 space-y-1.5 text-[0.79rem] leading-relaxed">
+                        <p style={{ color: "var(--text-primary)" }}>
+                          {renderInlineCode(solution.problem_summary)}
+                        </p>
+                        {solution.problem_examples && solution.problem_examples.length > 0 && (
+                          <div className="space-y-1 pt-0.5">
+                            {solution.problem_examples.map((ex, i) => (
+                              <div
+                                key={i}
+                                className="font-mono text-[0.73rem] px-2 py-1 rounded"
+                                style={{
+                                  backgroundColor: "var(--bg-subtle)",
+                                  color: "var(--text-secondary)",
+                                }}
+                              >
+                                {ex}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {solution.problem_constraints &&
+                          solution.problem_constraints.length > 0 && (
+                            <div
+                              className="text-[0.72rem] font-mono pt-0.5"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Constraints: {solution.problem_constraints.join(" · ")}
+                            </div>
+                          )}
                       </div>
                     )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* External edit conflict banner */}
-          {saveState === "conflict" && conflictDisk && (
-            <div
-              className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-[0.78rem]"
-              style={{
-                backgroundColor: "var(--status-warn-bg)",
-                borderColor: "var(--status-warn)",
-                color: "var(--status-warn)",
-              }}
-            >
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                File changed on disk externally.
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCode(conflictDisk.content);
-                    etagRef.current = conflictDisk.etag;
-                    setConflictDisk(null);
-                    setSaveState("idle");
-                    onNotify("Reloaded disk version", "info");
-                  }}
-                  className="px-2 py-0.5 rounded border text-[0.74rem] font-medium cursor-pointer"
+              {/* External edit conflict banner */}
+              {saveState === "conflict" && conflictDisk && (
+                <div
+                  className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-[0.78rem]"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                    color: "var(--text-primary)",
+                    backgroundColor: "var(--status-warn-bg)",
+                    borderColor: "var(--status-warn)",
+                    color: "var(--status-warn)",
                   }}
                 >
-                  Reload Disk
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void persistCode(code, conflictDisk.etag)}
-                  className="px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--status-warn)",
-                    color: "#ffffff",
-                  }}
-                >
-                  Keep Mine
-                </button>
-              </div>
-            </div>
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                    File changed on disk externally.
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCode(conflictDisk.content);
+                        etagRef.current = conflictDisk.etag;
+                        setConflictDisk(null);
+                        setSaveState("idle");
+                        onNotify("Reloaded disk version", "info");
+                      }}
+                      className="px-2 py-0.5 rounded border text-[0.74rem] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      Reload Disk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void persistCode(code, conflictDisk.etag)}
+                      className="px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--status-warn)",
+                        color: "#ffffff",
+                      }}
+                    >
+                      Keep Mine
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
-
           {/* CodeMirror 6 Editor */}
           <div className="flex-1 min-h-0">
-            {loading ? (
+            {loading && !inScratch ? (
               <div
                 className="h-full flex items-center justify-center text-[0.84rem]"
                 style={{ color: "var(--text-muted)" }}
@@ -638,14 +874,20 @@ export function CodeDrawer({
                 Loading solution…
               </div>
             ) : (
-              <PythonCodeEditor value={code} onChange={handleCodeChange} theme={theme} />
+              <PythonCodeEditor
+                enableRemoteCompletions={mode !== "simulating"}
+                key={inScratch ? "scratch" : "solution"}
+                value={editorText}
+                onChange={inScratch ? updateScratch : handleCodeChange}
+                theme={theme}
+              />
             )}
           </div>
 
           {/* Test Run Output Tray */}
           {runResult && (
             <div
-              className="max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
+              className="studio-feedback max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
               style={{
                 backgroundColor: "var(--bg-subtle)",
                 borderColor: "var(--border-hairline)",
@@ -680,23 +922,34 @@ export function CodeDrawer({
                     )
                   ) : (
                     <span style={{ color: "var(--text-secondary)" }}>
-                      {runResult.notice || "Ran script (no curated test suite yet)"}
+                      {runResult.passed
+                        ? runResult.notice || "Ran script (no curated test suite yet)"
+                        : runResult.timed_out
+                          ? "Script timed out"
+                          : "Script failed"}
                     </span>
                   )}
-                  <span className="tabular-nums text-[0.72rem]" style={{ color: "var(--text-muted)" }}>
+                  <span
+                    className="tabular-nums text-[0.72rem]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     · {runResult.duration_ms}ms
                   </span>
                 </div>
 
-                {!runResult.passed && (
+                {runResult.mode === "curated_suite" && runResult.notice && (
+                  <span>{runResult.notice}</span>
+                )}
+                {!runResult.passed && mode !== "simulating" && (
                   <button
                     type="button"
+                    title="Share this snippet and failing case with the configured coach"
                     onClick={() =>
-                      onDebugWithCoach(solution?.title || questId, code, runResult)
+                      onDebugWithCoach(solution?.title || questId, editorText, runResult)
                     }
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.74rem] font-medium cursor-pointer"
                     style={{
-                      backgroundColor: "var(--accent)",
+                      backgroundColor: "var(--action)",
                       color: "var(--accent-text)",
                     }}
                   >
@@ -714,25 +967,24 @@ export function CodeDrawer({
                       className="px-2.5 py-1.5 rounded border font-mono text-[0.73rem]"
                       style={{
                         backgroundColor: "var(--bg-surface)",
-                        borderColor: tc.passed
-                          ? "var(--border-hairline)"
-                          : "var(--status-danger)",
+                        borderColor: tc.passed ? "var(--border-hairline)" : "var(--status-danger)",
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium">{tc.name}</span>
                         <span
                           style={{
-                            color: tc.passed
-                              ? "var(--status-ok)"
-                              : "var(--status-danger)",
+                            color: tc.passed ? "var(--status-ok)" : "var(--status-danger)",
                           }}
                         >
                           {tc.passed ? "PASS" : "FAIL"}
                         </span>
                       </div>
                       {!tc.passed && (
-                        <div className="mt-1 space-y-0.5 text-[0.71rem]" style={{ color: "var(--text-secondary)" }}>
+                        <div
+                          className="mt-1 space-y-0.5 text-[0.71rem]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
                           {tc.input_preview && <div>in: {tc.input_preview}</div>}
                           {tc.expected && <div>exp: {tc.expected}</div>}
                           {tc.actual && <div>got: {tc.actual}</div>}
@@ -752,9 +1004,7 @@ export function CodeDrawer({
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-hairline)",
-                    color: runResult.stderr
-                      ? "var(--status-danger)"
-                      : "var(--text-secondary)",
+                    color: runResult.stderr ? "var(--status-danger)" : "var(--text-secondary)",
                   }}
                 >
                   {runResult.stderr || runResult.stdout}
@@ -762,7 +1012,6 @@ export function CodeDrawer({
               )}
             </div>
           )}
-
           {/* Action Footer */}
           <div
             className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
@@ -771,14 +1020,15 @@ export function CodeDrawer({
               borderColor: "var(--border-hairline)",
             }}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleRunTests}
-                disabled={running}
+                title="Run locally (⌘ / Ctrl + Enter)"
+                onClick={() => void handleRunTests()}
+                disabled={running || !editorText.trim()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
                 style={{
-                  backgroundColor: "var(--accent)",
+                  backgroundColor: "var(--action)",
                   color: "var(--accent-text)",
                 }}
               >
@@ -787,7 +1037,34 @@ export function CodeDrawer({
               </button>
               <button
                 type="button"
-                onClick={() => onReviewCode(solution?.title || questId, code)}
+                className="studio-visualize"
+                disabled={running || !editorText.trim()}
+                onClick={() => (runResult?.trace ? setReplay(true) : void handleRunTests(true))}
+              >
+                <Workflow size={15} aria-hidden />
+                {runResult?.trace ? "View replay" : "Run & visualize"}
+              </button>
+              {attempt && (
+                <button
+                  className="studio-visualize"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(editorText);
+                      onNotify("Code copied", "success");
+                    } catch {
+                      onNotify("Clipboard unavailable. Select the code to copy it.", "error");
+                    }
+                  }}
+                >
+                  Copy code
+                </button>
+              )}
+              <button
+                type="button"
+                hidden={mode === "simulating"}
+                title="Share this snippet with the configured coach"
+                onClick={() => onReviewCode(solution?.title || questId, editorText)}
                 className="px-2.5 py-1.5 rounded-md border text-[0.78rem] font-medium cursor-pointer"
                 style={{
                   borderColor: "var(--border-strong)",
@@ -798,7 +1075,7 @@ export function CodeDrawer({
               </button>
             </div>
 
-            {mode === "simulating" ? (
+            {resolved || inScratch ? null : mode === "simulating" ? (
               <button
                 type="button"
                 onClick={() => onFinishMock?.()}
@@ -854,7 +1131,10 @@ export function CodeDrawer({
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1 text-[0.74rem]" style={{ color: "var(--text-muted)" }}>
+                <label
+                  className="flex items-center gap-1 text-[0.74rem]"
+                  style={{ color: "var(--text-muted)" }}
+                >
                   Hints
                   <select
                     aria-label="Hints used"

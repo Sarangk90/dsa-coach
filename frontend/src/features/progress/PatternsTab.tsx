@@ -152,7 +152,7 @@ export function PatternsTab({
                     onClick={() => onLearnPattern(pat.pattern_id, pat.pattern_name)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[0.78rem] font-medium cursor-pointer shrink-0"
                     style={{
-                      backgroundColor: "var(--accent)",
+                      backgroundColor: "var(--action)",
                       color: "var(--accent-text)",
                     }}
                   >
@@ -179,7 +179,7 @@ export function PatternsTab({
                         max: 30,
                       },
                       {
-                        label: "Blind Signal",
+                        label: "Pattern recognition",
                         val: pat.mastery_breakdown.recognition,
                         max: 20,
                       },
@@ -213,7 +213,7 @@ export function PatternsTab({
                             className="h-full rounded-full"
                             style={{
                               width: `${Math.round((dim.val / dim.max) * 100)}%`,
-                              backgroundColor: "var(--accent)",
+                              backgroundColor: "var(--action)",
                             }}
                           />
                         </div>
@@ -381,7 +381,7 @@ export function PatternsTab({
                           onClick={() => void handleSaveTakeaway(pat.pattern_id)}
                           className="px-3 py-1 rounded text-[0.76rem] font-medium cursor-pointer"
                           style={{
-                            backgroundColor: "var(--accent)",
+                            backgroundColor: "var(--action)",
                             color: "var(--accent-text)",
                           }}
                         >

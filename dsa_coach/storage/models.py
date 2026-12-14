@@ -65,6 +65,7 @@ class UserProfile(BaseModel):
     quests_completed: int = Field(default=0, description="Total quests completed")
     created_at: datetime = Field(default_factory=datetime.now)
     last_active: datetime = Field(default_factory=datetime.now)
+    warmup_closed_date: str | None = None
     interview_date: str | None = Field(
         default=None, description="Interview date (ISO 'YYYY-MM-DD') for countdown"
     )
@@ -136,6 +137,8 @@ class PracticeEvent(BaseModel):
     success: bool = Field(default=True, description="Whether the attempt succeeded")
     time_minutes: int | None = Field(default=None)
     hints_used: int = Field(default=0)
+    was_blind: bool | None = None
+    recognition_recorded: bool = False
     assistance_tracked: bool = Field(
         default=False,
         description="True when assistance/hints were explicitly recorded (v8+)",

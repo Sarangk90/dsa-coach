@@ -116,7 +116,10 @@ async def test_get_ai_response_with_tools_openai_conversion_path(monkeypatch):
 
     captured = {}
 
-    async def fake_call_openai_with_tools(messages, tools, max_tokens):
+    async def fake_call_openai_with_tools(
+        messages, tools, max_tokens, reasoning_effort=None
+    ):
+        captured["effort"] = reasoning_effort
         captured["messages"] = messages
         captured["tools"] = tools
         captured["max_tokens"] = max_tokens
@@ -125,6 +128,7 @@ async def test_get_ai_response_with_tools_openai_conversion_path(monkeypatch):
     monkeypatch.setattr(client, "call_openai_with_tools", fake_call_openai_with_tools)
 
     response = await client.get_ai_response_with_tools(
+        reasoning_effort="low",
         messages=[
             {"role": "user", "content": "hello"},
             {
@@ -151,6 +155,7 @@ async def test_get_ai_response_with_tools_openai_conversion_path(monkeypatch):
         max_tokens=200,
     )
 
+    assert captured["effort"] == "low"
     assert response.content == "ok"
     assert captured["messages"][0] == {"role": "system", "content": "system"}
     assert captured["messages"][1]["role"] == "user"
@@ -176,7 +181,10 @@ async def test_get_ai_response_with_tools_flattens_system_blocks_for_openai(
 
     captured = {}
 
-    async def fake_call_openai_with_tools(messages, tools, max_tokens):
+    async def fake_call_openai_with_tools(
+        messages, tools, max_tokens, reasoning_effort=None
+    ):
+        captured["effort"] = reasoning_effort
         captured["messages"] = messages
         return client.LLMResponse(content="ok")
 
@@ -201,6 +209,7 @@ async def test_get_ai_response_with_tools_flattens_system_blocks_for_openai(
         tools=[],
     )
 
+    assert captured["effort"] is None
     assert captured["messages"][0] == {
         "role": "system",
         "content": "static part\n\ndynamic part",

@@ -28,18 +28,18 @@ interface PythonCodeEditorProps {
 const externalSyncAnnotation = Annotation.define<boolean>();
 
 const lightHighlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword], color: "#1d4e73", fontWeight: "500" },
+  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword], color: "#5146b9", fontWeight: "500" },
   { tag: [t.string, t.special(t.string)], color: "#1f6b48" },
   { tag: [t.number, t.bool, t.null], color: "#9a5b13" },
-  { tag: [t.comment], color: "#767268", fontStyle: "italic" },
+  { tag: [t.comment], color: "#63647a", fontStyle: "italic" },
   { tag: [t.function(t.variableName), t.className], color: "#5b3b8c" },
 ]);
 
 const darkHighlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword], color: "#7db7e8", fontWeight: "500" },
+  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword], color: "#bcb6ff", fontWeight: "500" },
   { tag: [t.string, t.special(t.string)], color: "#6fd19f" },
   { tag: [t.number, t.bool, t.null], color: "#e8b468" },
-  { tag: [t.comment], color: "#8b867d", fontStyle: "italic" },
+  { tag: [t.comment], color: "#b8b8ce", fontStyle: "italic" },
   { tag: [t.function(t.variableName), t.className], color: "#c9a6f5" },
 ]);
 

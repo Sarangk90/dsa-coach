@@ -8,7 +8,7 @@ from typing import Literal
 
 from ..curriculum import get_pattern_name, get_problem_name
 from ..domain.review_scheduling import anchor_relative_interval
-from ..services.progress_recorder import record_review_result
+from ..services.practice import review as record_review_result
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .quest_helpers import (
@@ -121,6 +121,7 @@ async def record_review(
     hints_used: int = 0,
     user_id: str = "default",
     next_review_in_days: int | None = None,
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Record a spaced repetition review.
@@ -153,6 +154,7 @@ async def record_review(
         success=success,
         hints_used=hints_used,
         next_review_in_days=next_review_in_days,
+        session_id=session_id,
     )
     if outcome is None:
         canonical_quest_id = _resolve_canonical_quest_id(quest_id)
@@ -196,6 +198,7 @@ async def reschedule_review(
     quest_id: str,
     next_review_in_days: int,
     user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Move a quest's next review date without recording a review.
@@ -213,22 +216,41 @@ async def reschedule_review(
 
     quest_id = _resolve_canonical_quest_id(quest_id)
 
-    completion = await db.get_quest_completion(user_id, quest_id)
-    if not completion:
-        return ToolResult(
-            success=False,
-            error=f"Quest '{quest_id}' not found in completions",
+    async with db.transaction():
+        completion = await db.get_quest_completion(user_id, quest_id)
+        if not completion:
+            return ToolResult(
+                success=False,
+                error=f"Quest '{quest_id}' not found in completions",
+            )
+
+        today = datetime.now().date()
+        anchor = (completion.last_reviewed or completion.completed_at).date()
+        completion.next_review_in = anchor_relative_interval(
+            next_review_in_days, anchor=anchor, today=today
         )
 
-    today = datetime.now().date()
-    anchor = (completion.last_reviewed or completion.completed_at).date()
-    completion.next_review_in = anchor_relative_interval(
-        next_review_in_days, anchor=anchor, today=today
-    )
+        next_review_date = today + timedelta(days=next_review_in_days)
+        if session_id:
+            from ..services.practice import current
 
-    await db.upsert_quest_completion(completion)
-
-    next_review_date = today + timedelta(days=next_review_in_days)
+            session = await db.get_session(session_id)
+            if not session or session.user_id != user_id:
+                return ToolResult(success=False, error="Session unavailable")
+            if session.metadata.get("review_queue"):
+                item = current(session)
+                if (
+                    not item
+                    or item["quest_id"] != quest_id
+                    or session.metadata.get("warmup_state") == "paused"
+                    or session.metadata.get("mock_started_at")
+                ):
+                    return ToolResult(success=False, error="Review unavailable")
+                item["next_review_date"] = next_review_date.isoformat()
+                await db.update_session_metadata(
+                    session_id, {"review_queue": session.metadata["review_queue"]}
+                )
+        await db.upsert_quest_completion(completion)
 
     return ToolResult(
         success=True,

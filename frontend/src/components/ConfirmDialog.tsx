@@ -105,7 +105,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             className="px-4 py-1.5 rounded-lg text-[0.82rem] font-medium cursor-pointer"
             style={{
-              backgroundColor: "var(--accent)",
+              backgroundColor: "var(--action)",
               color: "var(--accent-text)",
             }}
           >

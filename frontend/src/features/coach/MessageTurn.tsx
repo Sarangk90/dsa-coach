@@ -1,10 +1,12 @@
-import { isValidElement, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { createContext, useContext, isValidElement, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ChevronRight, Wrench } from "lucide-react";
+import { ChevronRight, Wrench, SquareCode } from "lucide-react";
 import { MessageVisualization, type QnaSubmissionMeta } from "./MessageVisualizations";
 
 interface MessageTurnProps {
+  onEditCode?: (code: string) => void;
+  cardPrefix?: string;
   role: "user" | "assistant";
   content: string;
   thinking?: string | null;
@@ -14,17 +16,100 @@ interface MessageTurnProps {
   answeredQna?: Record<string, string>;
 }
 
+const MarkdownContext = createContext<
+  Pick<
+    MessageTurnProps,
+    "cardPrefix" | "isStreaming" | "content" | "onQnaAnswer" | "answeredQna"
+  > & { editButton: (code: string) => React.ReactNode }
+>({ content: "", editButton: () => null });
+const markdownComponents: Components = {
+  code: function Code({ className, children, ...props }) {
+    const { content, cardPrefix, isStreaming, onQnaAnswer, answeredQna } =
+      useContext(MarkdownContext);
+    const language = className?.replace("language-", "");
+    if (language === "mermaid" || language === "dsviz" || language === "qna") {
+      return (
+        <div data-coach-visualization="true">
+          <MessageVisualization
+            cardKey={cardPrefix + "." + props.node?.position?.start.offset}
+            language={language}
+            source={String(children).replace(/\n$/, "")}
+            isStreaming={
+              isStreaming &&
+              (language === "qna" ||
+                !/\n\s*(?:\x60{3,}|~{3,})\s*$/.test(
+                  content.slice(
+                    props.node?.position?.start.offset,
+                    props.node?.position?.end.offset
+                  )
+                ))
+            }
+            onQnaAnswer={onQnaAnswer}
+            answeredQna={answeredQna}
+          />
+        </div>
+      );
+    }
+    return (
+      <code className={className} {...props}>
+        {children}
+      </code>
+    );
+  },
+  pre: function Pre({ children, node }) {
+    const { editButton } = useContext(MarkdownContext);
+    const block = node?.children[0];
+    if (block?.type === "element" && block.tagName === "code") {
+      const lang = String(block.properties.className || "")
+        .replace("language-", "")
+        .toLowerCase();
+      if (["qna", "mermaid", "dsviz"].includes(lang)) return <div>{children}</div>;
+      const snippet = block.children.map((n) => (n.type === "text" ? n.value : "")).join("");
+      if (
+        ["python", "python3", "py"].includes(lang) ||
+        (!lang && /^(def |class |import |from |print\(|for |while |[a-z_]\w*\s*=)/m.test(snippet))
+      ) {
+        return (
+          <section className="studio-python">
+            <header>
+              <span>Python</span>
+              {editButton(snippet)}
+            </header>
+            <pre>{children}</pre>
+          </section>
+        );
+      }
+    }
+    if (
+      isValidElement<{ "data-coach-visualization"?: string }>(children) &&
+      children.props["data-coach-visualization"]
+    ) {
+      return children;
+    }
+    return <pre>{children}</pre>;
+  },
+};
+
 export function MessageTurn({
+  onEditCode,
   role,
   content,
   thinking,
   toolsUsed,
   isStreaming = false,
   onQnaAnswer,
+  cardPrefix,
   answeredQna,
 }: MessageTurnProps) {
   const [showThought, setShowThought] = useState(false);
 
+  const editButton = (code: string) =>
+    onEditCode && !isStreaming && code.trim() ? (
+      <button type="button" className="studio-edit-code" onClick={() => onEditCode(code)}>
+        <SquareCode size={15} aria-hidden />
+        Open in editor
+      </button>
+    ) : null;
   if (role === "user") {
     return (
       <div className="flex justify-end">
@@ -37,6 +122,11 @@ export function MessageTurn({
           }}
         >
           {content}
+          {/^(def |class |import |from |print\()/m.test(content.trim()) &&
+            !content.includes("```") && <div>{editButton(content)}</div>}
+          {Array.from(content.matchAll(/```(?:python3?|py)?[ \t]*\n([\s\S]*?)```/gi), (m, i) => (
+            <div key={i}>{editButton(m[1])}</div>
+          ))}
         </div>
       </div>
     );
@@ -55,14 +145,10 @@ export function MessageTurn({
             style={{ color: "var(--text-muted)" }}
           >
             <ChevronRight
-              className={`w-3.5 h-3.5 transition-transform ${
-                showThought ? "rotate-90" : ""
-              }`}
+              className={`w-3.5 h-3.5 transition-transform ${showThought ? "rotate-90" : ""}`}
               aria-hidden="true"
             />
-            <span>
-              {isStreaming && !content ? "Thinking…" : "Thought · reasoning"}
-            </span>
+            <span>{isStreaming && !content ? "Thinking…" : "Thought · reasoning"}</span>
           </button>
           {showThought && (
             <div
@@ -101,43 +187,13 @@ export function MessageTurn({
       {/* Main coach prose */}
       {content ? (
         <div className="coach-prose">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              code({ className, children, ...props }) {
-                const language = className?.replace("language-", "");
-                if (language === "mermaid" || language === "dsviz" || language === "qna") {
-                  return (
-                    <div data-coach-visualization="true">
-                      <MessageVisualization
-                        language={language}
-                        source={String(children).replace(/\n$/, "")}
-                        isStreaming={isStreaming}
-                        onQnaAnswer={onQnaAnswer}
-                        answeredQna={answeredQna}
-                      />
-                    </div>
-                  );
-                }
-                return (
-                  <code className={className} {...props}>
-                    {children}
-                  </code>
-                );
-              },
-              pre({ children }) {
-                if (
-                  isValidElement<{ "data-coach-visualization"?: string }>(children) &&
-                  children.props["data-coach-visualization"]
-                ) {
-                  return children;
-                }
-                return <pre>{children}</pre>;
-              },
-            }}
+          <MarkdownContext.Provider
+            value={{ content, cardPrefix, isStreaming, onQnaAnswer, answeredQna, editButton }}
           >
-            {content}
-          </ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+              {content}
+            </ReactMarkdown>
+          </MarkdownContext.Provider>
         </div>
       ) : isStreaming ? (
         <div
