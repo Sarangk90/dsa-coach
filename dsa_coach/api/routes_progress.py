@@ -200,11 +200,20 @@ async def record_pattern_drill_result(
     async def write() -> dict:
         if payload.session_id:
             session = await st.db.get_session(payload.session_id)
-            if not session or session.metadata.get("mock_started_at"):
+            if (
+                not session
+                or session.user_id != st.user_id
+                or session.session_type == "mock"
+                or session.metadata.get("mock_started_at")
+            ):
                 raise AttemptConflictError("Recognition is unavailable")
             item = current(session)
-            if item and (
-                session.metadata.get("warmup_state") != "active"
+            if session.metadata.get("review_queue") and (
+                not item
+                or payload.quest_id != item["key"]
+                or item.get("recognized")
+                or item.get("revealed")
+                or session.metadata.get("warmup_state") != "active"
                 or item.get("activity") == "relearning"
                 or item["status"] != "pending"
             ):
@@ -225,6 +234,8 @@ async def record_pattern_drill_result(
             "peak_stability_days": stat.peak_stability_days,
         }
 
-    return await once(
-        st.db, st.user_id, "drill", idempotency_key, payload.model_dump(), write
-    )
+    # Keep validation and both writes atomic even without an idempotency key.
+    async with st.db.transaction():
+        return await once(
+            st.db, st.user_id, "drill", idempotency_key, payload.model_dump(), write
+        )

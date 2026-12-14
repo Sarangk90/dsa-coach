@@ -570,3 +570,53 @@ test("a prediction survives expansion and earlier examples stay inspectable", as
     await expect(example.getByText("Found a pair")).toBeVisible();
   }
 });
+
+test("a quiz that expired in another tab cannot send an answer or overwrite the draft", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const id = await page.evaluate(async () => {
+    const { csrf_token } = await (await fetch("/api/bootstrap")).json();
+    return (
+      await (
+        await fetch("/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Coach-Token": csrf_token },
+          body: JSON.stringify({
+            mode: "reviewing",
+            quest_id: "arrays_hashing_two_sum",
+            blind_mode: true,
+          }),
+        })
+      ).json()
+    ).id;
+  });
+  await page.goto("/?view=coach&session=" + id);
+
+  const composer = page.getByLabel("Message DSA Coach");
+  await composer.fill("Quiz me");
+  await composer.press("Enter");
+  const choice = page
+    .getByTestId("inline-qna-card")
+    .getByRole("button", { name: /Sliding Window/ });
+  await expect(choice).toBeEnabled();
+  await composer.fill("My draft");
+  await page.evaluate(async (id) => {
+    const { csrf_token } = await (await fetch("/api/bootstrap")).json();
+    const response = await fetch("/api/sessions/" + id + "/warmup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Coach-Token": csrf_token },
+      body: JSON.stringify({ action: "skip" }),
+    });
+    if (!response.ok) throw Error("Could not skip");
+  }, id);
+  const submitted: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/chat")) submitted.push(r.url());
+  });
+  await choice.click();
+  await expect(page.getByText(/This check has expired/)).toBeVisible();
+  await expect(composer).toHaveValue("My draft");
+  await expect(page.getByText(/Retry score/)).toHaveCount(0);
+  expect(submitted).toHaveLength(0);
+});

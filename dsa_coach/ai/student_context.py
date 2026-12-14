@@ -325,6 +325,8 @@ def _compute_interview_mode(
 
     days_left = (target - (today or date.today())).days
 
+    if days_left < 0:
+        return "INTERVIEW MODE: saved date has passed → DEEP LEARNING until a new date is set."
     if days_left > 56:
         return (
             "INTERVIEW MODE: >8 weeks out \u2192 DEEP LEARNING (full Ladder Method, "

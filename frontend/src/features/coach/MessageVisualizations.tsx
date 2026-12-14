@@ -139,7 +139,7 @@ function InlineQnaCard({
   }
 
   const submitChoice = (choice: string, custom = false) => {
-    if (selected !== null || locked.current) return;
+    if (!onAnswer || selected !== null || locked.current) return;
     locked.current = true;
     try {
       if (cardKey) sessionStorage.setItem(cardKey, choice);
@@ -215,7 +215,7 @@ function InlineQnaCard({
             <button
               key={`${opt}-${idx}`}
               type="button"
-              disabled={selected !== null}
+              disabled={!onAnswer || selected !== null}
               onClick={() => submitChoice(opt)}
               className="px-3 py-2 rounded-lg border text-left text-[0.83rem] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-default"
               style={{ borderColor, backgroundColor, color: "var(--text-primary)" }}
@@ -232,7 +232,7 @@ function InlineQnaCard({
         })}
       </div>
 
-      {spec.allow_custom && selected === null && (
+      {onAnswer && spec.allow_custom && selected === null && (
         <form
           onSubmit={(e) => {
             e.preventDefault();

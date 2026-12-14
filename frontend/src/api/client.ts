@@ -21,6 +21,8 @@ import type {
 let csrfToken: string | null = null;
 let bootstrapPromise: Promise<BootstrapResponse> | null = null;
 
+export class AttemptConflictError extends Error {}
+
 export class ConflictError extends Error {
   etag: string;
   content: string;
@@ -79,6 +81,7 @@ async function apiFetch<T>(
   if (res.status === 409) {
     const body = await res.json().catch(() => ({}));
     const detail = body?.detail ?? body;
+    if (body?.code === "attempt_conflict") throw new AttemptConflictError(detail);
     if (!detail?.etag)
       throw new Error(typeof detail === "string" ? detail : "Attempt changed. Reload to continue.");
     throw new ConflictError(

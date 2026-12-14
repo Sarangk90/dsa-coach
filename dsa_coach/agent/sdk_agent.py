@@ -480,8 +480,9 @@ class SDKCoachAgent:
         # Increment message count
         self.workflow.increment_message_count()
 
-        # Record user message
-        await self.session.add_user_message(user_message)
+        self._latest_user_message = user_message
+        turn_id = str(uuid.uuid4())
+        await self.session.add_user_message(user_message, turn_id=turn_id)
 
         # Build messages for LLM (handles thinking block formatting)
         messages = self.session.get_messages_for_llm()
@@ -531,8 +532,9 @@ class SDKCoachAgent:
 
             # Execute tool calls with workflow hooks
             tool_results, tool_errors = await self._execute_tool_calls_with_hooks(
-                response.tool_calls
+                response.tool_calls, turn_id=turn_id
             )
+            await self._refresh_student_context()
             tool_calls_made.extend(
                 [{"name": tc.name, "args": tc.arguments} for tc in response.tool_calls]
             )
@@ -598,15 +600,12 @@ class SDKCoachAgent:
         if response.content:
             await self.session.add_assistant_message(
                 response.content,
+                turn_id=turn_id,
                 thinking=None if self._relearning() else response.thinking,
                 thinking_signature=None
                 if self._relearning()
                 else response.thinking_signature,
             )
-
-        # Refresh student context after tool calls
-        if tool_calls_made:
-            await self._refresh_student_context()
 
         content = response.content
         if not content and tool_calls_made:
@@ -667,6 +666,7 @@ class SDKCoachAgent:
         # the Coach's instant opening as Turn 0 so the LLM sees what it offered.
         if (
             current_session is not None
+            and not current_session.metadata.get("review_queue")
             and not self.session.get_messages_for_llm()
             and isinstance((current_session.metadata or {}).get("opening_message"), str)
             and current_session.metadata["opening_message"].strip()

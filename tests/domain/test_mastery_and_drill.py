@@ -52,6 +52,7 @@ def _ev(
     success: bool = True,
     hints_used: int = 0,
     assistance_tracked: bool = True,
+    was_blind: bool | None = None,
     days_ago: int = 0,
 ) -> PracticeEvent:
     return PracticeEvent(
@@ -64,6 +65,7 @@ def _ev(
         success=success,
         hints_used=hints_used,
         assistance_tracked=assistance_tracked,
+        was_blind=was_blind,
     )
 
 
@@ -80,13 +82,14 @@ def test_problem_mastery_distinguishes_cold_verified_from_interview_proof():
     c2 = _comp("q2", days_ago=1, next_review_in=14, review_count=3)
     ev2 = [
         _ev("q2", event_type="solve", days_ago=10),
-        _ev("q2", event_type="review", days_ago=1, hints_used=0, success=True),
+        _ev("q2", event_type="review", days_ago=1, was_blind=True),
     ]
     assert classify_problem_mastery(c2, ev2, today) == "interview_proof"
 
-    # If that same problem goes overdue, it steps down from interview_proof to cold_verified (honest decay).
-    c2_overdue = _comp("q2", days_ago=20, next_review_in=14, review_count=3)
-    assert classify_problem_mastery(c2_overdue, ev2, today) == "cold_verified"
+    # A real delayed recall fades with memory, independent of the next due date.
+    assert (
+        classify_problem_mastery(c2, ev2, today + timedelta(days=20)) == "cold_verified"
+    )
 
     # Pre-v8 legacy completion stays honest "legacy".
     c3 = _comp("q3", days_ago=5, next_review_in=7)
@@ -187,3 +190,37 @@ async def test_dashboard_and_roadmaps_expose_4d_mastery_and_readiness(tmp_path: 
             "recognition",
             "concepts",
         }
+
+
+@pytest.mark.parametrize("interval", [0, 1, 7, 30])
+def test_scheduling_cannot_promote_an_attempt(interval):
+    c = _comp("q", days_ago=1, next_review_in=interval)
+    first = _ev("q", days_ago=8)
+    last = _ev("q", event_type="review", was_blind=True, days_ago=1)
+    assert classify_problem_mastery(c, [first, last]) == "interview_proof"
+    for history in (
+        [last],
+        [first, _ev("q", days_ago=7), last],
+        [first, last.model_copy(update={"was_blind": False})],
+        [first, last.model_copy(update={"was_blind": None})],
+        [first, last.model_copy(update={"hints_used": 1})],
+        [first, last, _ev("q", event_type="review", success=False)],
+    ):
+        assert classify_problem_mastery(c, history) != "interview_proof"
+
+
+@pytest.mark.parametrize("overdue", [0, 1])
+def test_pattern_tier_uses_memory_freshness_when_available(overdue):
+    def tier(retrievability):
+        return compute_pattern_mastery(
+            total_problems=3,
+            problem_states=["interview_proof", "interview_proof", "cold_verified"],
+            overdue_count=overdue,
+            concepts_understood=1,
+            concepts_total=1,
+            recurring_mistakes=0,
+            avg_retrievability=retrievability,
+        ).tier
+
+    assert tier(0.9) == "interview_proof"
+    assert tier(0.8) == "strong"

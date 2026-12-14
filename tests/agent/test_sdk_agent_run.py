@@ -31,7 +31,7 @@ class FakeSession:
         self.tool_calls: list[tuple[str, dict]] = []
         self.tool_results: list[tuple[str, str, bool]] = []
 
-    async def add_user_message(self, content: str):
+    async def add_user_message(self, content: str, turn_id=None):
         self.user_messages.append(content)
         self.history.append({"role": "user", "content": content})
         return SimpleNamespace(content=content)
@@ -44,6 +44,7 @@ class FakeSession:
         content: str,
         thinking: str | None = None,
         thinking_signature: str | None = None,
+        turn_id=None,
     ):
         self.assistant_messages.append(
             {
@@ -151,7 +152,7 @@ async def test_run_tool_loop_uses_fallback_message_when_final_content_empty(
     async def fake_refresh_context():
         refreshed["count"] += 1
 
-    async def fake_execute(_tool_calls):
+    async def fake_execute(_tool_calls, *, turn_id=None):
         return [ai_client.ToolResult(tool_use_id="tc1", content='{"ok": true}')], []
 
     monkeypatch.setattr(ai_client, "get_ai_response_with_tools", seq_llm)
@@ -192,7 +193,7 @@ async def test_run_returns_processing_error_when_followup_llm_call_fails(monkeyp
             return first
         raise RuntimeError("followup failure")
 
-    async def fake_execute(_tool_calls):
+    async def fake_execute(_tool_calls, *, turn_id=None):
         return [ai_client.ToolResult(tool_use_id="tc1", content="[]")], []
 
     monkeypatch.setattr(ai_client, "get_ai_response_with_tools", llm_then_fail)

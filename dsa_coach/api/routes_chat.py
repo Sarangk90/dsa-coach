@@ -521,6 +521,8 @@ async def stream_chat_turn(
                     await practice_activity(
                         st.db, s.id, item["key"], "relearn", turn_id
                     )
+                    # The agent resumed while this item was still blind.
+                    await agent.refresh_student_context()
             if payload.assistance and not s.metadata.get("mock_started_at"):
                 await mark_help(st.db, session_id)
             if (

@@ -18,7 +18,7 @@ from datetime import date
 from typing import Literal
 
 from ..storage.models import PracticeEvent, QuestCompletion
-from .readiness import classify_review_urgency, review_due_date
+from .memory_decay import classify_memory_state, completion_retrievability
 
 ProblemMasteryState = Literal[
     "not_started", "assisted", "legacy", "cold_verified", "interview_proof"
@@ -62,25 +62,24 @@ def classify_problem_mastery(
         return "not_started"
 
     ref_today = today or date.today()
-    due = review_due_date(
-        completion.completed_at, completion.last_reviewed, completion.next_review_in
-    )
-    urgency = classify_review_urgency(due, ref_today)
-
+    # Events for this quest arrive oldest first. A snooze changes the next
+    # due date, never the gap the learner actually recalled across.
     tracked = [e for e in events if e.assistance_tracked]
-    clean_tracked_reviews = [
-        e
-        for e in tracked
-        if e.event_type == "review" and e.success and e.hints_used == 0
-    ]
     has_clean_tracked_attempt = any(e.success and e.hints_used == 0 for e in tracked)
-
-    if (
-        clean_tracked_reviews
-        and completion.next_review_in >= INTERVIEW_PROOF_MIN_INTERVAL_DAYS
-        and urgency != "overdue"
-    ):
-        return "interview_proof"
+    if len(events) >= 2:
+        previous, latest = events[-2:]
+        elapsed = (latest.event_date.date() - previous.event_date.date()).days
+        if (
+            latest.event_type == "review"
+            and latest.assistance_tracked
+            and latest.was_blind is True
+            and latest.success
+            and latest.hints_used == 0
+            and elapsed >= INTERVIEW_PROOF_MIN_INTERVAL_DAYS
+            and classify_memory_state(completion_retrievability(completion, ref_today))
+            == "fresh"
+        ):
+            return "interview_proof"
 
     if has_clean_tracked_attempt:
         return "cold_verified"
@@ -166,7 +165,12 @@ def compute_pattern_mastery(
     overall = max(0, min(100, coverage + retention + recognition + concepts))
 
     min_proof_needed = min(2, denom)
-    if overall >= 80 and proof_count >= min_proof_needed and overdue_count == 0:
+    fresh = (
+        classify_memory_state(avg_retrievability) == "fresh"
+        if avg_retrievability is not None
+        else overdue_count == 0
+    )
+    if overall >= 80 and proof_count >= min_proof_needed and fresh:
         tier: PatternMasteryTier = "interview_proof"
     elif overall >= 65:
         tier = "strong"

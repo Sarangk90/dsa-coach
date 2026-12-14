@@ -422,7 +422,7 @@ export function CoachView({
                 {/* Persisted conversation turns */}
                 {!lab &&
                   visibleMessages.map((msg, index) => {
-                    const past = !!current && !!msg.attempt_key && msg.attempt_key !== current.key;
+                    const past = !!current && msg.attempt_key !== current.key;
                     const allowed = msg.visual_allowed ?? !restricted;
                     const lesson =
                       msg.role === "assistant" && msg.turn_id

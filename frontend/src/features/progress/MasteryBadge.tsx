@@ -1,14 +1,12 @@
 import type { MasteryState } from "../../api/types";
 
-const CONFIG: Record<
-  MasteryState,
-  { label: string; bg: string; color: string; title: string }
-> = {
+const CONFIG: Record<MasteryState, { label: string; bg: string; color: string; title: string }> = {
   interview_proof: {
     label: "Interview-Proof",
     bg: "var(--accent-soft)",
     color: "var(--accent)",
-    title: "Passed clean cold spaced recall (>=7d interval) with 0 overdue reviews",
+    title:
+      "Fresh after an unaided blind review at least 7 days after the previous recorded practice",
   },
   cold_verified: {
     label: "Cold Verified",
@@ -46,9 +44,7 @@ export function MasteryBadge({ state }: { state: MasteryState }) {
         backgroundColor: cfg.bg,
         color: cfg.color,
         border:
-          state === "not_started"
-            ? "1px solid var(--border-hairline)"
-            : "1px solid transparent",
+          state === "not_started" ? "1px solid var(--border-hairline)" : "1px solid transparent",
       }}
     >
       {cfg.label}

@@ -6,6 +6,7 @@ Handles session persistence, message history, and resumption.
 from __future__ import annotations
 
 from ..ai.client import THINKING_BUDGET
+from ..services.practice import current
 from ..storage.db import Database
 from ..storage.models import Message, Session
 
@@ -107,8 +108,32 @@ class SessionManager:
         if not self._current_session:
             raise RuntimeError("No active session. Call start_or_resume first.")
 
+        # HTTP turns are already bound by snapshot(). Direct SDK calls also
+        # need durable attempt identity to survive reload and question changes.
+        session = self._current_session
+        if (
+            turn_id
+            and not session.metadata.get("mock_started_at")
+            and (item := current(session))
+        ):
+            turns = session.metadata.get("practice_turns", {})
+            if turn_id not in turns:
+                updated = await self.db.update_session_metadata(
+                    session.id,
+                    {
+                        "practice_turns": {
+                            **turns,
+                            turn_id: {"key": item["key"], "allowed": False},
+                        }
+                    },
+                )
+                if updated is not None:
+                    session.metadata = updated.metadata
+            elif turns[turn_id].get("key") != item["key"]:
+                raise ValueError("This turn belongs to a different attempt.")
+
         message = await self.db.add_message(
-            session_id=self._current_session.id,
+            session_id=session.id,
             role="user",
             content=content,
             turn_id=turn_id,
@@ -260,24 +285,44 @@ class SessionManager:
           formatting them as text and coalescing adjacent ``user`` messages so
           strict alternating-role providers never reject resumed sessions.
         """
+        # Filter before pairing tools. The display transcript stays session-wide.
+        session = self._current_session
+        protected = bool(
+            session
+            and session.metadata.get("review_queue")
+            and not session.metadata.get("mock_started_at")
+        )
+        history = self._messages
+        if protected and session:
+            item = current(session)
+            if not item:
+                return []
+            turns = session.metadata.get("practice_turns", {})
+            history = [
+                m
+                for m in history
+                if m.get("turn_id")
+                and turns.get(m["turn_id"], {}).get("key") == item["key"]
+            ]
+
         # Collect tool_use_ids that have BOTH a tool_call and a tool_result.
         call_ids = {
             m.get("tool_use_id")
-            for m in self._messages
+            for m in history
             if m.get("role") == "tool_call" and m.get("tool_use_id")
         }
         result_ids = {
             m.get("tool_use_id")
-            for m in self._messages
+            for m in history
             if m.get("role") == "tool_result" and m.get("tool_use_id")
         }
         paired_ids = call_ids & result_ids
 
         raw: list[dict] = []
         i = 0
-        n = len(self._messages)
+        n = len(history)
         while i < n:
-            m = self._messages[i]
+            m = history[i]
             role = m.get("role")
 
             if role == "user":
@@ -309,10 +354,10 @@ class SessionManager:
                 blocks = []
                 while (
                     i < n
-                    and self._messages[i].get("role") == "tool_call"
-                    and self._messages[i].get("tool_use_id") in paired_ids
+                    and history[i].get("role") == "tool_call"
+                    and history[i].get("tool_use_id") in paired_ids
                 ):
-                    tc = self._messages[i]
+                    tc = history[i]
                     blocks.append(
                         {
                             "type": "tool_use",
@@ -328,10 +373,10 @@ class SessionManager:
                 blocks = []
                 while (
                     i < n
-                    and self._messages[i].get("role") == "tool_result"
-                    and self._messages[i].get("tool_use_id") in paired_ids
+                    and history[i].get("role") == "tool_result"
+                    and history[i].get("tool_use_id") in paired_ids
                 ):
-                    tr = self._messages[i]
+                    tr = history[i]
                     blocks.append(
                         {
                             "type": "tool_result",
@@ -341,7 +386,7 @@ class SessionManager:
                     )
                     i += 1
                 raw.append({"role": "user", "content": blocks})
-            elif role == "tool_result":
+            elif role == "tool_result" and not protected:
                 # Legacy tool result without paired tool_use_id.
                 tool_name = m.get("tool_name") or "tool"
                 tool_content = m.get("content", "")

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, streamChatTurn } from "./api/client";
+import { api, AttemptConflictError, streamChatTurn } from "./api/client";
 import type {
   BriefingResponse,
   ChatMessage,
@@ -252,7 +252,8 @@ export function App() {
           .at(-1);
         const latest =
           lastMessage?.turn_id &&
-          (!lastMessage.attempt_key || lastMessage.attempt_key === res.session.current_quest)
+          (!res.session.metadata.review_queue ||
+            lastMessage.attempt_key === res.session.current_quest)
             ? history[lastMessage.turn_id]?.at(-1)
             : undefined;
         setTurnTraces(history);
@@ -631,6 +632,12 @@ export function App() {
     abortRef.current?.abort();
   };
 
+  const attemptRef = useRef(activeSession?.current_quest);
+  useEffect(() => {
+    attemptRef.current = activeSession?.current_quest;
+    setFailedScore(null);
+  }, [activeSession?.id, activeSession?.current_quest]);
+
   const handleQnaAnswer = (answer: string, meta?: QnaSubmissionMeta) => {
     if (
       meta?.patternId &&
@@ -648,15 +655,29 @@ export function App() {
         session_id: activeSession?.id,
       };
       const key = meta.key || crypto.randomUUID();
-      const save = () =>
-        void api
-          .recordPatternDrill(payload, key)
-          .then(() => {
-            invalidateProgress();
-            setFailedScore(null);
-          })
-          .catch(() => setFailedScore(() => save));
-      save();
+      // A queued answer may itself close the review. Save recognition first
+      // so a late response cannot credit the next attempt or double count it.
+      const queued = !!activeSession?.metadata.review_queue;
+      const stillCurrent = () =>
+        activeSessionIdRef.current === payload.session_id &&
+        attemptRef.current === payload.quest_id;
+      const save = async () => {
+        if (!stillCurrent()) return;
+        setFailedScore(null);
+        try {
+          await api.recordPatternDrill(payload, key);
+        } catch (err) {
+          if (!stillCurrent()) return;
+          if (err instanceof AttemptConflictError) {
+            notify("This check has expired. Reload to see the current question.", "info");
+          } else setFailedScore(() => save);
+          return;
+        }
+        invalidateProgress();
+        if (queued && stillCurrent()) void sendMessage(answer);
+      };
+      void save();
+      if (queued) return;
     }
     void sendMessage(answer, undefined, { preference: meta?.preference });
   };
@@ -1040,8 +1061,8 @@ export function App() {
             streamingThinking={streamingThinking}
             streamingTools={streamingTools}
             onSendMessage={(text) =>
-              /^(please )?(start (a )?|let.s (do|start) (a )?)?(blind )?(mock interview|mock me|interview me)/i.test(
-                text
+              /^(please )?(start (a )?|let.s (do|start) (a )?)?(blind )?(mock interview( me)?|mock me|interview me)( (right )?now)?(,? please)?[.!?]*$/i.test(
+                text.trim()
               )
                 ? void handleStartMock()
                 : void sendMessage(text)

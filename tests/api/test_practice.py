@@ -119,6 +119,7 @@ async def test_rollback_and_retry(studio, monkeypatch):
                 next_review_in_days=None,
             )
     assert not await db.get_practice_events("default")
+    assert not await db.get_pattern_recognition_stats("default")
     assert (
         await c.post(
             "progress/review", json={"quest_id": s["current_quest"], "session_id": sid}
@@ -219,10 +220,12 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     path = "sessions/" + sid
     calls = []
     prompts = []
+    histories = []
     configs = []
 
     async def stream(**kwargs):
         prompts.append(str(kwargs["system_prompt"]))
+        histories.append(str(kwargs["messages"]))
         configs.append(kwargs["config"])
         tools = {t["name"] for t in kwargs["tools"]}
         calls.append(tools)
@@ -269,6 +272,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     assert 'skill name="relearning"' in prompts[1]
     assert 'skill name="guided_practice"' not in prompts[1]
     assert "Teach visually." not in prompts[1]
+    assert "BLIND MODE ACTIVE" not in prompts[1]
     assert calls[1].isdisjoint({"get_hint", "review_code", "record_learning"})
     from dsa_coach.ai.client import teaching_config
 
@@ -297,6 +301,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     assert "event: error" not in choice.text
     assert (await c.get(path)).json()["metadata"]["review_queue"][0] == lesson
     assert not await db.get_practice_events("default")
+    assert not await db.get_pattern_recognition_stats("default")
     assert (
         await c.post(
             "progress/review",
@@ -308,6 +313,16 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     blind = await c.post(
         path + "/chat", json={"message": "I want a small hint", "turn_id": "blind"}
     )
+    assert "secret-diagram" in histories[3] and "My visual" in histories[3]
+    assert "I want a small hint" in histories[-1]
+    for marker in (
+        "secret-diagram",
+        "My visual",
+        "Build it from scratch",
+        "start_relearning",
+    ):
+        assert marker not in histories[-1]
+    assert "BLIND MODE ACTIVE" in prompts[-1]
     assert "secret-diagram" not in blind.text
     assert 'skill name="relearning"' not in prompts[-1]
     assert configs[-1] == configs[0]
@@ -327,6 +342,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
 @pytest.mark.parametrize(
     "command,miss",
     [
+        ("Teach me this again.", False),
         ("Can you teach me this again ?", False),
         ("Mark this as a miss and teach me again", True),
     ],
@@ -337,6 +353,8 @@ async def test_relearning_grade_and_pause(studio, monkeypatch, command, miss):
     c, db = studio
 
     async def stream(**kwargs):
+        assert "BLIND MODE ACTIVE" not in str(kwargs["system_prompt"])
+        assert 'skill name="relearning"' in str(kwargs["system_prompt"])
         yield StreamChunk(type="text_delta", text="Small example")
         yield StreamChunk(
             type="response_complete", response=LLMResponse(content="Small example")
@@ -523,3 +541,105 @@ async def test_explicit_reschedule_in_finished_lesson_preserves_miss(
     assert (
         item["status"] == "miss" and len(await db.get_practice_events("default")) == 1
     )
+
+
+@pytest.mark.asyncio
+async def test_queued_drill_is_bound_to_original_attempt(studio):
+    c, db = studio
+    session = (
+        await c.post("sessions", json={"mode": "reviewing", "launch": "full"})
+    ).json()
+    path = "sessions/" + session["id"]
+    key = session["current_quest"]
+    payload = {
+        "pattern_id": "arrays_hashing",
+        "correct": True,
+        "session_id": session["id"],
+        "quest_id": key,
+    }
+
+    async def score(receipt, **overrides):
+        return await c.post(
+            "drill/record",
+            json={**payload, **overrides},
+            headers={"Idempotency-Key": receipt},
+        )
+
+    original = await score("first")
+    assert original.status_code == 200
+    assert (await score("second")).status_code == 409
+    next_item = (
+        await c.post(path + "/warmup", json={"key": key, "action": "skip"})
+    ).json()
+    assert next_item["current_quest"] != key
+    assert (await score("first")).json() == original.json()
+    assert (await score("first", correct=False)).status_code == 409
+    assert (await score("late")).status_code == 409
+    assert (await score("missing", quest_id=None)).status_code == 409
+    assert (await c.get(path)).json()["metadata"]["review_queue"] == next_item[
+        "metadata"
+    ]["review_queue"]
+    assert (await db.get_pattern_recognition_stats("default"))[
+        "arrays_hashing"
+    ].attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_direct_sdk_replays_only_the_current_attempt_after_resume(
+    studio, monkeypatch
+):
+    from dsa_coach.agent.sdk_agent import SDKCoachAgent
+    from dsa_coach.ai.client import LLMResponse
+
+    c, db = studio
+    sid = (
+        await c.post("sessions", json={"mode": "reviewing", "launch": "full"})
+    ).json()["id"]
+    await db.add_message(sid, "assistant", "unmapped lesson")
+    history = []
+
+    async def respond(**kwargs):
+        history.append(str(kwargs["messages"]))
+        return LLMResponse(content="first explanation")
+
+    monkeypatch.setattr("dsa_coach.ai.client.get_ai_response_with_tools", respond)
+    agent = SDKCoachAgent(db)
+    await agent.resume_session(sid)
+    await agent.run("first question")
+    await agent.resume_session(sid)
+    await agent.run("follow up")
+    assert "first question" in history[1] and "first explanation" in history[1]
+    assert "unmapped lesson" not in history[1]
+    assert (await c.post(f"sessions/{sid}/warmup", json={"action": "skip"})).is_success
+    await agent.resume_session(sid)
+    await agent.run("second question")
+    assert "second question" in history[2] and "first" not in history[2]
+    assert "first explanation" in str(agent.session.messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drill_first", [True, False])
+async def test_review_and_drill_share_one_recognition_result(studio, drill_first):
+    c, db = studio
+    session = (
+        await c.post(
+            "sessions",
+            json={
+                "mode": "reviewing",
+                "quest_id": "arrays_hashing_two_sum",
+                "blind_mode": True,
+            },
+        )
+    ).json()
+    attempt = {"quest_id": session["current_quest"], "session_id": session["id"]}
+    drill = {**attempt, "pattern_id": "arrays_hashing", "correct": True}
+    if drill_first:
+        assert (await c.post("drill/record", json=drill)).is_success
+    assert (
+        await c.post("progress/review", json={**attempt, "success": True})
+    ).is_success
+    assert (await c.post("drill/record", json=drill)).status_code == 409
+    (event,) = await db.get_practice_events("default")
+    assert event.was_blind and event.recognition_recorded == drill_first
+    stats = await db.get_pattern_recognition_stats("default")
+    assert sum(s.attempts for s in stats.values()) == int(drill_first)

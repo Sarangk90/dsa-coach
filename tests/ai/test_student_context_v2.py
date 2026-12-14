@@ -119,7 +119,8 @@ def test_interview_mode_bands_match_original_timeline_boundaries():
         (2, "CONFIDENCE"),
         (1, "NO NEW PROBLEMS"),
         (0, "NO NEW PROBLEMS"),
-        (-3, "NO NEW PROBLEMS"),
+        (-1, "DEEP LEARNING"),
+        (-3, "DEEP LEARNING"),
     ]
     for days_left, expected in cases:
         target = today.fromordinal(today.toordinal() + days_left)

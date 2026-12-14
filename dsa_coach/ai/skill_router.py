@@ -9,6 +9,7 @@ Replaces the monolithic 575-line system prompt with:
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -42,29 +43,17 @@ def load_skill(name: str) -> str:
     return (SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8").strip()
 
 
-_QUICK_INTENT_MARKERS: tuple[str, ...] = (
-    "quick",
-    "fast",
-    "short",
-    "brief",
-    "5 min",
-    "10 min",
-    "15 min",
-    "5m",
-    "10m",
-    "15m",
-    "before standup",
-    "between meetings",
-    "sprint",
+_QUICK_REQUEST = re.compile(
+    r"\b(?:quick|fast|short|brief|sprint|before standup|between meetings|"
+    r"(?:5|10|15)[ -]?(?:m|min(?:ute)?s?))\b"
 )
-
-_MOCK_INTENT_MARKERS: tuple[str, ...] = (
-    "mock interview",
-    "mock me",
-    "simulate interview",
-    "45m mock",
-    "45-min mock",
-    "45 min mock",
+# Require an affirmative request. Mentioning an interview in a question,
+# quote or refusal must not switch the coach into interviewer mode.
+_MOCK_REQUEST = re.compile(
+    r"^(?:please[ ,]+)?(?:(?:can|could|would) you |let['’]s |i (?:want|need) )?"
+    r"(?:(?:start|do|run|try) )?(?:a )?(?:blind )?"
+    r"(?:mock interview(?: me)?|mock me|simulate (?:an )?interview|45[ -]?m(?:in)? mock)"
+    r"(?: (?:right )?now)?(?:,? please)?[.!?]*$"
 )
 
 
@@ -80,8 +69,8 @@ def select_skills(
     """Deterministically select the minimal set of active coaching skills for a turn."""
     selected: list[str] = []
     low_msg = (user_message or "").lower()
-    wants_mock = any(m in low_msg for m in _MOCK_INTENT_MARKERS)
-    wants_quick = any(m in low_msg for m in _QUICK_INTENT_MARKERS)
+    wants_mock = bool(_MOCK_REQUEST.match(low_msg.strip()))
+    wants_quick = bool(_QUICK_REQUEST.search(low_msg))
 
     if mode == SessionMode.SIMULATING:
         return ["mock_interview"]

@@ -171,3 +171,19 @@ def test_teaching_priority_and_request_scope():
         assert teaching_config(cfg).openai_reasoning_effort == effort
     cfg = LLMConfig(provider="anthropic", thinking_budget=0)
     assert teaching_config(cfg).thinking_budget == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Can I use quicksort?",
+        "What is the shortest path?",
+        "I am not ready for a mock interview",
+        "Don't mock me",
+        "Mock interview is not what I want",
+        "Mock interview? No thanks.",
+        "Explain 'mock interview'",
+    ],
+)
+def test_mentions_do_not_change_the_session(message):
+    assert select_skills(user_message=message) == ["guided_practice"]
