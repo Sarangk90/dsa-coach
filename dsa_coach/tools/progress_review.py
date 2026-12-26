@@ -271,9 +271,10 @@ async def reschedule_review(
 
 
 async def _record_saved_solution(
-    db: Database, user_id: str, session_id: str | None, quest_id: str, code: str
+    db: Database, user_id: str, session_id: str | None, quest_id: str, path: Path
 ) -> None:
     """Record that a saved solution was opened, if it is a real solution."""
+    code = path.read_text()
     session = await db.get_session(session_id) if session_id else None
     item = current(session) if session else None
     if session and item and item["quest_id"] == quest_id:
@@ -288,6 +289,7 @@ async def _record_saved_solution(
             session_id=session_id,
             source="fast_track",
             saved_code=code,
+            saved_at=datetime.fromtimestamp(path.stat().st_mtime),
         )
 
 
@@ -393,7 +395,7 @@ async def manage_solution(
             )
 
         content = solution_file.read_text()
-        await _record_saved_solution(db, user_id, session_id, quest_id, content)
+        await _record_saved_solution(db, user_id, session_id, quest_id, solution_file)
         if blind_mode:
             content = "".join(
                 line

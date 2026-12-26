@@ -384,3 +384,71 @@ async def test_full_example_reaches_interview_ready(learner):
     await learner.finish()
     assert (await learner.state()).state == "interview_ready"
     assert day(10).date() == learner.today
+
+
+async def test_a_late_finish_counts_from_the_day_of_the_proof(old_learner):
+    """Saving on day 40 is not a recall on day 40."""
+    await old_learner.run()
+    old_learner.day(40)
+    result = await old_learner.finish()
+    c = await old_learner.completion()
+    assert (result.credit, c.last_reviewed.date()) == ("coded", day(1).date())
+    assert (await old_learner.events())[-1].event_date.date() == day(1).date()
+
+
+async def test_a_late_finish_of_a_new_problem_asks_for_a_review(learner):
+    await learner.run()
+    learner.day(40)
+    result = await learner.finish()
+    assert (result.credit, result.state) == ("coded", "coded")
+    assert "ready for a review" in result.message
+
+
+async def test_a_late_finish_does_not_undo_a_newer_result(old_learner):
+    await old_learner.run()
+    practice = old_learner.attempt
+    old_learner.day(20)
+    await old_learner.review()
+    await old_learner.finish("missed")
+    before = await old_learner.completion()
+    old_learner.day(21)
+    old_learner.attempt = practice
+    await old_learner.finish()
+    after = await old_learner.completion()
+    assert (after.last_reviewed, after.stability_days, after.next_review_in) == (
+        before.last_reviewed,
+        before.stability_days,
+        before.next_review_in,
+    )
+
+
+async def test_shaky_counts_two_days_from_the_click(old_learner):
+    await old_learner.run()
+    old_learner.day(10)
+    result = await old_learner.finish("shaky")
+    assert result.next_review_date == day(12).date().isoformat()
+
+
+async def test_points_before_and_after_a_solution_finish_as_learning(learner):
+    await learner.points("approach", "why")
+    await learner.run()
+    await learner.finish()
+    learner.day(2)
+    await learner.show()
+    await learner.points("edge_cases", "complexity")
+    assert (await learner.finish()).credit == "learning"
+
+
+async def test_a_pass_and_then_a_miss_is_solved(learner):
+    await learner.run()
+    result = await learner.finish("missed")
+    assert (result.state, (await learner.state()).solved) == ("coded", True)
+    [event] = await learner.events()
+    assert (event.event_type, event.success) == ("review", False)
+
+
+async def test_finish_after_only_the_saved_solution_says_what_to_do(old_learner):
+    await old_learner.open(saved_code=SOLUTION)
+    await old_learner.run()
+    result = await old_learner.finish()
+    assert result.status == "nothing" and "Blank Slate" in result.message

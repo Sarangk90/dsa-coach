@@ -10,7 +10,7 @@ from pathlib import Path
 from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
-from ..services.attempts import finish_attempt, session_attempt
+from ..services.attempts import finish_attempt, finished_today, session_attempt
 from ..services.dashboard_service import get_pattern_standings
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
@@ -342,7 +342,11 @@ async def complete_quest(
 
     attempt = await session_attempt(db, session)
     assert attempt is not None
-    result = await finish_attempt(db, user_id, attempt.id, "progressed")
+    if done := await finished_today(db, attempt):
+        attempt = done
+    result = await finish_attempt(
+        db, user_id, attempt.id, attempt.outcome or "progressed"
+    )
     response = await finish_message(db, result)
     pattern_id = str(quest.get("pattern", "unknown"))
     response.data |= {

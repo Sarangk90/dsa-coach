@@ -1,5 +1,8 @@
 """Attempts over HTTP: evidence, shown solutions and honest finish."""
 
+import os
+import time
+
 import pytest
 
 from dsa_coach.api import routes_solutions
@@ -147,6 +150,8 @@ async def test_a_visible_saved_solution_is_not_proof(studio, tmp_path):
     await c.get(f"solutions/{TWO_SUM}")
     file = next((tmp_path / "solutions").rglob(f"{TWO_SUM}.py"))
     file.write_text(SOLUTION)
+    old = time.time() - 40 * 86400
+    os.utime(file, (old, old))
     attempt = await _open(c)
     assert attempt["solution_shown_today"] is True
     run = await _run(c, TWO_SUM, SOLUTION, attempt_id=attempt["id"])
@@ -319,3 +324,26 @@ async def test_old_help_flag_costs_nothing(studio, monkeypatch):
     assert meta["review_queue"][0]["hints"] == 0
     await _run(c, key, SOLUTION, session_id=sid, attempt_id=key)
     assert (await _finish(c, key)).json()["credit"] == "coded"
+
+
+async def test_a_timed_out_run_keeps_the_last_good_draft(studio):
+    c, _ = studio
+    attempt = await _open(c)
+    await _run(c, TWO_SUM, DRAFT, attempt_id=attempt["id"])
+    loop = "def two_sum(nums, target):\n    while True:\n        pass\n"
+    assert (await _run(c, TWO_SUM, loop, attempt_id=attempt["id"]))["timed_out"]
+    assert (await c.get(f"attempts/{attempt['id']}")).json()["draft_code"] == DRAFT
+
+
+async def test_own_code_after_a_solution_survives_a_reload(studio):
+    c, _ = studio  # solved earlier, without a saved file
+    attempt = await _open(c)
+    await c.post(f"attempts/{attempt['id']}/solution")
+    etag = (await c.get(f"solutions/{TWO_SUM}")).json()["etag"]
+    body = {"content": SOLUTION, "etag": etag}
+    saved = await c.put(f"solutions/{TWO_SUM}", json=body, headers={"If-Match": etag})
+    assert saved.status_code == 200, saved.text
+    assert (await _open(c))["id"] == attempt["id"]
+    run = await _run(c, TWO_SUM, SOLUTION, attempt_id=attempt["id"])
+    assert (run["passed"], run["evidence"]) == (True, "saved")
+    assert (await _finish(c, attempt["id"])).json()["credit"] == "learning"

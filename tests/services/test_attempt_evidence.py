@@ -9,6 +9,7 @@ from dsa_coach.services.attempts import (
     open_practice,
     record_points,
     record_run,
+    record_self_report,
     record_solution_shown,
     session_attempt,
 )
@@ -94,10 +95,12 @@ async def test_helped_code_run_again_the_next_day_proves_nothing(learner, reopen
     await learner.run()
     learner.day(2)
     if reopen:
-        await learner.open(saved_code=SOLUTION)
+        await learner.open(saved_code=SOLUTION, saved_at=day(1, minute=2))
     await learner.run()
     assert learner.attempt.passed_independent is False
-    await learner.run(code=OTHER_SOLUTION)  # an own rewrite the day after
+    learner.day(3)
+    await learner.open(blank=True)
+    await learner.run(code=OTHER_SOLUTION)  # an own rewrite on a later day
     assert learner.attempt.passed_independent is True
 
 
@@ -145,9 +148,44 @@ async def test_own_code_from_today_is_not_a_shown_solution(learner):
     )
     await learner.db.update_attempt(learner.attempt)
     await solved_before(learner.db, TWO_SUM, at=learner.now)
-    assert (await learner.open(saved_code=SOLUTION)).solutions_shown == []
+    saved = {"saved_code": SOLUTION, "saved_at": learner.now}
+    assert (await learner.open(**saved)).solutions_shown == []
     learner.day(2)
-    assert len((await learner.open(saved_code=SOLUTION)).solutions_shown) == 1
+    assert len((await learner.open(**saved)).solutions_shown) == 1
+
+
+@pytest.mark.parametrize("helped_on", [1, 2])
+async def test_own_code_written_today_after_help_still_counts(db, helped_on):
+    """Closing and opening the editor never throws away the work of today."""
+    await solved_before(db, TWO_SUM)  # solved earlier, but without a saved file
+    a = await practice(db, saved_code=STARTER)
+    await record_solution_shown(db, a.id, "algorithm", now=day(helped_on, minute=1))
+    a = await practice(
+        db, now=day(2, hour=11), saved_code=SOLUTION, saved_at=day(2, hour=10)
+    )
+    assert len(a.solutions_shown) == 1
+    a = await record_run(db, a.id, SOLUTION, passed=True, started_at=day(2, hour=12))
+    assert a.passed_at is not None
+    assert a.passed_independent is (helped_on == 1)
+
+
+@pytest.mark.parametrize("ran", [False, True])
+async def test_a_small_edit_of_yesterdays_helped_code_is_not_proof(db, ran):
+    a = await practice(db)
+    await record_solution_shown(db, a.id, "code", now=day(1, minute=1))
+    if ran:
+        await record_run(db, a.id, SOLUTION, passed=True, started_at=day(1, minute=9))
+    await practice(db, now=day(2), saved_code=SOLUTION, saved_at=day(1, minute=5))
+    renamed = SOLUTION.replace("seen", "known")
+    a = await record_run(db, a.id, renamed, passed=True, started_at=day(2, minute=5))
+    assert a.passed_independent is False
+
+
+async def test_a_claimed_problem_has_no_saved_solution(db):
+    """After "I know this", an unfinished file is still the learner's own work."""
+    await record_self_report(db, "default", TWO_SUM, now=day(1))
+    a = await practice(db, now=day(3), saved_code=DRAFT, saved_at=day(1))
+    assert a.solutions_shown == []
 
 
 async def test_syntax_error_keeps_the_last_draft(learner):

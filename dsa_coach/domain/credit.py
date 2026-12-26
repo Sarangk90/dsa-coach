@@ -204,7 +204,9 @@ def attempt_credit(attempt: Attempt, others: Sequence[Attempt]) -> str | None:
         return "both"
     if explained or coded:
         return "explained" if explained else "coded"
-    if attempt.passed_at or set(attempt.explanation) >= required:
+    # Some points alone and the others after a solution also complete the work.
+    complete = bool(attempt.explanation) and known_points(attempt, others) >= required
+    if attempt.passed_at or complete:
         return "learning"
     return None
 

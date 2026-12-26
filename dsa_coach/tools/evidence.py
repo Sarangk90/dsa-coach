@@ -118,17 +118,24 @@ async def record_explanation(
     turn_started_at: datetime | None = None,
 ) -> ToolResult:
     """Record explanation points at the time when the learner sent the message."""
+    session = await db.get_session(session_id or "")
+    item = current(session) if session else None
+    lesson = bool(item and item.get("activity") == "relearning")
+    if lesson and item:
+        await practice_activity(db, session_id or "", item["key"], "explained", turn_id)
     attempt = await _attempt(db, session_id)
+    if lesson and (attempt is None or attempt.status != "open"):
+        # The review result stands. The lesson only prepares the next recall.
+        return ToolResult(
+            success=True,
+            message="Noted in this lesson. The next review checks it again.",
+        )
     if attempt is None:
         return ToolResult(success=False, error=_NO_PROBLEM)
     said_at = turn_started_at or datetime.now()
     attempt = await record_points(
         db, attempt.id, list(points), message_id=turn_id or "", said_at=said_at
     )
-    session = await db.get_session(session_id or "")
-    item = current(session) if session else None
-    if item and item.get("activity") == "relearning":
-        await practice_activity(db, session_id or "", item["key"], "explained", turn_id)
     data: dict = await _points(db, attempt)
     data["independent"] = is_independent(said_at, await shown_solutions(db, attempt))
     if data["missing"]:

@@ -435,7 +435,11 @@ File and component boundaries, exact label text, and prompt edits in `core.md`,
 
 Found during the build:
 
-- A solution file that changed during an attempt without help is own work, not a shown solution.
+- The time of the last change decides if a visible solution file is a shown solution. A file from today is work of today. An older file is a shown solution if help came before it on the day it was written, or if it was there before the attempt and the problem was solved.
+- On a new day, the editor opens the attempt again before the first edit or run.
+- Memory and dates count from the day of the proof, not from the day of Finish.
+- After a miss, a lesson still records the explanation. It does not change the result.
+- "I know this" is not practice: the matrix, the weekly count and the last result ignore it.
 - The editor opens the next attempt right after Finish.
 - Finish and Miss are also in the review details panel, and they stay available during a lesson.
 - NeetCode pattern percentages no longer reuse the stored Fast Track value. A pattern with 0 of 3 solved showed 100%; it now shows 10%.

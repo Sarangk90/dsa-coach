@@ -290,3 +290,22 @@ async def test_interview_ready_counts_only_fresh_memory(db, monkeypatch):
     assert (s["interview_ready_count"], s["verified_count"]) == (0, 1)
     # Memory went down, but the achievement stays.
     assert (await get_problem_states(db, USER))[TWO_SUM].state == "interview_ready"
+
+
+async def test_a_claim_is_not_practice_in_the_matrix_or_the_week(db):
+    await solved_before(db, TWO_SUM, at=datetime.now() - timedelta(days=40))
+    await record_miss(db, USER, TWO_SUM)
+    await record_self_report(db, USER, TWO_SUM)
+    matrix = await get_practice_matrix_async(db)
+    rows = [p for pat in matrix["patterns"] for p in pat["problems"]]
+    [row] = [p for p in rows if p["problem_id"] == TWO_SUM]
+    assert row["cells"][matrix["today"]] == "review_fail"
+    assert (await stats(db))["weekly_reps"] == 1
+
+
+async def test_a_claim_does_not_hide_the_last_miss(db):
+    await solved_before(db, TWO_SUM, at=datetime.now() - timedelta(days=40))
+    await record_miss(db, USER, TWO_SUM, now=datetime.now() - timedelta(days=5))
+    await record_self_report(db, USER, TWO_SUM, now=datetime.now() - timedelta(days=4))
+    due = (await get_dashboard_summary(db))["review_batch"]["today"]
+    assert [d["last_failed"] for d in due if d["quest_id"] == TWO_SUM] == [True]

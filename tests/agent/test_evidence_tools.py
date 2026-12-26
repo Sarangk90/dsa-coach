@@ -11,10 +11,17 @@ from dsa_coach.agent.workflows import SessionMode
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.domain.credit import POINTS
 from dsa_coach.services.attempts import finish_attempt, session_attempt
+from dsa_coach.services.practice import practice_activity
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import manage_solution
 from dsa_coach.tools.registry import ToolRegistry
-from tests.attempt_helpers import SOLUTION, TWO_SUM, prove, queue_session
+from tests.attempt_helpers import (
+    SOLUTION,
+    TWO_SUM,
+    prove,
+    queue_session,
+    solved_before,
+)
 
 FULL_EXPLANATION = (
     "I keep a hashmap of numbers I saw. For each number I look up the complement, "
@@ -223,6 +230,21 @@ async def test_reading_a_saved_solution_is_recorded(db, tmp_path):
     assert [s["kind"] for s in attempt.solutions_shown] == ["saved_solution"]
 
 
+async def test_the_coach_reading_todays_work_is_not_a_shown_solution(
+    coach, db, tmp_path
+):
+    await solved_before(db, TWO_SUM)
+    attempt = await coach.attempt()
+    path = tmp_path / "arrays_hashing" / f"{TWO_SUM}.py"
+    path.parent.mkdir()
+    path.write_text(SOLUTION)
+    session_id = coach.agent.session.session.id
+    await manage_solution(
+        db, "read", TWO_SUM, solutions_dir=tmp_path, session_id=session_id
+    )
+    assert (await db.get_attempt(attempt.id)).solutions_shown == []
+
+
 def test_tool_schemas_name_the_allowed_values():
     tools = {t["name"]: t for t in ToolRegistry().to_anthropic_tools()}
     text = json.dumps(tools["record_explanation"]["input_schema"])
@@ -240,3 +262,37 @@ def test_prompts_do_not_mention_old_rules():
         assert old not in text
     core = (skills / "core.md").read_text()
     assert "show_solution" in core and "record_explanation" in core
+
+
+@pytest.mark.parametrize("has_attempt", [True, False])
+async def test_explaining_in_a_lesson_after_a_miss(reviewer, db, has_attempt):
+    """The attempt has ended, but the lesson still records the explanation."""
+    session = await db.get_session(reviewer.agent.session.session.id)
+    key = session.metadata["review_queue"][0]["key"]
+    if has_attempt:
+        await reviewer.finish("missed")
+    queue = [{**session.metadata["review_queue"][0], "status": "miss"}]
+    await db.update_session_metadata(session.id, {"review_queue": queue})
+    await practice_activity(db, session.id, key, "relearn")
+    result = await ToolRegistry().execute(
+        "record_explanation",
+        db=db,
+        user_id="default",
+        session_id=session.id,
+        turn_id="turn-1",
+        points=["approach"],
+    )
+    assert result.success, result.error
+    session = await db.get_session(session.id)
+    assert session.metadata["review_queue"][0]["explained"] == "turn-1"
+
+
+async def test_done_after_the_finish_button_returns_the_saved_result(coach, db):
+    await prove(db, session_id=coach.agent.session.session.id)
+    saved = await coach.finish()
+    session = await db.get_session(coach.agent.session.session.id)
+    await session_attempt(db, session)  # the editor opens the next attempt
+    [result] = await coach.turn("done", tools=[("complete_quest", {})])
+    assert result["success"] and result["data"]["message"] == saved.message
+    assert "Not finished yet" not in str(result)
+    assert len(await db.get_practice_events("default")) == 1

@@ -140,7 +140,9 @@ export function CodeDrawer({
 
   // The server keeps one open attempt per problem. Runs and Finish belong to it.
   const attemptRef = useRef<Promise<AttemptView | null> | null>(null);
+  const openedDayRef = useRef("");
   const openAttempt = (savedVisible: boolean) => {
+    openedDayRef.current = new Date().toDateString();
     const opened = api
       .openAttempt({
         quest_id: questId,
@@ -152,7 +154,30 @@ export function CodeDrawer({
     attemptRef.current = opened;
     return opened;
   };
-  const currentAttempt = async () => (await attemptRef.current) ?? (await openAttempt(!coldSlate));
+  // On a new day, the server must know again if a saved solution is on the screen.
+  const reopenOnNewDay = () => {
+    if (attemptRef.current && openedDayRef.current !== new Date().toDateString())
+      void openAttempt(!coldSlate);
+  };
+  const currentAttempt = async () => {
+    reopenOnNewDay();
+    return (await attemptRef.current) ?? (await openAttempt(!coldSlate));
+  };
+  // Blank Slate in practice survives a reload until the learner views or saves the file.
+  const blankKey = "blank-slate." + questId;
+  const rememberBlank = (on: boolean) => {
+    try {
+      if (on) localStorage.setItem(blankKey, "1");
+      else localStorage.removeItem(blankKey);
+    } catch {}
+  };
+  const wasBlank = () => {
+    try {
+      return mode !== "reviewing" && mode !== "simulating" && !!localStorage.getItem(blankKey);
+    } catch {
+      return false;
+    }
+  };
 
   const editorText = inScratch ? (scratch?.id === questId ? scratch.text : "") : code;
   const resetResult = () => {
@@ -308,9 +333,10 @@ export function CodeDrawer({
         loadedModeRef.current = mode;
         setSolution(res);
         setSavedDiskCode(res.content);
+        const resumeBlank = !attempt && wasBlank();
         const startBlankForRecall =
           attempt ||
-          ((mode === "reviewing" || mode === "simulating") &&
+          ((resumeBlank || mode === "reviewing" || mode === "simulating") &&
             Boolean(res.has_saved_solution) &&
             Boolean(res.starter_code));
         const switchedQuest = prevQuestId !== questId;
@@ -320,7 +346,7 @@ export function CodeDrawer({
           ? null
           : await openAttempt(!(reload ? startBlankForRecall : coldSlate));
         if (cancelled) return;
-        const unfinished = opened && !opened.coded ? opened.draft_code : null;
+        const unfinished = opened && (resumeBlank || !opened.coded) ? opened.draft_code : null;
         if (reload) {
           setColdSlate(startBlankForRecall);
           if (!attempt || switchedQuest)
@@ -386,6 +412,7 @@ export function CodeDrawer({
       }
       return;
     }
+    reopenOnNewDay();
     if (coldSlate) {
       // Cold Recall Slate stays in-memory so you never overwrite your saved reference file accidentally.
       return;
@@ -443,7 +470,10 @@ export function CodeDrawer({
     if (!res || questId !== questIdRef.current) return;
     setFinishMessage(res.message);
     // Open the next attempt now: from here, changes to the file are new work.
-    if (res.status === "recorded" && !attempt) void openAttempt(!coldSlate);
+    if (res.status === "recorded" && !attempt) {
+      rememberBlank(false);
+      void openAttempt(!coldSlate);
+    }
   };
   const showSolution = async () => {
     const opened = await currentAttempt();
@@ -725,6 +755,7 @@ export function CodeDrawer({
                                 void persistCode(code);
                                 setSavedDiskCode(code);
                                 setColdSlate(false);
+                                rememberBlank(false);
                                 onNotify("Saved cold solution to file", "success");
                               }}
                               className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
@@ -741,6 +772,7 @@ export function CodeDrawer({
                               type="button"
                               onClick={() => {
                                 setColdSlate(false);
+                                rememberBlank(false);
                                 setCode(savedDiskCode);
                                 void openAttempt(true);
                               }}
@@ -770,6 +802,7 @@ export function CodeDrawer({
                               }
                               setSavedDiskCode(code);
                               setColdSlate(true);
+                              rememberBlank(true);
                               setCode(solution.starter_code || "");
                               setRunResult(null);
                               void openAttempt(false);

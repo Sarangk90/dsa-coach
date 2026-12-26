@@ -166,7 +166,8 @@ def _build_due_review_items(
         if urgency not in ("overdue", "due_today"):
             continue
         q_events = events_by_quest.get(qid, [])
-        last_failed = bool(q_events and not q_events[-1].success)
+        checks = [e for e in q_events if e.credit != "self_reported"]
+        last_failed = bool(checks and not checks[-1].success)
         days_overdue = max(0, (today - due).days)
         due_items.append(
             {
@@ -402,7 +403,11 @@ async def get_dashboard_summary(
         round(sum(stabilities) / len(stabilities), 1) if stabilities else 0.0
     )
     week_ago = today - timedelta(days=6)
-    weekly_reps = sum(1 for e in events if week_ago <= e.event_date.date() <= today)
+    weekly_reps = sum(
+        1
+        for e in events
+        if e.credit != "self_reported" and week_ago <= e.event_date.date() <= today
+    )
     tracked_reviews = [
         e
         for e in events
@@ -928,7 +933,7 @@ async def get_practice_matrix_async(
     cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
     cell_events_by_quest: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for ev in events:
-        if ev.quest_id not in visible_ids:
+        if ev.quest_id not in visible_ids or ev.credit == "self_reported":
             continue
         d_str = ev.event_date.date().isoformat()
         if d_str not in day_key_set:

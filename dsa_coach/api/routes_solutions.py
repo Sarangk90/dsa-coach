@@ -328,7 +328,8 @@ async def run_solution(
     started_at = datetime.now()
     result = await run_solution_code(canonical, payload.code, trace=payload.trace)
     evidence = "none"
-    if attempt and not payload.scratch:
+    keeps_draft = result.timed_out and attempt and attempt.draft_code
+    if attempt and not payload.scratch and not keeps_draft:
         passed = (
             result.mode == "curated_suite"
             and result.passed

@@ -26,10 +26,11 @@ from ..domain.credit import (
     has_implementation,
     has_partial_work,
     is_changed_code,
+    is_earlier_solve,
     is_independent,
     problem_state,
 )
-from ..domain.memory_decay import human_memory_summary
+from ..domain.memory_decay import completion_retrievability, human_memory_summary
 from ..domain.readiness import review_due_date
 from ..runner import get_problem_spec
 from ..storage.db import Database
@@ -88,15 +89,29 @@ def _with_solution(
     )
 
 
-def _is_own_work_today(attempts: list[Attempt], digest: str, now: datetime) -> bool:
-    """True if the learner wrote this code independently today."""
-    return any(
-        a.passed_independent
-        and a.passed_at is not None
-        and a.passed_at.date() == now.date()
-        and a.draft_code is not None
-        and code_digest(a.draft_code) == digest
-        for a in attempts
+async def _shows_a_solution(
+    db: Database, attempt: Attempt, saved_at: datetime | None, now: datetime
+) -> bool:
+    """True if the saved file in the editor is a solution, not today's own work.
+
+    The time of the last change decides. A file from today is work of today. An
+    older file is a solution if help came before it on the day it was written,
+    or if it was there before this attempt and the problem was solved.
+    """
+    if saved_at is not None:
+        if saved_at.date() == now.date():
+            return False
+        if not is_independent(saved_at, await shown_solutions(db, attempt)):
+            return True
+        if saved_at > attempt.started_at:
+            return False
+    user_id, quest_id = attempt.user_id, attempt.quest_id
+    if any(a.passed_at for a in await db.get_attempts(user_id, quest_id)):
+        return True
+    events = await db.get_practice_events(user_id)
+    return is_earlier_solve(
+        [e for e in events if e.quest_id == quest_id],
+        await db.get_quest_completion(user_id, quest_id),
     )
 
 
@@ -114,8 +129,8 @@ async def open_practice(
 ) -> Attempt:
     """Open or continue the practice attempt of a problem.
 
-    ``saved_code`` is the solution file that the learner sees now. A file that
-    changed (``saved_at``) during an attempt without help is own work. ``blank``
+    ``saved_code`` is the solution file that the learner sees now, last changed
+    at ``saved_at``. ``blank``
     means they chose an empty editor: what they write next is their own work,
     also if it is equal to the saved solution. The exposure stays recorded.
     """
@@ -137,26 +152,12 @@ async def open_practice(
         if blank:
             return await _forget_shown_code(db, attempt)
         if saved_code and has_implementation(saved_code):
-            completion = await db.get_quest_completion(user_id, quest_id)
             digest = code_digest(saved_code)
-            attempts = await db.get_attempts(user_id, quest_id)
             known_today = any(
                 s["digest"] == digest and _shown_at(s).date() == now.date()
                 for s in attempt.solutions_shown
             )
-            own_file = (
-                saved_at is not None
-                and saved_at > attempt.started_at
-                and not attempt.solutions_shown
-            )
-            if (
-                completion is not None
-                and completion.success
-                and not own_file
-                and digest is not None
-                and not known_today
-                and not _is_own_work_today(attempts, digest, now)
-            ):
+            if not known_today and await _shows_a_solution(db, attempt, saved_at, now):
                 attempt = _with_solution(attempt, "saved_solution", digest, now)
                 await db.update_attempt(attempt)
         return attempt
@@ -258,6 +259,20 @@ async def record_points(
         return attempt
 
 
+def _shown_digests(attempt: Attempt, attempts: list[Attempt], at: datetime) -> set[str]:
+    """Return the shown code that proves nothing when it runs unchanged.
+
+    It blocks only this attempt and this day. In a later review, the same code
+    from memory is a real recall.
+    """
+    return {
+        s["digest"]
+        for a in attempts
+        for s in a.solutions_shown
+        if s["digest"] and (a.id == attempt.id or _shown_at(s).date() == at.date())
+    }
+
+
 async def record_run(
     db: Database,
     attempt_id: str,
@@ -270,16 +285,8 @@ async def record_run(
     async with db.transaction():
         attempt = await _open_attempt(db, attempt_id)
         spec = get_problem_spec(attempt.quest_id)
-        # A shown solution blocks only this attempt and this day. In a later
-        # review, the same code from memory is a real recall.
         attempts = await db.get_attempts(attempt.user_id, attempt.quest_id)
-        shown = {
-            s["digest"]
-            for a in attempts
-            for s in a.solutions_shown
-            if s["digest"]
-            and (a.id == attempt.id or _shown_at(s).date() == started_at.date())
-        }
+        shown = _shown_digests(attempt, attempts, started_at)
         if not is_changed_code(code, spec.starter_code if spec else None, shown):
             return attempt
         independent = is_independent(
@@ -307,8 +314,43 @@ async def learner_state(db: Database, user_id: str, quest_id: str) -> str:
     ).state
 
 
+async def finished_today(
+    db: Database, attempt: Attempt, *, now: datetime | None = None
+) -> Attempt | None:
+    """Return today's finished practice, if ``attempt`` is still empty.
+
+    The editor opens the next attempt right after Finish.
+    """
+    today = (now or datetime.now()).date()
+    if attempt.kind != "practice" or has_partial_work(attempt):
+        return None
+    done = [
+        a
+        for a in await db.get_attempts(attempt.user_id, attempt.quest_id)
+        if a.kind == "practice" and a.finished_at and a.finished_at.date() == today
+    ]
+    return max(done, key=lambda a: a.finished_at or a.started_at, default=None)
+
+
+def _proved_at(attempt: Attempt, credit: str | None, now: datetime) -> datetime:
+    """Return when the learner showed what ``credit`` rewards.
+
+    Finish can come days later. Memory and dates count from the proof.
+    """
+    if credit not in (*INDEPENDENT_CREDITS, "learning"):
+        return now
+    times = []
+    if attempt.passed_at and credit != "explained":
+        times.append(attempt.passed_at)
+    if credit in ("explained", "both") or not times:
+        times += [datetime.fromisoformat(p["at"]) for p in attempt.explanation.values()]
+    return max(times)
+
+
 def _message(credit: str | None, due: date, today: date) -> str:
     days = (due - today).days
+    if days <= 0 and credit in INDEPENDENT_CREDITS:
+        return "Saved. This problem is ready for a review now."
     if credit == "self_reported":
         if days == CLAIM_REVIEW_DAYS:
             return "Noted. We'll check it together in 2 days."
@@ -325,12 +367,14 @@ def _message(credit: str | None, due: date, today: date) -> str:
     return f"Saved. Next review {due}."
 
 
-def _summary(credit: str | None, completion: QuestCompletion) -> str:
+def _summary(credit: str | None, completion: QuestCompletion, today: date) -> str:
     if credit is None:
         return "Needs another review"
     if credit == "self_reported":
         return "Not checked yet"
-    return human_memory_summary(1.0, completion.stability_days)
+    return human_memory_summary(
+        completion_retrievability(completion, today), completion.stability_days
+    )
 
 
 async def _recorded(
@@ -350,7 +394,7 @@ async def _recorded(
         state=await learner_state(db, completion.user_id, completion.quest_id),
         next_review_date=due.isoformat(),
         message=_message(credit, due, now.date()),
-        memory_summary=_summary(credit, completion),
+        memory_summary=_summary(credit, completion, now.date()),
     )
 
 
@@ -409,17 +453,24 @@ async def finish_attempt(
             credit = "self_reported"
         if credit is None and not missed and attempt.status == "open":
             partial = has_partial_work(attempt)
+            if partial:
+                message = (
+                    "Your work is saved. Continue any time from where you stopped."
+                )
+            elif _shown_digests(attempt, attempts, now):
+                message = (
+                    "Nothing new to save yet. This is your saved solution. "
+                    "Use Blank Slate to show it on your own."
+                )
+            else:
+                message = "Nothing to save yet. Explain an idea or run some code first."
             return FinishResult(
                 attempt_id=attempt.id,
                 status="saved" if partial else "nothing",
                 credit=None,
                 state=await learner_state(db, user_id, quest_id),
                 next_review_date=None,
-                message=(
-                    "Your work is saved. Continue any time from where you stopped."
-                    if partial
-                    else "Nothing to save yet. Explain an idea or run some code first."
-                ),
+                message=message,
             )
 
         async def write() -> dict:
@@ -431,7 +482,12 @@ async def finish_attempt(
                     meta.get("blind_mode") and not item.get("revealed")
                 )
             shaky = outcome == "shaky"
+            at = _proved_at(attempt, credit, now)
             due = SHAKY_REVIEW_DAYS if shaky else None
+            if next_review_in_days is not None:
+                due = next_review_in_days
+            if due is not None:  # the learner counts from today, not from the proof
+                due += (now.date() - at.date()).days
             completion = await record_result(
                 db,
                 user_id,
@@ -441,9 +497,9 @@ async def finish_attempt(
                 small=shaky or credit == "learning",
                 was_blind=blind if missed or credit in INDEPENDENT_CREDITS else None,
                 attempt_id=attempt.id,
-                due_in_days=due if next_review_in_days is None else next_review_in_days,
-                now=now,
-                passed=not missed and attempt.passed_at is not None,
+                due_in_days=due,
+                now=at,
+                passed=attempt.passed_at is not None,
                 recognition_recorded=bool(item.get("recognized")),
             )
             await db.update_attempt(

@@ -78,7 +78,8 @@ async def record_result(
 
     The only writer of completions and events. ``small`` means a pass with
     help or doubt: memory grows only a little. The first result of a day
-    changes memory. A first miss always does. A claim never does.
+    changes memory. A first miss always does. A claim never does. ``now`` is the
+    time of the proof: with a newer result, an older one leaves memory alone.
     """
     today = now.date()
     async with db.transaction():
@@ -87,7 +88,7 @@ async def record_result(
             e for e in await db.get_practice_events(user_id) if e.quest_id == quest_id
         ]
         results = [e for e in events if e.credit != "self_reported"]
-        result_today = any(e.event_date.date() == today for e in results)
+        result_today = any(e.event_date.date() >= today for e in results)
         missed_today = any(
             e.event_date.date() == today and not e.success for e in results
         )
@@ -151,7 +152,9 @@ async def record_result(
             user_id=user_id,
             quest_id=quest_id,
             pattern_id=completion.pattern_id,
-            event_type="solve" if solved and not was_solved else "review",
+            event_type="solve"
+            if solved and not was_solved and not missed
+            else "review",
             success=not missed,
             hints_used=1 if credit == "learning" else 0,
             event_date=now,

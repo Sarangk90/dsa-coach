@@ -177,3 +177,44 @@ test("the header counts every solve, whatever track is selected", async ({ page 
   await expect(total).toContainText("117");
   await expect(note).toHaveCount(0);
 });
+
+test("a tab left open overnight opens the attempt again before the first edit", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await openPatterns(page);
+  await button(page, "Practice Rotate Image").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def ");
+  const opened: string[] = [];
+  page.on("request", (r) => {
+    if (/\/api\/(attempts|solutions\/[^/]+)$/.test(r.url()) && r.method() !== "GET")
+      opened.push(r.method());
+  });
+  await type(page, "# today");
+  await expect.poll(async () => (await page.clock.runFor(700), opened)).toEqual(["PUT"]);
+  await page.clock.fastForward("24:00:00");
+  await type(page, "# tomorrow");
+  await expect.poll(async () => (await page.clock.runFor(700), opened)).toEqual(["PUT", "POST", "PUT"]);
+});
+
+test("Blank Slate work in practice comes back after a reload", async ({ page }) => {
+  await page.goto("/");
+  await openPatterns(page);
+  await button(page, "Practice Top K Frequent Elements").click();
+  await button(page, "Start Session").click();
+  const editor = page.getByTestId("python-code-editor");
+  await expect(editor).toContainText("def ");
+  await type(page, "def top_k_frequent(nums, k):\n    return nums  # my saved file");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(editor).toContainText("# my saved file");
+  await button(page, "Blank Slate").click();
+  await type(page, "def top_k_frequent(nums, k):\n    return nums[:k]  # from memory");
+  const ran = page.waitForResponse((r) => r.url().endsWith("/run"));
+  await button(page, "Run").click();
+  expect((await (await ran).json()).evidence).toBe("saved");
+  await page.reload();
+  await expect(editor).toContainText("# from memory");
+  await button(page, "View Saved").click();
+  await expect(editor).toContainText("# my saved file");
+});
