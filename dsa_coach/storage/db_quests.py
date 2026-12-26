@@ -139,6 +139,8 @@ class QuestMixin:
         assistance_tracked: bool = False,
         was_blind: bool | None = None,
         recognition_recorded: bool = False,
+        credit: str | None = None,
+        attempt_id: str | None = None,
     ) -> str:
         """Append a solve/review event. Returns the new event id."""
         event_id = str(uuid.uuid4())
@@ -148,8 +150,9 @@ class QuestMixin:
                 """
                 INSERT INTO practice_events
                     (id, user_id, quest_id, pattern_id, event_type, event_date,
-                     success, time_minutes, hints_used, assistance_tracked,was_blind,recognition_recorded)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?)
+                     success, time_minutes, hints_used, assistance_tracked,was_blind,recognition_recorded,
+                     credit, attempt_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -164,6 +167,8 @@ class QuestMixin:
                     1 if assistance_tracked else 0,
                     was_blind,
                     recognition_recorded,
+                    credit,
+                    attempt_id,
                 ),
             )
             await self._commit_if_needed()
@@ -202,6 +207,8 @@ class QuestMixin:
                             if "assistance_tracked" in keys
                             else False
                         ),
+                        credit=row["credit"] if "credit" in keys else None,
+                        attempt_id=row["attempt_id"] if "attempt_id" in keys else None,
                     )
                 )
         return events

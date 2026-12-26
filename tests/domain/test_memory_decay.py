@@ -19,7 +19,7 @@ from dsa_coach.domain.memory_decay import (
     update_stability,
 )
 from dsa_coach.domain.readiness import compute_decay_readiness
-from dsa_coach.storage.db import Database
+from dsa_coach.storage.db import SCHEMA_VERSION, Database
 from dsa_coach.storage.models import PracticeEvent, QuestCompletion
 
 
@@ -199,7 +199,11 @@ async def test_v9_migration_creates_backup_backfills_stability_and_persists_reco
 
     # Re-open at v9 — should backup + migrate cleanly
     async with Database(db_path) as db:
-        backups = list((tmp_path / "backups").glob("legacy_v8.db.v10_premigrate.*.bak"))
+        backups = list(
+            (tmp_path / "backups").glob(
+                f"legacy_v8.db.v{SCHEMA_VERSION}_premigrate.*.bak"
+            )
+        )
         assert len(backups) >= 1
 
         c_strong = await db.get_quest_completion("default", "arrays_hashing_two_sum")

@@ -143,6 +143,41 @@ class PracticeEvent(BaseModel):
         default=False,
         description="True when assistance/hints were explicitly recorded (v8+)",
     )
+    credit: str | None = Field(
+        default=None,
+        description="explained|coded|both|learning|self_reported; NULL before v11",
+    )
+    attempt_id: str | None = None
+
+
+class Attempt(BaseModel):
+    """What the learner explained and coded in one practice, review or mock (v11)."""
+
+    id: str = Field(description="UUID, or the slot key for reviews and mocks")
+    user_id: str = Field(default="default")
+    session_id: str | None = None
+    quest_id: str
+    source: str
+    kind: str = Field(description="practice | review | mock")
+    status: str = Field(default="open", description="open | finished")
+    outcome: str | None = Field(
+        default=None, description="progressed | shaky | missed | self_reported"
+    )
+    was_blind: bool = False
+    solutions_shown: list[dict] = Field(
+        default_factory=list, description='[{"kind", "at", "digest"}]'
+    )
+    explanation: dict[str, dict] = Field(
+        default_factory=dict,
+        description='point -> {"message_id", "at", "independent"}',
+    )
+    passed_at: datetime | None = None
+    passed_independent: bool | None = None
+    draft_code: str | None = Field(
+        default=None, description="Latest run of changed code"
+    )
+    started_at: datetime = Field(default_factory=datetime.now)
+    finished_at: datetime | None = None
 
 
 class PatternTakeaway(BaseModel):

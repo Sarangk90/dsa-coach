@@ -19,6 +19,7 @@ from ..curriculum import (
     count_total_quests_for_pattern,
     resolve_canonical_quest_id,
 )
+from .db_attempts import ATTEMPTS_SQL, AttemptMixin
 from .db_learning import LearningMixin
 from .db_profiles import ProfileMixin
 from .db_progress import ProgressMixin
@@ -34,14 +35,23 @@ DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 # v7: redeemable progress (clean review restores full points).
 # v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
 # v9: FSRS memory stability columns on quest_completions + pattern_recognition_stats.
-SCHEMA_VERSION = 10
+# v10: attempt_receipts, practice_events.was_blind, warmup_closed_date.
+# v11: attempts (learning evidence), practice_events.credit & attempt_id.
+SCHEMA_VERSION = 11
 
 _TX_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
     "dsa_coach_tx_depth", default=0
 )
 
 
-class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMixin):
+class Database(
+    SessionMixin,
+    ProfileMixin,
+    ProgressMixin,
+    QuestMixin,
+    LearningMixin,
+    AttemptMixin,
+):
     """Async SQLite database wrapper with WAL concurrency and atomic transactions."""
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
@@ -309,6 +319,9 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
         if current < 10:
             async with self.transaction():
                 await self._migrate_studio_attempts()
+        if current < 11:
+            async with self.transaction():
+                await self._migrate_v11_attempts()
         await self._set_schema_version(SCHEMA_VERSION)
 
     async def _migrate_studio_attempts(self) -> None:
@@ -326,6 +339,22 @@ class Database(SessionMixin, ProfileMixin, ProgressMixin, QuestMixin, LearningMi
             user_id TEXT NOT NULL, operation TEXT NOT NULL, attempt_key TEXT NOT NULL,
             outcome TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(user_id, operation, attempt_key))""")
+
+    async def _migrate_v11_attempts(self) -> None:
+        """Additive v11 migration: learning evidence. Old rows do not change.
+
+        Runs one statement at a time: ``executescript`` would commit and break
+        the rollback of the surrounding transaction.
+        """
+        for statement in ATTEMPTS_SQL:
+            await self.conn.execute(statement)
+        async with self.conn.execute("PRAGMA table_info(practice_events)") as cursor:
+            columns = {row["name"] for row in await cursor.fetchall()}
+        for column in ("credit", "attempt_id"):
+            if column not in columns:
+                await self.conn.execute(
+                    f"ALTER TABLE practice_events ADD COLUMN {column} TEXT"
+                )
 
     async def _migrate_v8_browser_studio(self) -> None:
         """Additive v8 migration: pattern_takeaways, assistance_tracked, turn/tool_use IDs."""
