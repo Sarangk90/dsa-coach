@@ -1,7 +1,7 @@
 """Tests for redeemable progress.
 
-A completion done with hints is worth fewer points initially, but a later clean
-review (success=True, hints_used=0) should redeem it to full points.
+A completion done with help is worth fewer points initially, but a later clean
+review with evidence should redeem it to full points.
 """
 
 from pathlib import Path
@@ -11,6 +11,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
+from tests.attempt_helpers import prove
 
 
 @pytest_asyncio.fixture
@@ -44,11 +45,11 @@ async def test_clean_review_redeems_hinted_completion(test_db: Database):
         user_id, pattern_id, quests_total=6
     )
 
+    await prove(test_db, user_id=user_id)
     await record_review(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
         success=True,
-        hints_used=0,
         user_id=user_id,
     )
 
@@ -58,7 +59,7 @@ async def test_clean_review_redeems_hinted_completion(test_db: Database):
 
 
 @pytest.mark.asyncio
-async def test_non_clean_review_does_not_redeem(test_db: Database):
+async def test_review_without_evidence_does_not_redeem(test_db: Database):
     user_id = "test_user"
     pattern_id = "arrays_hashing"
 
@@ -84,7 +85,6 @@ async def test_non_clean_review_does_not_redeem(test_db: Database):
         db=test_db,
         quest_id="arrays_hashing_two_sum",
         success=True,
-        hints_used=1,
         user_id=user_id,
     )
 

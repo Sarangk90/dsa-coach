@@ -6,24 +6,48 @@ rules; every function here reads and writes inside one transaction.
 
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import asdict, dataclass
+from datetime import date, datetime
 from uuid import uuid4
 
 from ..curriculum import resolve_canonical_quest_id
 from ..domain.credit import (
+    INDEPENDENT_CREDITS,
     POINTS,
     SOLUTION_KINDS,
     accept_points,
     accept_run,
+    attempt_credit,
     code_digest,
     has_implementation,
+    has_partial_work,
     is_changed_code,
     is_independent,
+    problem_state,
 )
+from ..domain.memory_decay import human_memory_summary
+from ..domain.readiness import review_due_date
 from ..runner import get_problem_spec
 from ..storage.db import Database
-from ..storage.models import Attempt, Session
-from .practice import AttemptConflictError, current
+from ..storage.models import Attempt, QuestCompletion, Session
+from .practice import AttemptConflictError, current, once
+from .progress_recorder import CLAIM_REVIEW_DAYS, record_result
+
+OUTCOMES = ("progressed", "shaky", "missed", "self_reported")
+SHAKY_REVIEW_DAYS = 2
+
+
+@dataclass
+class FinishResult:
+    """What the learner sees after Finish. ``message`` is shown as it is."""
+
+    attempt_id: str
+    status: str  # recorded | saved | nothing
+    credit: str | None
+    state: str
+    next_review_date: str | None
+    message: str
+    memory_summary: str = ""
 
 
 def _shown_at(entry: dict) -> datetime:
@@ -256,3 +280,191 @@ async def record_run(
         )
         await db.update_attempt(attempt)
         return attempt
+
+
+# ==================== Finish ====================
+
+
+async def _learner_state(db: Database, user_id: str, quest_id: str) -> str:
+    events = await db.get_practice_events(user_id)
+    return problem_state(
+        await db.get_attempts(user_id, quest_id),
+        [e for e in events if e.quest_id == quest_id],
+        await db.get_quest_completion(user_id, quest_id),
+    ).state
+
+
+def _message(credit: str | None, due: date, today: date) -> str:
+    days = (due - today).days
+    if credit == "self_reported":
+        if days == CLAIM_REVIEW_DAYS:
+            return "Noted. We'll check it together in 2 days."
+        return f"Noted. Next review {due}."
+    if credit is None:
+        if days == 1:
+            return "You found something worth practising. We'll revisit it tomorrow."
+        return f"You found something worth practising. Next review {due}."
+    if credit == "learning":
+        return (
+            "You worked through it with a solution. Next, recall it on your own. "
+            f"Next review {due}."
+        )
+    return f"Saved. Next review {due}."
+
+
+def _summary(credit: str | None, completion: QuestCompletion) -> str:
+    if credit is None:
+        return "Needs another review"
+    if credit == "self_reported":
+        return "Not checked yet"
+    return human_memory_summary(1.0, completion.stability_days)
+
+
+async def _recorded(
+    db: Database,
+    attempt_id: str,
+    credit: str | None,
+    completion: QuestCompletion,
+    now: datetime,
+) -> FinishResult:
+    due = review_due_date(
+        completion.completed_at, completion.last_reviewed, completion.next_review_in
+    )
+    return FinishResult(
+        attempt_id=attempt_id,
+        status="recorded",
+        credit=credit,
+        state=await _learner_state(db, completion.user_id, completion.quest_id),
+        next_review_date=due.isoformat(),
+        message=_message(credit, due, now.date()),
+        memory_summary=_summary(credit, completion),
+    )
+
+
+async def _question(db: Database, attempt: Attempt) -> tuple[dict, dict]:
+    """Return the session metadata and the queue item behind an attempt."""
+    session = await db.get_session(attempt.session_id) if attempt.session_id else None
+    meta = session.metadata if session else {}
+    queue = meta.get("review_queue", [])
+    return meta, next((i for i in queue if i["key"] == attempt.id), {})
+
+
+async def finish_attempt(
+    db: Database,
+    user_id: str,
+    attempt_id: str,
+    outcome: str,
+    *,
+    next_review_in_days: int | None = None,
+    now: datetime | None = None,
+) -> FinishResult:
+    """Finish an attempt. The evidence decides the credit, not the caller.
+
+    Without a full proof, "progressed" only saves the work: the attempt stays
+    open and nothing else changes.
+    """
+    if outcome not in OUTCOMES:
+        raise ValueError(f"Unknown outcome: {outcome}")
+    now = now or datetime.now()
+    async with db.transaction():
+        attempt = await _get_attempt(db, attempt_id)
+        if attempt.user_id != user_id:
+            raise LookupError("Unknown attempt")
+        quest_id = attempt.quest_id
+        attempts = await db.get_attempts(user_id, quest_id)
+        credit = attempt_credit(attempt, [a for a in attempts if a.id != attempt.id])
+        missed = outcome == "missed"
+        if missed:
+            credit = None
+        elif credit is None and outcome != "progressed":
+            credit = "self_reported"
+        if credit is None and not missed and attempt.status == "open":
+            partial = has_partial_work(attempt)
+            return FinishResult(
+                attempt_id=attempt.id,
+                status="saved" if partial else "nothing",
+                credit=None,
+                state=await _learner_state(db, user_id, quest_id),
+                next_review_date=None,
+                message=(
+                    "Your work is saved. Continue any time from where you stopped."
+                    if partial
+                    else "Nothing to save yet. Explain an idea or run some code first."
+                ),
+            )
+
+        async def write() -> dict:
+            await _open_attempt(db, attempt.id)
+            meta, item = await _question(db, attempt)
+            blind = None
+            if attempt.kind != "practice":
+                blind = attempt.kind == "mock" or bool(
+                    meta.get("blind_mode") and not item.get("revealed")
+                )
+            shaky = outcome == "shaky"
+            due = SHAKY_REVIEW_DAYS if shaky else None
+            completion = await record_result(
+                db,
+                user_id,
+                quest_id,
+                credit=credit,
+                missed=missed,
+                small=shaky or credit == "learning",
+                was_blind=blind if missed or credit in INDEPENDENT_CREDITS else None,
+                attempt_id=attempt.id,
+                due_in_days=due if next_review_in_days is None else next_review_in_days,
+                now=now,
+                passed=not missed and attempt.passed_at is not None,
+                recognition_recorded=bool(item.get("recognized")),
+            )
+            await db.update_attempt(
+                attempt.model_copy(
+                    update={
+                        "status": "finished",
+                        "outcome": outcome,
+                        "was_blind": bool(blind),
+                        "finished_at": now,
+                    }
+                )
+            )
+            return asdict(await _recorded(db, attempt.id, credit, completion, now))
+
+        fields = {"outcome": outcome}
+        saved = await once(db, user_id, "finish_attempt", attempt.id, fields, write)
+        return FinishResult(**saved)
+
+
+async def _record_without_attempt(
+    db: Database, user_id: str, quest_id: str, *, missed: bool, now: datetime | None
+) -> FinishResult:
+    now = now or datetime.now()
+    quest_id = resolve_canonical_quest_id(quest_id)
+    credit = None if missed else "self_reported"
+    async with db.transaction():
+        completion = await record_result(
+            db,
+            user_id,
+            quest_id,
+            credit=credit,
+            missed=missed,
+            small=False,
+            was_blind=None,
+            attempt_id=None,
+            due_in_days=None,
+            now=now,
+        )
+        return await _recorded(db, "", credit, completion, now)
+
+
+async def record_self_report(
+    db: Database, user_id: str, quest_id: str, *, now: datetime | None = None
+) -> FinishResult:
+    """Record "I solved it somewhere else". It plans a review and proves nothing."""
+    return await _record_without_attempt(db, user_id, quest_id, missed=False, now=now)
+
+
+async def record_miss(
+    db: Database, user_id: str, quest_id: str, *, now: datetime | None = None
+) -> FinishResult:
+    """Record a miss that the learner confirmed outside a review session."""
+    return await _record_without_attempt(db, user_id, quest_id, missed=True, now=now)

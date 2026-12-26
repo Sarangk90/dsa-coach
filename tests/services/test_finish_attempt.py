@@ -1,0 +1,387 @@
+"""One service decides credit, memory and schedule."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from dsa_coach.domain.memory_decay import (
+    completion_retrievability,
+    days_until_target_retention,
+    update_stability,
+)
+from dsa_coach.domain.readiness import review_due_date
+from dsa_coach.services.attempts import finish_attempt, record_self_report
+from dsa_coach.services.practice import AttemptConflictError, current, review
+from dsa_coach.storage.db import Database
+from dsa_coach.storage.models import QuestCompletion
+from tests.attempt_helpers import (
+    DRAFT,
+    OTHER_SOLUTION,
+    SOLUTION,
+    TWO_SUM,
+    Learner,
+    day,
+    solved_before,
+)
+
+
+@pytest.fixture
+async def db(tmp_path):
+    async with Database(tmp_path / "coach.db") as database:
+        yield database
+
+
+@pytest.fixture
+def learner(db):
+    return Learner(db)
+
+
+@pytest.fixture
+async def old_learner(db):
+    """A problem solved 30 days before day 1, with a stability of 30 days."""
+    await solved_before(db, TWO_SUM)
+    return Learner(db)
+
+
+def due_date(completion: QuestCompletion) -> date:
+    return review_due_date(
+        completion.completed_at, completion.last_reviewed, completion.next_review_in
+    )
+
+
+def due_in(learner: Learner, completion: QuestCompletion) -> int:
+    return (due_date(completion) - learner.today).days
+
+
+# ==================== Rows of the memory table ====================
+
+
+@pytest.mark.parametrize("credit", ["explained", "coded", "both"])
+async def test_new_problem_with_a_proof(learner, credit):
+    if credit != "coded":
+        await learner.points()
+    if credit != "explained":
+        await learner.run()
+    result = await learner.finish()
+    c = await learner.completion()
+    [event] = await learner.events()
+    assert (result.status, result.credit, event.credit) == ("recorded", credit, credit)
+    assert (c.stability_days, due_in(learner, c)) == (4.0, 1)
+    assert c.success is (credit != "explained")
+    assert event.attempt_id == learner.attempt.id
+    assert result.next_review_date == "2026-03-02"
+    assert result.message == "Saved. Next review 2026-03-02."
+
+
+async def test_known_problem_with_a_proof(old_learner):
+    before = await old_learner.completion()
+    await old_learner.run()
+    await old_learner.finish()
+    after = await old_learner.completion()
+    recall = completion_retrievability(before, old_learner.today)
+    stability, peak = update_stability(30, 30, recall, success=True)
+    assert (after.stability_days, after.peak_stability_days) == (stability, peak)
+    assert due_in(old_learner, after) == days_until_target_retention(stability)
+    assert after.review_count == before.review_count + 1
+
+
+async def test_new_problem_after_a_shown_solution(learner):
+    await learner.show("pseudocode")
+    await learner.run()
+    result = await learner.finish()
+    c = await learner.completion()
+    [event] = await learner.events()
+    assert (result.credit, result.state, c.stability_days) == (
+        "learning",
+        "learning",
+        1.5,
+    )
+    assert (due_in(learner, c), c.success) == (1, True)
+    assert (event.hints_used, event.was_blind) == (1, None)  # rollback guard
+    assert result.message == (
+        "You worked through it with a solution. Next, recall it on your own. "
+        "Next review 2026-03-02."
+    )
+
+
+async def test_known_problem_after_a_shown_solution(old_learner):
+    await old_learner.show()
+    await old_learner.points()
+    assert (await old_learner.finish()).credit == "learning"
+    c = await old_learner.completion()
+    assert c.stability_days == pytest.approx(30 * 1.15)
+    assert due_in(old_learner, c) == days_until_target_retention(c.stability_days)
+
+
+async def test_same_day_passes_grow_memory_once(old_learner):
+    await old_learner.run()
+    await old_learner.finish()
+    first = await old_learner.completion()
+    for code in (OTHER_SOLUTION, DRAFT):
+        await old_learner.run(code=code)
+        assert (await old_learner.finish()).status == "recorded"
+    assert await old_learner.completion() == first
+    assert len(await old_learner.events()) == 4
+
+
+async def test_a_pass_after_an_explanation_today_marks_the_problem_solved(learner):
+    await learner.points()
+    await learner.finish()
+    before = await learner.completion()
+    await learner.run()
+    await learner.finish()
+    after = await learner.completion()
+    assert (before.success, after.success) == (False, True)
+    assert after.stability_days == before.stability_days == 4.0
+
+
+async def test_a_claim_today_does_not_block_a_proof_today(learner):
+    await learner.finish("self_reported")
+    await learner.run()
+    await learner.finish()
+    assert (await learner.completion()).stability_days == 4.0
+
+
+async def test_shaky_with_a_proof(old_learner):
+    await old_learner.review(blind=False)
+    await old_learner.run()
+    result = await old_learner.finish("shaky")
+    c = await old_learner.completion()
+    assert result.credit == "coded"
+    assert c.stability_days == pytest.approx(30 * 1.15)
+    assert due_in(old_learner, c) == 2
+
+
+async def test_shaky_without_a_proof_is_a_claim(old_learner):
+    before = await old_learner.completion()
+    await old_learner.review()
+    assert (await old_learner.finish("shaky")).credit == "self_reported"
+    after = await old_learner.completion()
+    assert after.stability_days == before.stability_days
+
+
+async def test_confirmed_miss(old_learner):
+    await old_learner.review()
+    result = await old_learner.finish("missed")
+    c = await old_learner.completion()
+    event = (await old_learner.events())[-1]
+    assert c.stability_days == pytest.approx(30 * 0.35)
+    assert (due_in(old_learner, c), c.success) == (1, True)
+    assert (event.success, event.credit, result.credit) == (False, None, None)
+    assert result.message == (
+        "You found something worth practising. We'll revisit it tomorrow."
+    )
+
+
+async def test_know_this_moves_only_the_date(old_learner):
+    before = await old_learner.completion()
+    result = await old_learner.finish("self_reported")
+    after = await old_learner.completion()
+    expected = before.model_copy(update={"next_review_in": after.next_review_in})
+    assert after == expected
+    assert due_date(after) == old_learner.today + timedelta(days=2)
+    event = (await old_learner.events())[-1]
+    assert (event.credit, event.assistance_tracked) == ("self_reported", False)
+    assert result.message == "Noted. We'll check it together in 2 days."
+
+
+async def test_claim_on_a_new_problem(learner):
+    result = await record_self_report(learner.db, "default", TWO_SUM, now=learner.now)
+    c = await learner.completion()
+    assert (c.stability_days, c.success, due_in(learner, c)) == (1.0, True, 2)
+    assert (result.state, (await learner.state()).evidence) == (
+        "learning",
+        "self_reported",
+    )
+
+
+async def test_partial_finish_changes_nothing_then_completes(learner):  # C4
+    await learner.points("approach", "why")
+    saved = await learner.finish()
+    assert (saved.status, await learner.completion()) == ("saved", None)
+    assert saved.message == (
+        "Your work is saved. Continue any time from where you stopped."
+    )
+    learner.day(3)
+    await learner.points("edge_cases", "complexity")
+    assert (await learner.finish()).credit == "explained"
+
+
+async def test_reading_a_solution_keeps_memory(old_learner):  # C2
+    before = await old_learner.completion()
+    await old_learner.show("code")
+    result = await old_learner.finish()
+    assert (result.status, len(await old_learner.events())) == ("nothing", 1)
+    assert result.message == (
+        "Nothing to save yet. Explain an idea or run some code first."
+    )
+    assert await old_learner.completion() == before
+
+
+# ==================== Order, repeats and conflicts ====================
+
+
+async def test_first_miss_applies_after_a_pass_today(old_learner):
+    await old_learner.run()
+    await old_learner.finish()
+    grown = (await old_learner.completion()).stability_days
+    for _ in range(2):  # the second miss of the day changes nothing more
+        await old_learner.review()
+        await old_learner.finish("missed")
+        c = await old_learner.completion()
+        assert c.stability_days == pytest.approx(grown * 0.35, abs=0.01)
+        assert due_in(old_learner, c) == 1
+
+
+async def test_a_claim_after_a_miss_today_keeps_the_date(old_learner):
+    await old_learner.review()
+    await old_learner.finish("missed")
+    await old_learner.review()
+    result = await old_learner.finish("self_reported")
+    assert due_in(old_learner, await old_learner.completion()) == 1
+    assert result.message == "Noted. Next review 2026-03-02."
+
+
+async def test_same_finish_twice_writes_once(learner):
+    await learner.run()
+    first = await learner.finish()
+    second = await learner.finish_again()
+    assert first == second
+    assert len(await learner.events()) == 1
+
+
+async def test_two_tabs_with_different_outcomes(old_learner):
+    await old_learner.review()
+    await old_learner.finish("missed")
+    with pytest.raises(AttemptConflictError):
+        await old_learner.finish_again("self_reported")
+    assert len(await old_learner.events()) == 2
+
+
+async def test_a_saved_finish_can_be_repeated_and_completed(learner):
+    for _ in range(2):
+        assert (await learner.finish()).status == "nothing"
+    await learner.run()
+    assert (await learner.finish()).status == "recorded"
+
+
+async def test_evidence_wins_over_a_claim(old_learner):
+    await old_learner.review()
+    await old_learner.run()
+    assert (await old_learner.finish("self_reported")).credit == "coded"
+
+
+async def test_missed_new_problem_is_scheduled_but_not_solved(learner):
+    await learner.review(kind="mock")
+    result = await learner.finish("missed")
+    c = await learner.completion()
+    assert (c.success, c.stability_days, due_in(learner, c)) == (False, 1.0, 1)
+    assert (result.state, (await learner.state()).solved) == ("learning", False)
+    learner.day(2)
+    await learner.run()
+    await learner.finish()
+    assert (await learner.completion()).success is True
+
+
+async def test_a_miss_never_unsolves(old_learner):
+    await old_learner.review()
+    await old_learner.finish("missed")
+    assert (await old_learner.completion()).success is True
+
+
+async def test_wrong_owner_or_outcome(learner):
+    attempt = await learner.open()
+    with pytest.raises(LookupError):
+        await finish_attempt(learner.db, "someone", attempt.id, "progressed")
+    with pytest.raises(LookupError):
+        await finish_attempt(learner.db, "default", "missing", "progressed")
+    with pytest.raises(ValueError, match="outcome"):
+        await finish_attempt(learner.db, "default", attempt.id, "mastered")
+    with pytest.raises(LookupError):
+        await record_self_report(learner.db, "default", "not_a_real_problem_xyz")
+
+
+# ==================== Blind evidence and the queue ====================
+
+
+@pytest.mark.parametrize(
+    "kind, blind, revealed, expected",
+    [
+        ("review", True, False, True),
+        ("review", True, True, False),
+        ("review", False, False, False),
+        ("mock", False, False, True),
+    ],
+)
+async def test_was_blind(old_learner, kind, blind, revealed, expected):
+    attempt = await old_learner.review(blind=blind, kind=kind)
+    if revealed:
+        session = await old_learner.db.get_session(attempt.session_id)
+        queue = session.metadata["review_queue"]
+        queue[0]["revealed"] = True
+        await old_learner.db.update_session_metadata(
+            session.id, {"review_queue": queue}
+        )
+    await old_learner.run()
+    await old_learner.finish()
+    assert (await old_learner.events())[-1].was_blind is expected
+    assert old_learner.attempt.was_blind is expected
+
+
+@pytest.mark.parametrize(
+    "work, outcome, status, finished",
+    [
+        ("run", "progressed", "independent", True),
+        ("assisted", "progressed", "assisted", True),
+        (None, "missed", "miss", True),
+        (None, "self_reported", "self_reported", True),
+        (None, "progressed", "pending", False),
+        ("point", "progressed", "pending", False),
+    ],
+)
+async def test_queue_item_follows_the_result(
+    old_learner, work, outcome, status, finished
+):
+    db, attempt = old_learner.db, await old_learner.review()
+    if work == "assisted":
+        await old_learner.show()
+    if work in ("run", "assisted"):
+        await old_learner.run(code=SOLUTION)
+    if work == "point":
+        await old_learner.points("why")
+    for _ in range(2):  # a repeated request gives the same answer
+        result = await review(
+            db,
+            "default",
+            TWO_SUM,
+            session_id=attempt.session_id,
+            success=True,
+            hints_used=0,
+            next_review_in_days=None,
+            outcome=outcome,
+        )
+    session = await db.get_session(attempt.session_id)
+    item = current(session)
+    assert item is not None
+    assert item["status"] == status
+    assert (session.metadata["warmup_state"] == "done") is finished
+    assert item.get("next_review_date") == result.next_review_date
+
+
+async def test_full_example_reaches_interview_ready(learner):
+    await learner.show()
+    assert (await learner.state()).state == "to_do"
+    learner.day(2)
+    await learner.points()
+    await learner.finish()
+    assert (await learner.state()).state == "explained"
+    learner.day(4)
+    await learner.run()
+    await learner.finish()
+    assert (await learner.state()).state == "verified"
+    learner.day(10)
+    await learner.review()
+    await learner.run(code=SOLUTION)
+    await learner.finish()
+    assert (await learner.state()).state == "interview_ready"
+    assert day(10).date() == learner.today

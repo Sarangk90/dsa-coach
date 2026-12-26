@@ -13,6 +13,7 @@ from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.ai.skill_router import select_skills
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
+from tests.attempt_helpers import prove
 
 
 def test_skill_router_detects_quick_rep_and_mock_intent_from_user_message():
@@ -190,10 +191,11 @@ async def test_proactive_opening_seeded_as_turn_0_only_when_user_replies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_evidence", [True, False])
 async def test_run_stream_emits_rep_logged_payload_on_record_review_tool(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, has_evidence
 ):
-    """When the Coach calls record_review during verbal chat, state_updated includes rep_logged."""
+    """state_updated includes rep_logged only if the review was really saved."""
     now = datetime.now()
     call_count = 0
 
@@ -212,7 +214,6 @@ async def test_run_stream_emits_rep_logged_payload_on_record_review_tool(
                             arguments={
                                 "quest_id": "arrays_hashing_two_sum",
                                 "success": True,
-                                "hints_used": 0,
                             },
                         )
                     ],
@@ -241,6 +242,8 @@ async def test_run_stream_emits_rep_logged_payload_on_record_review_tool(
                 next_review_in=1,
             )
         )
+        if has_evidence:
+            await prove(db)
         agent = SDKCoachAgent(db=db, allow_browser=False)
         await agent.initialize()
         await agent.set_mode(
@@ -255,7 +258,9 @@ async def test_run_stream_emits_rep_logged_payload_on_record_review_tool(
             if ev.type == "state_updated":
                 state_events.append(ev.data)
 
-        assert any(e.get("rep_logged") for e in state_events)
+        assert any(e.get("rep_logged") for e in state_events) is has_evidence
+        if not has_evidence:
+            return
         rep = next(e["rep_logged"] for e in state_events if e.get("rep_logged"))
         assert rep["kind"] == "review"
         assert rep["quest_id"] == "arrays_hashing_two_sum"

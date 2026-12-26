@@ -16,6 +16,7 @@ from dsa_coach.tools.consolidated import (
     start_quest,
 )
 from dsa_coach.tools.quest_helpers import _resolve_canonical_quest_id
+from tests.attempt_helpers import prove
 
 
 @pytest_asyncio.fixture
@@ -131,6 +132,7 @@ async def test_record_review_resolves_alias_to_existing_completion(test_db: Data
         )
     )
 
+    await prove(test_db, "graphs_course_schedule", user_id=user_id)
     result = await record_review(
         db=test_db,
         quest_id="course_schedule",

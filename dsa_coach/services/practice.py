@@ -4,13 +4,15 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ..curriculum import resolve_canonical_quest_id
 from ..storage.db import Database
 from ..storage.models import Session
-from .progress_recorder import ReviewOutcome, record_review_result
+
+if TYPE_CHECKING:
+    from .attempts import FinishResult
 
 
 class AttemptConflictError(ValueError):
@@ -132,6 +134,13 @@ async def mark_help(db: Database, sid: str, reveal: bool = False) -> None:
         )
 
 
+_ITEM_STATUS = {
+    None: "miss",
+    "learning": "assisted",
+    "self_reported": "self_reported",
+}
+
+
 async def review(
     db: Database,
     user: str,
@@ -139,10 +148,21 @@ async def review(
     *,
     session_id: str | None,
     success: bool,
-    hints_used: int,
-    next_review_in_days: int | None,
+    hints_used: int = 0,  # no effect: the evidence decides the credit
+    next_review_in_days: int | None = None,
     key: str | None = None,
-) -> ReviewOutcome | None:
+    outcome: str | None = None,
+) -> "FinishResult | None":
+    """Finish a review and move its question. ``None`` if there is nothing to review."""
+    from .attempts import (
+        FinishResult,
+        finish_attempt,
+        record_miss,
+        record_self_report,
+        session_attempt,
+    )
+
+    outcome = outcome or ("progressed" if success else "missed")
     async with db.transaction():
         s = await db.get_session(session_id) if session_id else None
         if session_id and (not s or s.user_id != user):
@@ -151,63 +171,46 @@ async def review(
         meta = s.metadata if s else {}
         queue = meta.get("review_queue", [])
         item = next((i for i in queue if i["quest_id"] == q), None)
-        if item:
-            if key and key != item["key"]:
-                raise AttemptConflictError("Attempt changed. Reload this session.")
-            key = item["key"]
-            hints_used = max(hints_used, item["hints"])
-        fields = {
-            "quest_id": q,
-            "success": success,
-            "hints_used": hints_used,
-            "days": next_review_in_days,
-            "session_id": session_id,
-        }
+        if s is None or item is None:
+            if not await db.get_quest_completion(user, q):
+                return None
 
-        async def write() -> dict:
-            if item and (
+            async def write() -> dict:
+                record = record_miss if outcome == "missed" else record_self_report
+                return asdict(await record(db, user, q))
+
+            fields = {"quest_id": q, "outcome": outcome, "session_id": session_id}
+            return FinishResult(**await once(db, user, "review", key, fields, write))
+
+        if key and key != item["key"]:
+            raise AttemptConflictError("Attempt changed. Reload this session.")
+        attempt = await db.get_attempt(item["key"])
+        finished = attempt is not None and attempt.status == "finished"
+        if not finished:
+            if (
                 item["status"] != "pending"
                 or current(s) != item
                 or meta.get("warmup_state") in {"paused", "done"}
-                or (success and item.get("activity") == "relearning")
+                or (outcome != "missed" and item.get("activity") == "relearning")
                 or meta.get("mock_started_at")
             ):
                 raise AttemptConflictError("This attempt has ended.")
-            blind = (
-                bool(meta.get("blind_mode") and item and not item.get("revealed"))
-                if s
-                else None
-            )
-            outcome = await record_review_result(
-                db,
-                user,
-                q,
-                success=success,
-                hints_used=hints_used,
-                next_review_in_days=next_review_in_days,
-                was_blind=blind,
-                recognition_recorded=bool(item and item.get("recognized")),
-            )
-            if not outcome:
-                return {}
-            if item and s:
-                item.update(
-                    status=("assisted" if hints_used else "independent")
-                    if success
-                    else "miss",
-                    memory_summary=outcome.memory_summary,
-                    next_review_date=outcome.next_review_date,
-                )
-                patch: dict[str, Any] = {"review_queue": queue}
-                if all(i["status"] != "pending" for i in queue):
-                    patch["warmup_state"] = "done"
-                    if (
-                        meta.get("daily")
-                        and meta.get("study_date") == date.today().isoformat()
-                    ):
-                        await close_today(db, user)
-                await db.update_session_metadata(s.id, patch)
-            return asdict(outcome)
-
-        saved = await once(db, user, "review", key, fields, write)
-        return ReviewOutcome(**saved) if saved else None
+            attempt = await session_attempt(db, s)
+        assert attempt is not None
+        result = await finish_attempt(
+            db, user, attempt.id, outcome, next_review_in_days=next_review_in_days
+        )
+        if finished or result.status != "recorded":
+            return result
+        item.update(
+            status=_ITEM_STATUS.get(result.credit, "independent"),
+            memory_summary=result.memory_summary,
+            next_review_date=result.next_review_date,
+        )
+        patch: dict[str, Any] = {"review_queue": queue}
+        if all(i["status"] != "pending" for i in queue):
+            patch["warmup_state"] = "done"
+            if meta.get("daily") and meta.get("study_date") == date.today().isoformat():
+                await close_today(db, user)
+        await db.update_session_metadata(s.id, patch)
+        return result

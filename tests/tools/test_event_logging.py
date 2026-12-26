@@ -7,6 +7,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
+from tests.attempt_helpers import queue_session
 
 
 @pytest_asyncio.fixture
@@ -38,19 +39,15 @@ async def test_complete_quest_logs_solve_event(test_db):
 
 @pytest.mark.asyncio
 async def test_record_review_logs_review_event_with_failure(test_db):
-    await start_quest(
+    session = await queue_session(test_db)
+    await record_review(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
-        user_id="u",
-    )
-    await complete_quest(db=test_db, success=True, user_id="u")
-
-    await record_review(
-        db=test_db, quest_id="arrays_hashing_two_sum", success=False, user_id="u"
+        success=False,
+        session_id=session.id,
     )
 
-    events = await test_db.get_practice_events("u")
+    events = await test_db.get_practice_events()
     reviews = [e for e in events if e.event_type == "review"]
     assert len(reviews) == 1
     assert reviews[0].success is False

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -92,18 +93,7 @@ async def review_quest(
             detail=f"Quest has not been completed yet: {payload.quest_id}",
         )
 
-    result = {
-        "quest_id": outcome.quest_id,
-        "pattern_id": outcome.pattern_id,
-        "review_count": outcome.review_count,
-        "next_review_in_days": outcome.next_review_in_days,
-        "next_review_date": outcome.next_review_date,
-        "stability_days": outcome.stability_days,
-        "memory_summary": outcome.memory_summary,
-    }
-    if payload.session_id:
-        result.update(quest_id=payload.quest_id, pattern_id=None)
-    return result
+    return {"quest_id": payload.quest_id, **asdict(outcome)}
 
 
 @router.post("/progress/reschedule")

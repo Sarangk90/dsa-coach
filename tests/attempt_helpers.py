@@ -52,6 +52,41 @@ async def solved_before(db: Database, *quest_ids: str, at: datetime | None = Non
         )
 
 
+async def queue_session(db: Database, quest_id: str = TWO_SUM):
+    """Create an active blind review session with one question."""
+    session = await db.create_session(session_type="review", current_quest=quest_id)
+    return await db.update_session_metadata(
+        session.id,
+        {
+            "review_queue": [slot(quest_id, "Question")],
+            "source": "fast_track",
+            "blind_mode": True,
+            "warmup_state": "active",
+        },
+    )
+
+
+async def prove(
+    db: Database,
+    quest_id: str = TWO_SUM,
+    *,
+    user_id: str = "default",
+    session_id: str | None = None,
+    code: str = SOLUTION,
+) -> Attempt:
+    """Record a passing run now, in the open attempt of a session or a problem."""
+    attempt = None
+    if session_id and (session := await db.get_session(session_id)):
+        attempt = await service.session_attempt(db, session)
+    if attempt is None:
+        attempt = await service.open_practice(
+            db, user_id, quest_id, session_id=None, source="fast_track"
+        )
+    return await service.record_run(
+        db, attempt.id, code, passed=True, started_at=datetime.now()
+    )
+
+
 class Learner:
     """Calls the services like a real learner. Time moves only when asked."""
 
@@ -122,6 +157,21 @@ class Learner:
         updated = await self.db.update_session_metadata(session.id, metadata)
         self.attempt = await service.session_attempt(self.db, updated, now=self._tick())
         return self.attempt
+
+    async def finish(self, outcome: str = "progressed", **kwargs):
+        attempt = await self.open()
+        result = await service.finish_attempt(
+            self.db, "default", attempt.id, outcome, now=self._tick(), **kwargs
+        )
+        self.attempt = await self.db.get_attempt(attempt.id)
+        return result
+
+    async def finish_again(self, outcome: str = "progressed"):
+        """Send the finish of the same attempt once more."""
+        assert self.attempt is not None
+        return await service.finish_attempt(
+            self.db, "default", self.attempt.id, outcome, now=self._tick()
+        )
 
     async def events(self):
         events = await self.db.get_practice_events()

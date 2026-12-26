@@ -13,6 +13,7 @@ import pytest_asyncio
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
+from tests.attempt_helpers import prove
 
 
 @pytest_asyncio.fixture
@@ -288,11 +289,11 @@ async def test_progress_with_hints_calculates_correctly(test_db: Database):
     )
 
     # A clean review should redeem the hinted completion to full credit (+5 points).
+    await prove(test_db, "arrays_hashing_group_anagrams", user_id=user_id)
     await record_review(
         db=test_db,
         quest_id="arrays_hashing_group_anagrams",
         success=True,
-        hints_used=0,
         user_id=user_id,
     )
 

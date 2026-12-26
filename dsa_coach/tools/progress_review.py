@@ -8,9 +8,11 @@ from typing import Literal
 
 from ..curriculum import get_pattern_name, get_problem_name
 from ..domain.review_scheduling import anchor_relative_interval
-from ..services.practice import review as record_review_result
+from ..services.attempts import finish_attempt, open_practice
+from ..services.practice import review
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
+from .evidence import finish_message
 from .quest_helpers import (
     _find_quest,
     _get_solutions_dir,
@@ -104,13 +106,13 @@ async def get_progress_summary(
 @tool(
     name="record_review",
     description=(
-        "Record a spaced repetition review. Call this immediately after the "
-        "student finishes reviewing a due problem - before telling them it's "
-        "logged or mentioning the next review date. Saying it's recorded "
-        "without calling this tool means nothing was actually saved. By "
-        "default the next review date is computed automatically; pass "
+        "Finish a spaced repetition review. Call this when the student has "
+        "finished reviewing a due problem - before telling them it is saved or "
+        "mentioning the next review date. The app decides the credit from what "
+        "the student explained and coded, so you cannot choose it. If the "
+        "result says that something is missing, ask only for that. Pass "
         "next_review_in_days (days from today, e.g. 1 for tomorrow) only if "
-        "the student explicitly asks for a specific timing instead."
+        "the student explicitly asks for a specific timing."
     ),
     category="consolidated",
 )
@@ -118,28 +120,19 @@ async def record_review(
     db: Database,
     quest_id: str,
     success: bool = True,
-    hints_used: int = 0,
     user_id: str = "default",
     next_review_in_days: int | None = None,
     session_id: str | None = None,
 ) -> ToolResult:
     """
-    Record a spaced repetition review.
-
-    Delegates the actual recording (schedule update, practice event, derived
-    stats) to ``dsa_coach.services.progress_recorder.record_review_result`` -
-    the same function the dashboard's review Pass/Fail buttons use, so the
-    two surfaces can never disagree about cadence or derived progress. This
-    tool keeps only the argument validation and ``ToolResult`` formatting.
+    Finish a spaced repetition review.
 
     :param quest_id: The quest that was reviewed
-    :param success: Whether the review was successful
-    :param hints_used: Number of hints used during the review (0 = clean review)
+    :param success: False only if the student confirmed that they missed it
     :param next_review_in_days: Explicit override for when to review this again
-        (days from today, e.g. 1 for "tomorrow"). Skips the automatic
-        interview-aware cadence entirely - only set this when the student
+        (days from today, e.g. 1 for "tomorrow"). Only set this when the student
         explicitly asks for specific timing, not for a normal review.
-    :return: Updated review schedule
+    :return: What was saved, or what is still missing
     """
     if next_review_in_days is not None and next_review_in_days < 0:
         return ToolResult(
@@ -147,36 +140,43 @@ async def record_review(
             error="next_review_in_days must be 0 or greater",
         )
 
-    outcome = await record_review_result(
-        db,
-        user_id,
-        quest_id,
-        success=success,
-        hints_used=hints_used,
-        next_review_in_days=next_review_in_days,
-        session_id=session_id,
-    )
-    if outcome is None:
-        canonical_quest_id = _resolve_canonical_quest_id(quest_id)
+    session = await db.get_session(session_id) if session_id else None
+    if session and session.metadata.get("review_queue"):
+        outcome = await review(
+            db,
+            user_id,
+            quest_id,
+            success=success,
+            next_review_in_days=next_review_in_days,
+            session_id=session_id,
+        )
+        assert outcome is not None
+        return finish_message(outcome)
+
+    canonical = _resolve_canonical_quest_id(quest_id)
+    if not await db.get_quest_completion(user_id, canonical):
+        return ToolResult(
+            success=False, error=f"Quest '{canonical}' not found in completions"
+        )
+    if not success:
         return ToolResult(
             success=False,
-            error=f"Quest '{canonical_quest_id}' not found in completions",
+            error=(
+                "You cannot record a miss here. Tell the student to use the Miss "
+                "button if they want to revisit this problem tomorrow."
+            ),
         )
-
-    return ToolResult(
-        success=True,
-        data={
-            "quest_id": outcome.quest_id,
-            "review_count": outcome.review_count,
-            "next_review_in_days": outcome.next_review_in_days,
-            "next_review_date": outcome.next_review_date,
-            "stability_days": outcome.stability_days,
-            "memory_summary": outcome.memory_summary,
-        },
-        message=(
-            f"Review recorded ({outcome.memory_summary}). "
-            f"Next review in {outcome.next_review_in_days} days."
-        ),
+    attempt = await open_practice(
+        db, user_id, canonical, session_id=session_id, source="fast_track"
+    )
+    return finish_message(
+        await finish_attempt(
+            db,
+            user_id,
+            attempt.id,
+            "progressed",
+            next_review_in_days=next_review_in_days,
+        )
     )
 
 

@@ -7,6 +7,7 @@ from dsa_coach.api.app import create_app
 from dsa_coach.services.practice import review
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools.progress_review import record_review
+from tests.attempt_helpers import prove
 
 
 @pytest.fixture
@@ -76,9 +77,12 @@ async def test_manual_and_chat_share_receipt_and_checkpoint(studio, agent_first)
         assert res.success
         return res.data
 
+    await prove(db, session_id=sid)
     first, second = (tool, manual) if agent_first else (manual, tool)
     result = await first()
-    assert (await second())["review_count"] == result["review_count"]
+    again = await second()
+    assert again["next_review_date"] == result["next_review_date"]
+    assert again["credit"] == result["credit"] == "coded"
     assert (
         await c.post("progress/review", json={**data, "success": False})
     ).status_code == 409
@@ -102,6 +106,7 @@ async def test_rollback_and_retry(studio, monkeypatch):
     c, db = studio
     s = (await c.post("sessions", json={"mode": "reviewing", "launch": "one"})).json()
     sid = s["id"]
+    await prove(db, session_id=sid)
     with monkeypatch.context() as m:
 
         async def fail(*args):
@@ -635,6 +640,7 @@ async def test_review_and_drill_share_one_recognition_result(studio, drill_first
     drill = {**attempt, "pattern_id": "arrays_hashing", "correct": True}
     if drill_first:
         assert (await c.post("drill/record", json=drill)).is_success
+    await prove(db, session_id=session["id"])
     assert (
         await c.post("progress/review", json={**attempt, "success": True})
     ).is_success

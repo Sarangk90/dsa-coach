@@ -825,6 +825,7 @@ class SDKCoachAgent:
                             tc.name in ("record_review", "complete_quest")
                             and raw_res.success
                             and isinstance(raw_res.data, dict)
+                            and raw_res.data.get("status", "recorded") == "recorded"
                         ):
                             from ..curriculum import get_problem_name
 
@@ -844,6 +845,7 @@ class SDKCoachAgent:
                                 "next_review_date": raw_res.data.get(
                                     "next_review_date"
                                 ),
+                                "message": raw_res.data.get("message") or "",
                                 "memory_summary": raw_res.data.get("memory_summary")
                                 or "",
                                 "pattern_progress": raw_res.data.get(

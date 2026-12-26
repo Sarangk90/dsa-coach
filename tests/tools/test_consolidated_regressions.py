@@ -22,6 +22,7 @@ from dsa_coach.tools.consolidated import (
 )
 from dsa_coach.tools.quest_helpers import _get_all_quests_for_pattern
 from dsa_coach.tools.registry import ToolRegistry
+from tests.attempt_helpers import prove
 
 
 def test_record_review_tool_description_carries_its_own_call_timing():
@@ -185,6 +186,7 @@ async def test_record_review_handles_missing_and_spacing_updates(test_db: Databa
         )
     )
 
+    await prove(test_db, user_id=user_id)
     success_review = await record_review(
         db=test_db,
         quest_id=quest_id,
@@ -192,19 +194,11 @@ async def test_record_review_handles_missing_and_spacing_updates(test_db: Databa
         user_id=user_id,
     )
     assert success_review.success
-    assert success_review.data["review_count"] == 1
-    assert success_review.data["next_review_in_days"] >= 3
-    assert success_review.data["stability_days"] > 2.0
-
-    failed_review = await record_review(
-        db=test_db,
-        quest_id=quest_id,
-        success=False,
-        user_id=user_id,
-    )
-    assert failed_review.success
-    assert failed_review.data["review_count"] == 2
-    assert failed_review.data["next_review_in_days"] == 1
+    assert success_review.data["credit"] == "coded"
+    reviewed = await test_db.get_quest_completion(user_id, quest_id)
+    assert reviewed.review_count == 1
+    assert reviewed.next_review_in >= 3
+    assert reviewed.stability_days > 2.0
 
 
 @pytest.mark.asyncio
