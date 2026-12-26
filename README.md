@@ -13,17 +13,37 @@ Open **Visual lab** from Coach to explore a sliding window, an LRU cache, breadt
 
 Use **Open in editor** on a Python block to try a separate scratch draft. The transfer never runs code or edits a solution automatically. Review the code before running it. Local Python runs as your user and is intended for trusted code.
 
-**Run** (Cmd/Ctrl + Enter) accepts scripts, functions and common LeetCode methods. With an active problem it can also wrap a function body containing a return statement using the starter signature. In a scratchpad without a problem, a unique matching definition can trigger local tests. Script output and scratch runs never grant practice credit.
+**Run** (Cmd/Ctrl + Enter) accepts scripts, functions and common LeetCode methods. With an active problem it can also wrap a function body containing a return statement using the starter signature. In a scratchpad without a problem, a unique matching definition can trigger local tests. Script output and scratch runs are never saved as evidence.
 
 **Run & visualize** captures up to 60 steps from a script or the first failing visible test with recorded steps, falling back to the first visible replay. The replay shows selected locals before each line and on exit, with the first 30 elements of a sequence. Hidden tests are excluded from replay. No code is sent to Coach by these local actions.
+
+## How progress works
+
+Ask as many questions as you like. Questions and hints never cost anything.
+
+| State | What it means |
+|---|---|
+| To do | Not started |
+| Learning | You worked on it, with a solution or before the app kept evidence |
+| Coded | You coded it on your own and all tests passed |
+| Interview-ready | You recalled it on your own at least 5 days later |
+
+The server also stores what you explain. The **Explained** and **Verified** states appear after the accuracy check of Phase 2.
+
+- **Finish** saves the work. The server decides the credit from your runs and explanations. Unfinished work stays for the next session.
+- **Show me the solution** is part of learning. Work on the same day counts as Learning. From the next day you can prove it on your own.
+- **I know this** and **I solved it somewhere else** plan a check in 2 days. They do not change mastery.
+- **Miss** shows "Needs a refresh" at once and never lowers a state.
+- Problems without tests cannot be Coded yet.
+- Solves from before this version stay in your total as "solved earlier".
 
 ## Review and interview sessions
 
 Coach saves a review after you or the coach record it. The receipt shows the outcome. Only the session queue offers a next question. Pause keeps your place. Finishing early or skipping today leaves unresolved due dates unchanged. Extra practice remains available in Progress.
 
-Run and pattern drills stay local. Review Code and Debug send the snippet to the configured coach. Practice drafts in a blank workbench recover on reload in the same tab. Closing the tab can lose them. They never replace the reference solution. During a timed interview, asking for a hint marks the attempt assisted. Finish freezes the clock even if the debrief needs a retry.
+Run and pattern drills stay local. Review Code and Debug send the snippet to the configured coach. Practice drafts in a blank workbench recover on reload in the same tab, and your last run is saved. They never replace the reference solution. During a timed interview, asking for a hint marks the attempt assisted. Finish freezes the clock even if the debrief needs a retry.
 
-The local database migrates to schema 10 at startup after a backup of the previous schema. Restart the Python server after building the updated frontend. Historical reviews without blind-mode evidence remain unclassified for blind recall.
+The local database migrates to schema 11 at startup after a backup of the previous schema. Schema 11 only adds data, so the previous app version can still open the database. Restart the Python server after building the updated frontend. Historical reviews without blind-mode evidence remain unclassified for blind recall.
 - **One Clean Interface:** FastAPI + React studio with SSE streaming, collapsible Python 3 CodeMirror 6 workbench, curated test runner, inline visual traces (`dsviz` / `mermaid` / interactive Trace drawer), and honest mastery tracking.
 
 ## Quick Start

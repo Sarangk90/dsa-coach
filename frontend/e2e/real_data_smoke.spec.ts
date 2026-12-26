@@ -46,8 +46,9 @@ test.describe("Real Production DB Copy Smoke Test", () => {
     await expect(page.locator("table tbody tr").first()).toBeVisible();
 
     // Return to Coach and start today's review cleanly (verbal-first, no forced Code Drawer!)
-    await page.getByRole("button", { name: "Coach" }).click();
-    await page.getByRole("button", { name: /Start 3-item review/i }).click();
+    // Moving a review changed the suggestions, so load the current ones.
+    await page.goto("/");
+    await page.getByRole("button", { name: /Start warm-up/ }).click();
     await expect(page.locator("article").first()).toBeVisible();
 
     // Zero uncaught page errors across the entire real-data walkthrough!

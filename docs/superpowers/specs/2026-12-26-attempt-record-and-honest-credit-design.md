@@ -420,3 +420,22 @@ problems later became Explained or Coded, and active days. One learner cannot pr
 File and component boundaries, exact label text, and prompt edits in `core.md`,
 `guided_practice.md`, `blind_review.md` and `sprint_15m.md`. Update the schema version in `README.md` and
 `CLAUDE.md`, which still says v8.
+
+## Changes made in Phase 1
+
+| # | Change |
+|---|---|
+| C1 | "Problems solved" counts all tracks and is the first number. Earlier solves stay, marked "solved earlier", with no invented evidence. |
+| C2 | A shown solution alone changes no state, memory or date. A pass or a full explanation afterwards earns Learning. |
+| C3 | A confirmed miss shows "Needs a refresh" at once. The state stays. |
+| C4 | Unfinished work stays in the open attempt. Practice continues from it, and a review starts from zero. Partial work never changes memory. |
+| C5 | One new table, `attempts`. `draft_code` replaces `passed_code`. `status` is `open` or `finished`. |
+| C6 | Running an old saved solution is not proof. The same is true for code written with a solution shown, when it runs again unchanged. |
+| C7 | Explained evidence is stored now. The label waits for the Phase 2 accuracy check (`EXPLAINED_RELEASED`). |
+
+Found during the build:
+
+- A solution file that changed during an attempt without help is own work, not a shown solution.
+- The editor opens the next attempt right after Finish.
+- Finish and Miss are also in the review details panel, and they stay available during a lesson.
+- NeetCode pattern percentages no longer reuse the stored Fast Track value. A pattern with 0 of 3 solved showed 100%; it now shows 10%.
