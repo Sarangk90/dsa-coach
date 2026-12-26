@@ -16,9 +16,9 @@ from dsa_coach.api.schemas import (
     UpdateInterviewDateRequest,
 )
 from dsa_coach.api.state import AppState
-from dsa_coach.curriculum import resolve_canonical_quest_id
+from dsa_coach.curriculum import get_problem_name, resolve_canonical_quest_id
 from dsa_coach.domain.review_scheduling import anchor_relative_interval
-from dsa_coach.services.progress_recorder import record_solve
+from dsa_coach.services.attempts import record_miss, record_self_report
 
 from ..services.practice import AttemptConflictError, current, once, review
 
@@ -35,34 +35,23 @@ async def solve_quest(
     request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
+    """Record "I solved it somewhere else". It plans a review and proves nothing."""
     st = _state(request)
 
+    record = record_self_report if payload.success else record_miss
+
     async def write() -> dict:
-        outcome = await record_solve(
-            st.db,
-            st.user_id,
-            payload.quest_id,
-            success=payload.success,
-            time_minutes=payload.time_minutes,
-            hints_used=payload.hints_used,
-            mode=payload.source,
-        )
-        if outcome is None:
+        try:
+            result = await record(st.db, st.user_id, payload.quest_id)
+        except LookupError as exc:
             raise HTTPException(
                 status_code=404, detail=f"Unknown quest_id: {payload.quest_id}"
-            )
-
+            ) from exc
+        quest_id = resolve_canonical_quest_id(payload.quest_id)
         return {
-            "quest_id": outcome.quest_id,
-            "title": outcome.title,
-            "pattern_id": outcome.pattern_id,
-            "pattern_progress": outcome.pattern_progress,
-            "already_completed": outcome.already_completed,
-            "milestone_awarded": outcome.milestone_awarded,
-            "total_quests_completed": outcome.total_quests_completed,
-            "completed_at": outcome.completed_at.isoformat()
-            if outcome.completed_at
-            else None,
+            "quest_id": quest_id,
+            "title": get_problem_name(quest_id),
+            **asdict(result),
         }
 
     return await once(

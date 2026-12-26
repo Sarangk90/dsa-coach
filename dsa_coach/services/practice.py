@@ -107,6 +107,10 @@ async def practice_activity(
             raise AttemptConflictError("This practice question is no longer active.")
         patch: dict[str, Any] = {"review_queue": s.metadata["review_queue"]}
         if action == "relearn":
+            from .attempts import record_solution_shown, session_attempt
+
+            if attempt := await session_attempt(db, s):
+                await record_solution_shown(db, attempt.id, "walkthrough")
             if item["status"] == "pending":
                 item["hints"] = max(1, item["hints"])
             item.setdefault("lesson_turn", turn)
@@ -191,7 +195,6 @@ async def review(
                 item["status"] != "pending"
                 or current(s) != item
                 or meta.get("warmup_state") in {"paused", "done"}
-                or (outcome != "missed" and item.get("activity") == "relearning")
                 or meta.get("mock_started_at")
             ):
                 raise AttemptConflictError("This attempt has ended.")

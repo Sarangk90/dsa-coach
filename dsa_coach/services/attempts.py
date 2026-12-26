@@ -54,7 +54,7 @@ def _shown_at(entry: dict) -> datetime:
     return datetime.fromisoformat(entry["at"])
 
 
-async def _shown_solutions(db: Database, attempt: Attempt) -> list[datetime]:
+async def shown_solutions(db: Database, attempt: Attempt) -> list[datetime]:
     """Return every time a solution of this problem was shown, in any session."""
     attempts = await db.get_attempts(attempt.user_id, attempt.quest_id)
     return [_shown_at(s) for a in attempts for s in a.solutions_shown]
@@ -239,7 +239,7 @@ async def record_points(
             points,
             message_id=message_id,
             at=said_at,
-            independent=is_independent(said_at, await _shown_solutions(db, attempt)),
+            independent=is_independent(said_at, await shown_solutions(db, attempt)),
         )
         await db.update_attempt(attempt)
         return attempt
@@ -285,7 +285,7 @@ async def record_run(
 # ==================== Finish ====================
 
 
-async def _learner_state(db: Database, user_id: str, quest_id: str) -> str:
+async def learner_state(db: Database, user_id: str, quest_id: str) -> str:
     events = await db.get_practice_events(user_id)
     return problem_state(
         await db.get_attempts(user_id, quest_id),
@@ -334,7 +334,7 @@ async def _recorded(
         attempt_id=attempt_id,
         status="recorded",
         credit=credit,
-        state=await _learner_state(db, completion.user_id, completion.quest_id),
+        state=await learner_state(db, completion.user_id, completion.quest_id),
         next_review_date=due.isoformat(),
         message=_message(credit, due, now.date()),
         memory_summary=_summary(credit, completion),
@@ -384,7 +384,7 @@ async def finish_attempt(
                 attempt_id=attempt.id,
                 status="saved" if partial else "nothing",
                 credit=None,
-                state=await _learner_state(db, user_id, quest_id),
+                state=await learner_state(db, user_id, quest_id),
                 next_review_date=None,
                 message=(
                     "Your work is saved. Continue any time from where you stopped."

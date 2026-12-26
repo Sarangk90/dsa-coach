@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from dsa_coach import paths
+from dsa_coach.api.routes_attempts import router as attempts_router
 from dsa_coach.api.routes_chat import router as chat_router
 from dsa_coach.api.routes_dashboard import router as dashboard_router
 from dsa_coach.api.routes_progress import router as progress_router
@@ -78,6 +79,7 @@ def create_app(
 
     app.include_router(dashboard_router)
     app.include_router(progress_router)
+    app.include_router(attempts_router)
     app.include_router(solutions_router)
     app.include_router(editor_router)
     app.include_router(chat_router)

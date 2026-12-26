@@ -69,7 +69,7 @@ def _is_docstring(stmt: ast.stmt) -> bool:
     )
 
 
-def _is_stub(stmt: ast.stmt) -> bool:
+def is_stub(stmt: ast.stmt) -> bool:
     """True for a docstring, ``pass``, ``...`` or ``raise NotImplementedError``."""
     if isinstance(stmt, ast.Pass) or _is_docstring(stmt):
         return True
@@ -99,10 +99,10 @@ def has_implementation(code: str) -> bool:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]
     if functions:
-        return any(not _is_stub(stmt) for f in functions for stmt in f.body)
+        return any(not is_stub(stmt) for f in functions for stmt in f.body)
     # The runner also accepts a loose function body.
     empty = (ast.Import, ast.ImportFrom, ast.ClassDef)
-    return any(not _is_stub(s) and not isinstance(s, empty) for s in tree.body)
+    return any(not is_stub(s) and not isinstance(s, empty) for s in tree.body)
 
 
 def code_digest(code: str) -> str | None:

@@ -29,7 +29,7 @@ from dsa_coach.storage.models import Session
 from dsa_coach.tools.visual_trace import VisualTraceInput
 
 from ..curriculum import get_problem_name
-from ..services.practice import AttemptConflictError, current, mark_help
+from ..services.practice import AttemptConflictError, current
 from .practice import Action, active_daily, advance, finish_mock, launch, ref
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -523,8 +523,6 @@ async def stream_chat_turn(
                     )
                     # The agent resumed while this item was still blind.
                     await agent.refresh_student_context()
-            if payload.assistance and not s.metadata.get("mock_started_at"):
-                await mark_help(st.db, session_id)
             if (
                 not agent.session.get_messages_for_llm()
                 and not current(s)

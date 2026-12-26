@@ -265,7 +265,7 @@ async def test_api_security_middleware_and_core_endpoints(tmp_path: Path, monkey
                 headers=solve_headers,
             )
             assert solve1.status_code == 200
-            assert solve1.json()["already_completed"] is False
+            assert solve1.json()["credit"] == "self_reported"
 
             solve2 = await client.post(
                 "/api/progress/solve",

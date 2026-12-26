@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from dsa_coach.api.schemas import (
 )
 from dsa_coach.api.state import AppState
 from dsa_coach.curriculum import find_quest, resolve_canonical_quest_id
+from dsa_coach.domain.credit import is_stub
 from dsa_coach.runner import (
     get_problem_spec,
     get_python_completions,
@@ -26,7 +28,14 @@ from dsa_coach.runner import (
 )
 from dsa_coach.solution import ensure_quest_solution_file
 
-from ..services.practice import current, resolve
+from ..services.attempts import record_run
+from ..services.practice import (
+    AttemptConflictError,
+    current,
+    practice_activity,
+    resolve,
+)
+from ..storage.models import Attempt
 
 router = APIRouter(prefix="/api/solutions", tags=["solutions"])
 editor_router = APIRouter(prefix="/api/editor", tags=["editor"])
@@ -41,25 +50,6 @@ def _compute_etag(content: str, stat_mtime_ns: int) -> str:
     return f'"{stat_mtime_ns}-{digest}"'
 
 
-def _is_stub_stmt(stmt: ast.stmt) -> bool:
-    """Return True if a statement is only a docstring, pass, ellipsis, or NotImplementedError."""
-    if isinstance(stmt, ast.Pass):
-        return True
-    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
-        return isinstance(stmt.value.value, str) or stmt.value.value is Ellipsis
-    if isinstance(stmt, ast.Raise) and stmt.exc is not None:
-        exc = stmt.exc
-        if isinstance(exc, ast.Name) and exc.id == "NotImplementedError":
-            return True
-        if (
-            isinstance(exc, ast.Call)
-            and isinstance(exc.func, ast.Name)
-            and exc.func.id == "NotImplementedError"
-        ):
-            return True
-    return False
-
-
 def _has_saved_implementation(raw_content: str) -> bool:
     """Detect whether a solution file contains real user code beyond the starter stub."""
     try:
@@ -68,7 +58,7 @@ def _has_saved_implementation(raw_content: str) -> bool:
         return bool(raw_content.strip())
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if any(not _is_stub_stmt(stmt) for stmt in node.body):
+            if any(not is_stub(stmt) for stmt in node.body):
                 return True
     return False
 
@@ -80,7 +70,7 @@ def _strip_pattern_header_for_blind_mode(content: str) -> str:
     return "".join(filtered)
 
 
-def _resolve_safe_solution_path(
+def resolve_safe_solution_path(
     quest_id: str, solutions_dir: Path
 ) -> tuple[dict[str, Any], str, Path]:
     """Resolve ``quest_id`` strictly through canonical curriculum IDs inside ``solutions_dir``."""
@@ -146,6 +136,7 @@ async def get_solution(
                 if spec and spec.starter_code
                 else "class Solution:\n    def solve(self, data):\n        pass\n"
             )
+            attempt = await st.db.get_attempt(item["key"])
             return {
                 "quest_id": item["key"],
                 "title": item["title"],
@@ -155,7 +146,7 @@ async def get_solution(
                 "leetcode_url": "",
                 "approaches": [],
                 "reason": "",
-                "content": starter,
+                "content": (attempt and attempt.draft_code) or starter,
                 "etag": "",
                 "path_display": "practice.py",
                 "blind_masked": True,
@@ -166,7 +157,7 @@ async def get_solution(
                 "starter_code": starter,
                 "has_saved_solution": False,
             }
-    quest, canonical, filepath = _resolve_safe_solution_path(quest_id, st.solutions_dir)
+    quest, canonical, filepath = resolve_safe_solution_path(quest_id, st.solutions_dir)
 
     raw_content = filepath.read_text(encoding="utf-8")
     stat = filepath.stat()
@@ -198,7 +189,7 @@ async def get_solution(
         )
     ):
         body = ast.parse(raw_content).body
-        if all(_is_stub_stmt(stmt) for stmt in body):
+        if all(is_stub(stmt) for stmt in body):
             display_content = display_content.rstrip() + "\n\n" + spec.starter_code
     return {
         "quest_id": canonical,
@@ -260,9 +251,7 @@ async def save_solution(
         s = await st.db.get_session(payload.session_id)
         if not s or current(s):
             raise HTTPException(409, "Practice drafts stay in this tab")
-    _quest, canonical, filepath = _resolve_safe_solution_path(
-        quest_id, st.solutions_dir
-    )
+    _quest, canonical, filepath = resolve_safe_solution_path(quest_id, st.solutions_dir)
 
     current_content = filepath.read_text(encoding="utf-8")
     current_etag = _compute_etag(current_content, filepath.stat().st_mtime_ns)
@@ -294,6 +283,23 @@ async def save_solution(
     return {"quest_id": canonical, "saved": True, "etag": new_etag}
 
 
+async def _save_run(
+    st: AppState, attempt: Attempt, code: str, passed: bool, started_at: datetime
+) -> str:
+    """Save a run in its attempt. The run itself always works."""
+    if attempt.kind == "mock":
+        session = await st.db.get_session(attempt.session_id or "")
+        if session is None or session.metadata.get("mock_finished_at"):
+            return "ignored"
+    try:
+        saved = await record_run(
+            st.db, attempt.id, code, passed=passed, started_at=started_at
+        )
+    except AttemptConflictError:
+        return "ignored"
+    return "saved" if saved.draft_code == code else "none"
+
+
 @router.post("/{quest_id}/run")
 async def run_solution(
     quest_id: str, payload: RunSolutionRequest, request: Request
@@ -309,25 +315,40 @@ async def run_solution(
         if canonical != s.current_quest:
             raise HTTPException(409, "Question changed")
     else:
-        _quest, canonical, _filepath = _resolve_safe_solution_path(
+        _quest, canonical, _filepath = resolve_safe_solution_path(
             quest_id, st.solutions_dir
         )
+    attempt = None
+    if payload.attempt_id:
+        attempt = await st.db.get_attempt(payload.attempt_id)
+        if attempt is None or attempt.user_id != st.user_id:
+            raise HTTPException(404, "Attempt not found")
+        if attempt.quest_id != canonical:
+            raise HTTPException(409, "Question changed")
+    started_at = datetime.now()
     result = await run_solution_code(canonical, payload.code, trace=payload.trace)
+    evidence = "none"
+    if attempt and not payload.scratch:
+        passed = (
+            result.mode == "curated_suite"
+            and result.passed
+            and result.total_count > 0
+            and result.passed_count == result.total_count
+        )
+        evidence = await _save_run(st, attempt, payload.code, passed, started_at)
     if (
         s
         and not payload.scratch
-        and (attempt := current(s))
-        and attempt.get("activity") == "relearning"
+        and (item := current(s))
+        and item.get("activity") == "relearning"
         and result.passed
         and result.total_count > 0
         and result.passed_count == result.total_count
         and result.quest_id == canonical
     ):
-        from ..services.practice import AttemptConflictError, practice_activity
-
         async with st.session_lock(s.id):
             with contextlib.suppress(AttemptConflictError):
-                await practice_activity(st.db, s.id, attempt["key"], "tested")
+                await practice_activity(st.db, s.id, item["key"], "tested")
     return {
         "quest_id": quest_id if s else result.quest_id,
         "mode": result.mode,
@@ -352,6 +373,7 @@ async def run_solution(
         "stderr": result.stderr,
         "notice": result.notice,
         "trace": result.trace,
+        "evidence": evidence,
     }
 
 

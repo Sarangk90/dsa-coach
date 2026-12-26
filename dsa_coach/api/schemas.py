@@ -33,10 +33,21 @@ class UpdateSessionModeRequest(Launch):
 
 class ChatTurnRequest(Launch):
     attempt_key: str | None = None
-    assistance: bool = False
+    assistance: bool = False  # no effect: an old browser tab can still send it
     message: str = Field(..., min_length=1, max_length=20_000)
     turn_id: str | None = None
     enable_thinking: bool | None = None
+
+
+class CreateAttemptRequest(BaseModel):
+    quest_id: str = Field(..., min_length=1)
+    session_id: str | None = None
+    source: Literal["fast_track", "neetcode_150", "all"] = "fast_track"
+    saved_solution_visible: bool = True
+
+
+class FinishAttemptRequest(BaseModel):
+    outcome: Literal["progressed", "shaky", "missed", "self_reported"]
 
 
 class RecordSolveRequest(BaseModel):
@@ -75,6 +86,7 @@ class RunSolutionRequest(BaseModel):
     scratch: bool = False
     trace: bool = False
     session_id: str | None = None
+    attempt_id: str | None = None
     code: str = Field(..., max_length=200_000)
 
 

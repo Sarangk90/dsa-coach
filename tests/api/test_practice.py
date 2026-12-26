@@ -1,49 +1,10 @@
 from datetime import datetime, timedelta
 
-import httpx
 import pytest
 
-from dsa_coach.api.app import create_app
 from dsa_coach.services.practice import review
-from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools.progress_review import record_review
 from tests.attempt_helpers import prove
-
-
-@pytest.fixture
-async def studio(tmp_path):
-    app = create_app(
-        db_path=tmp_path / "practice.db",
-        solutions_dir=tmp_path / "solutions",
-        csrf_token="tok",
-        allow_test_host=True,
-    )
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://127.0.0.1:8000/api/",
-            headers={"X-Coach-Token": "tok"},
-        ) as c,
-    ):
-        db = app.state.coach.db
-        old = datetime.now() - timedelta(days=2)
-        for q in [
-            "arrays_hashing_two_sum",
-            "arrays_hashing_group_anagrams",
-            "design_lru_cache",
-        ]:
-            await db.upsert_quest_completion(
-                QuestCompletion(
-                    id=q,
-                    quest_id=q,
-                    pattern_id=q.rsplit("_", 1)[0],
-                    completed_at=old,
-                    last_reviewed=old,
-                    next_review_in=1,
-                )
-            )
-        yield c, db
 
 
 @pytest.mark.asyncio
@@ -307,12 +268,12 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     assert (await c.get(path)).json()["metadata"]["review_queue"][0] == lesson
     assert not await db.get_practice_events("default")
     assert not await db.get_pattern_recognition_stats("default")
-    assert (
-        await c.post(
-            "progress/review",
-            json={"quest_id": key, "session_id": sid, "success": True},
-        )
-    ).status_code == 409
+    ungraded = await c.post(
+        "progress/review",
+        json={"quest_id": key, "session_id": sid, "success": True},
+    )
+    assert ungraded.json()["status"] == "nothing"
+    assert not await db.get_practice_events("default")
     new = (await c.post(path + "/warmup", json={"action": "skip", "key": key})).json()
     assert new["blind_mode"] and new["current_quest"] != key
     blind = await c.post(

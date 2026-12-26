@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..curriculum import get_problem_name, load_all_problems, resolve_canonical_quest_id
 from ..runner import get_problem_spec
+from ..services.attempts import finish_attempt
 from ..services.dashboard_service import get_dashboard_summary
 from ..services.practice import AttemptConflictError, close_today, current, slot
 from ..storage.models import Session
@@ -231,6 +232,9 @@ async def finish_mock(st: AppState, sid: str) -> Session:
         raise HTTPException(404, "Interview unavailable")
     if s.metadata.get("debrief"):
         return s
+    attempt = await st.db.get_attempt((current(s) or {}).get("key", ""))
+    if attempt and attempt.passed_at:
+        await finish_attempt(st.db, st.user_id, attempt.id, "progressed")
     if not s.metadata.get("mock_finished_at"):
         await st.db.update_session_metadata(
             sid,
