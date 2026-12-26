@@ -243,6 +243,15 @@ async def peek_attempt(db: Database, session: Session) -> Attempt | None:
     return attempt if attempt and attempt.status == "open" else None
 
 
+async def shown_points(db: Database, attempt: Attempt) -> list[str]:
+    """Return the accepted points for the screen. Empty until the label is released."""
+    if not rules.EXPLAINED_RELEASED or attempt.kind == "mock":
+        return []
+    attempts = await db.get_attempts(attempt.user_id, attempt.quest_id)
+    known = known_points(attempt, [a for a in attempts if a.id != attempt.id])
+    return [p for p in rules.POINTS if p in known]
+
+
 async def answer_message(
     db: Database, session: Session, messages_ago: int
 ) -> Message | None:

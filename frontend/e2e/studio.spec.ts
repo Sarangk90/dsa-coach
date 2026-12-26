@@ -176,9 +176,8 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
 
     // 7. Finish -> the run decides the credit, and Progress shows it
     await page.getByRole("button", { name: "Finish", exact: true }).click();
-    const closure = page.getByTestId("rep-closure-banner");
-    await expect(closure).toBeVisible();
-    await expect(closure).toContainText(/Saved\..*Coded/);
+    const card = page.getByTestId("result-card");
+    await expect(card).toContainText("You solved Two Sum on your own!");
 
     await page.getByRole("button", { name: "Progress" }).click();
     await page.getByRole("tab", { name: "Overview" }).click();

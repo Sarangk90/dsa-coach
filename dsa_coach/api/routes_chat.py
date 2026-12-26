@@ -505,6 +505,15 @@ async def stream_chat_turn(
                         )
                         if not saved:
                             raise AttemptConflictError("Review unavailable")
+                        rep = {
+                            "kind": "review",
+                            "quest_id": _serialize_session(s)["current_quest"],
+                            "title": item["title"],
+                            "message": saved.message,
+                            "next_review_date": saved.next_review_date,
+                            "card": saved.card,
+                        }
+                        yield _format_sse("state_updated", {"rep_logged": rep})
                     except AttemptConflictError:
                         yield _format_sse("state_updated", {"review_error": True})
                 if combined or command in {

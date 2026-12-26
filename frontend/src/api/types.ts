@@ -257,6 +257,23 @@ export interface AttemptView {
   solution_shown_today: boolean;
   draft_code: string | null;
   state: MasteryState;
+  /** Accepted explanation points. Empty until the Explained label is released. */
+  points: ExplanationPoint[];
+}
+export type ExplanationPoint = "approach" | "why" | "edge_cases" | "complexity";
+export interface ResultCardData {
+  headline: string;
+  done: string[];
+  note: string;
+  next_step: string;
+}
+/** What the last finished attempt showed, from a button or from the coach. */
+export interface SessionResult {
+  questId: string;
+  status: FinishResult["status"];
+  message: string;
+  detail: string;
+  card: ResultCardData | null;
 }
 export interface FinishResult {
   attempt_id: string;
@@ -266,6 +283,7 @@ export interface FinishResult {
   next_review_date: string | null;
   message: string;
   memory_summary: string;
+  card: ResultCardData | null;
 }
 export interface SessionDetail {
   display_title?: string;

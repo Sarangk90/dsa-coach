@@ -15,8 +15,10 @@ from dsa_coach.services.attempts import (
     finish_attempt,
     learner_state,
     open_practice,
+    peek_attempt,
     record_solution_shown,
     session_attempt,
+    shown_points,
     shown_solutions,
 )
 from dsa_coach.services.practice import (
@@ -54,6 +56,7 @@ async def _view(st: AppState, attempt: Attempt) -> dict:
         "solution_shown_today": any(at.date() == today for at in shown),
         "draft_code": attempt.draft_code,
         "state": await learner_state(st.db, st.user_id, attempt.quest_id),
+        "points": await shown_points(st.db, attempt),
     }
     if attempt.kind == "practice":
         view["quest_id"] = attempt.quest_id
@@ -92,6 +95,17 @@ async def create_attempt(payload: CreateAttemptRequest, request: Request) -> dic
         blank=not visible,
     )
     return await _view(st, attempt)
+
+
+@router.get("/current")
+async def current_attempt(session_id: str, request: Request) -> dict | None:
+    """Return the open attempt of the session's problem. Never change anything."""
+    st = _state(request)
+    session = await st.db.get_session(session_id)
+    if session is None or session.user_id != st.user_id:
+        raise HTTPException(404, "Session unavailable")
+    attempt = await peek_attempt(st.db, session)
+    return await _view(st, attempt) if attempt else None
 
 
 @router.get("/{attempt_id}")

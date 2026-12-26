@@ -1,12 +1,18 @@
 """Attempts over HTTP: evidence, shown solutions and honest finish."""
 
+import json
 import os
 import time
+from datetime import datetime
+from typing import Any
 
 import pytest
 
+from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.api import routes_solutions
+from dsa_coach.domain import credit
 from dsa_coach.runner import get_problem_spec
+from dsa_coach.services.attempts import record_points
 from tests.attempt_helpers import DRAFT, OTHER_SOLUTION, SOLUTION, STARTER, TWO_SUM
 
 NEW_QUEST = "arrays_hashing_top_k_frequent_elements"
@@ -347,3 +353,80 @@ async def test_own_code_after_a_solution_survives_a_reload(studio):
     run = await _run(c, TWO_SUM, SOLUTION, attempt_id=attempt["id"])
     assert (run["passed"], run["evidence"]) == (True, "saved")
     assert (await _finish(c, attempt["id"])).json()["credit"] == "learning"
+
+
+# ==================== The card and the ticks ====================
+
+
+async def _current(c, session_id) -> Any:
+    r = await c.get("attempts/current", params={"session_id": session_id})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_current_attempt_only_reads(studio):
+    c, db = studio
+    body = {"mode": "practicing", "quest_id": TWO_SUM}
+    sid = (await c.post("sessions", json=body)).json()["id"]
+    assert await _current(c, sid) is None
+    assert await db.get_attempts("default", TWO_SUM) == []
+    attempt = await _open(c, session_id=sid)
+    assert (await _current(c, sid))["id"] == attempt["id"]
+    await _run(c, TWO_SUM, SOLUTION, attempt_id=attempt["id"])
+    await _finish(c, attempt["id"])
+    assert await _current(c, sid) is None
+    r = await c.get("attempts/current", params={"session_id": "no"})
+    assert r.status_code == 404
+
+
+async def test_points_follow_the_released_label(studio, monkeypatch):
+    c, db = studio
+    body = {"mode": "practicing", "quest_id": TWO_SUM}
+    sid = (await c.post("sessions", json=body)).json()["id"]
+    attempt = await _open(c, session_id=sid)
+    said = {"message_id": "m1", "said_at": datetime.now()}
+    await record_points(db, attempt["id"], ["why", "approach"], **said)
+    assert (await _current(c, sid))["points"] == []
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
+    assert (await _current(c, sid))["points"] == ["approach", "why"]
+
+
+async def test_a_mock_shows_no_points(studio, monkeypatch):
+    c, db = studio
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
+    body = {"mode": "simulating", "launch": "mock", "blind_mode": True}
+    session = (await c.post("sessions", json=body)).json()
+    sid, key = session["id"], session["current_quest"]
+    await _open(c, key, session_id=sid)
+    said = {"message_id": "m1", "said_at": datetime.now()}
+    await record_points(db, key, ["approach"], **said)
+    assert (await _current(c, sid))["points"] == []
+
+
+async def test_current_attempt_in_a_blind_review_leaks_nothing(studio):
+    c, _ = studio
+    sid, key = await _review(c)
+    await _open(c, key, session_id=sid)
+    r = await c.get("attempts/current", params={"session_id": sid})
+    assert r.json()["id"] == key
+    assert TWO_SUM not in r.text and "arrays" not in r.text.lower()
+
+
+async def test_mark_as_missed_in_chat_shows_the_card(studio, monkeypatch):
+    c, _ = studio
+
+    async def stream(**kwargs):
+        yield StreamChunk(type="response_complete", response=LLMResponse(content="Ok"))
+
+    monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+    sid, key = await _review(c)
+    r = await c.post(f"sessions/{sid}/chat", json={"message": "Mark as missed"})
+    [rep] = [
+        data["rep_logged"]
+        for line in r.text.splitlines()
+        if line.startswith("data: ")
+        and "rep_logged" in (data := json.loads(line[len("data: ") :]))
+    ]
+    assert rep["card"]["headline"] == "You found something worth practising."
+    assert rep["quest_id"] == key
+    assert TWO_SUM not in r.text

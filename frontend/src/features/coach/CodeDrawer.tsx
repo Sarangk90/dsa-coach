@@ -46,6 +46,8 @@ interface CodeDrawerProps {
   onReviewCode: (questTitle: string, code: string) => void;
   onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
   onFinish: (outcome: FinishOutcome, attemptId?: string) => Promise<FinishResult | null>;
+  /** The result, when this drawer covers the conversation. */
+  result: React.ReactNode;
   onShowSolution: (attemptId: string) => Promise<void>;
   onFinishMock?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
@@ -93,6 +95,7 @@ export function CodeDrawer({
   onReviewCode,
   onDebugWithCoach,
   onFinish,
+  result,
   onShowSolution,
   onFinishMock,
   onNotify,
@@ -122,7 +125,6 @@ export function CodeDrawer({
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<RunSolutionResponse | null>(null);
-  const [finishMessage, setFinishMessage] = useState("");
   const [statementOpen, setStatementOpen] = useState(true);
   const [coldSlate, setColdSlate] = useState(false);
   const [savedDiskCode, setSavedDiskCode] = useState("");
@@ -320,7 +322,6 @@ export function CodeDrawer({
           if (cancelled) return;
         }
         if (prevQuestId !== questId) {
-          setFinishMessage("");
           revision.current++;
           attemptRef.current = null;
           setSolution(null);
@@ -402,7 +403,6 @@ export function CodeDrawer({
   const handleCodeChange = (nextCode: string) => {
     revision.current++;
     setRunResult(null);
-    setFinishMessage("");
     setCode(nextCode);
     if (attempt) {
       try {
@@ -468,7 +468,6 @@ export function CodeDrawer({
     const opened = await currentAttempt();
     const res = await onFinish(outcome, opened?.id);
     if (!res || questId !== questIdRef.current) return;
-    setFinishMessage(res.message);
     // Open the next attempt now: from here, changes to the file are new work.
     if (res.status === "recorded" && !attempt) {
       rememberBlank(false);
@@ -1093,20 +1092,7 @@ export function CodeDrawer({
               )}
             </div>
           )}
-          {/* On a small screen the drawer covers the coach's banner. */}
-          {finishMessage && (
-            <p
-              role="status"
-              className="lg:hidden px-4 py-2 border-t text-[0.8rem] font-medium shrink-0"
-              style={{
-                backgroundColor: "var(--status-ok-bg)",
-                borderColor: "var(--border-hairline)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {finishMessage}
-            </p>
-          )}
+          {result}
           {/* Action Footer */}
           <div
             className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"

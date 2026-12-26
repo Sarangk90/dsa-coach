@@ -1,0 +1,83 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// These tests use the server that has the Explained label on. See playwright.config.ts.
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+async function say(page: Page, text: string) {
+  await expect(button(page, "Stop response")).toHaveCount(0);
+  const composer = page.getByLabel("Message DSA Coach");
+  await composer.fill(text);
+  await composer.press("Enter");
+}
+
+/** Start a review session like the app does, and open it. */
+async function startReview(page: Page, body: Record<string, unknown>) {
+  await page.goto("/");
+  const session = await page.evaluate(async (body) => {
+    const { csrf_token } = await (await fetch("/api/bootstrap")).json();
+    const res = await fetch("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Coach-Token": csrf_token },
+      body: JSON.stringify({ mode: "reviewing", blind_mode: true, ...body }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  }, body);
+  await page.goto("/?view=coach&session=" + session.id);
+  return session.metadata.review_queue as { title: string }[];
+}
+
+async function explain(page: Page) {
+  const ticks = page.getByTestId("explanation-ticks");
+  await expect(ticks).toHaveCount(0);
+  await say(page, "My idea: use the sorted letters as a key, because anagrams share it.");
+  await expect(ticks).toContainText("Your explanation");
+  await expect(ticks.getByText("✓")).toHaveCount(2);
+  await expect(ticks.getByText("○")).toHaveCount(2);
+  await say(page, "Also: an empty string is its own group, and it is n k log k time.");
+  await expect(ticks.getByText("✓")).toHaveCount(4);
+}
+
+test("each accepted point adds a tick, and Finish says You understood", async ({ page }) => {
+  await page.goto("/?view=progress&tab=patterns");
+  await button(page, "Practice Group Anagrams").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def group_anagrams");
+  await explain(page);
+  await page.reload();
+  await expect(page.getByTestId("explanation-ticks").getByText("✓")).toHaveCount(4);
+  await button(page, "Finish").click();
+  const card = page.getByTestId("result-card");
+  await expect(card).toContainText("You understood Group Anagrams!");
+  await expect(card).toContainText("Explained why it works");
+  await expect(card).toContainText("Next, implement it in the editor.");
+  await expect(page.getByTestId("explanation-ticks")).toHaveCount(0);
+  // On a phone-sized screen, the card must not push the editor's buttons away.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(card).toBeInViewport();
+  await expect(button(page, "Finish")).toBeInViewport({ ratio: 1 });
+});
+
+test("a review that the coach finishes shows the card", async ({ page }) => {
+  await startReview(page, { quest_id: "arrays_hashing_two_sum" });
+  await explain(page);
+  await say(page, "Record my recall of arrays_hashing_two_sum");
+  await expect(page.getByTestId("result-card")).toContainText("You understood Two Sum!");
+});
+
+test("Continue opens the next question, and a new problem after the last one", async ({ page }) => {
+  const queue = await startReview(page, { launch: "full" });
+  expect(queue.length).toBe(2);
+  const card = page.getByTestId("result-card");
+  for (const [i, item] of queue.entries()) {
+    if (i) await expect(page.getByText("Let’s review " + item.title + ".")).toBeVisible();
+    await say(page, "Mark as missed");
+    await expect(card).toContainText("You found something worth practising.");
+    await button(page, "Continue").click();
+    await expect(card).toHaveCount(0);
+  }
+  // The warm-up has ended, so the last Continue opens a new problem.
+  await expect(page.getByTestId("python-code-editor")).toBeVisible();
+  await expect(page.getByText(/has ended|unavailable|Reload/)).toHaveCount(0);
+});

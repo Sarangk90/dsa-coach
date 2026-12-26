@@ -7,10 +7,12 @@ streaming (including extended thinking and `show_visual_trace` tool calls).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import sys
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Ensure project root is importable when launched from frontend/ by Playwright.
@@ -23,6 +25,15 @@ import uvicorn  # noqa: E402
 import dsa_coach.ai.client as ai_client  # noqa: E402
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall  # noqa: E402
 from dsa_coach.api.app import create_app  # noqa: E402
+from dsa_coach.domain import credit  # noqa: E402
+from dsa_coach.storage.db import Database  # noqa: E402
+from dsa_coach.storage.models import QuestCompletion  # noqa: E402
+
+# A learner message that starts with the key makes the coach call these tools.
+_SCRIPTED_TOOLS: dict[str, list[tuple[str, dict]]] = {
+    "My idea:": [("record_explanation", {"points": ["approach", "why"]})],
+    "Also:": [("record_explanation", {"points": ["edge_cases", "complexity"]})],
+}
 
 
 async def _mock_stream_ai_response_with_tools(
@@ -41,6 +52,13 @@ async def _mock_stream_ai_response_with_tools(
         tool_result_text = " ".join(
             str(b.get("content", "")) for b in raw_content if isinstance(b, dict)
         )
+        if '"accepted"' in tool_result_text or '"card"' in tool_result_text:
+            reply_text = "Yes. You said that in your own words."
+            yield StreamChunk(type="text_delta", text=reply_text)
+            yield StreamChunk(
+                type="response_complete", response=LLMResponse(content=reply_text)
+            )
+            return
         if (
             "arrays_hashing_two_sum" in tool_result_text
             or "Two Sum" in tool_result_text
@@ -113,6 +131,25 @@ async def _mock_stream_ai_response_with_tools(
             ),
         )
         return
+
+    scripted = dict(_SCRIPTED_TOOLS)
+    if user_text.startswith("Record my recall of "):
+        quest = user_text.removeprefix("Record my recall of ")
+        scripted[user_text] = [("record_review", {"quest_id": quest, "success": True})]
+    for start, calls in scripted.items():
+        if user_text.startswith(start):
+            yield StreamChunk(
+                type="response_complete",
+                response=LLMResponse(
+                    content="",
+                    tool_calls=[
+                        ToolCall(id=f"e2e_{name}", name=name, arguments=dict(args))
+                        for name, args in calls
+                    ],
+                    stop_reason="tool_use",
+                ),
+            )
+            return
 
     if user_text == "Teach me this again.":
         text = '\x60\x60\x60qna\n{"question":"Where should we start?","options":["Help me start from scratch","Just the key idea","Show code"]}\n\x60\x60\x60'
@@ -239,10 +276,27 @@ async def _mock_stream_ai_response_with_tools(
     )
 
 
+async def _seed_due_reviews(db_path: Path) -> None:
+    """Add two problems that were solved last week and are due today."""
+    async with Database(db_path) as db:
+        for quest in ("product_of_array_except_self", "top_k_frequent_elements"):
+            await db.upsert_quest_completion(
+                QuestCompletion(
+                    id=f"default_arrays_hashing_{quest}",
+                    quest_id=f"arrays_hashing_{quest}",
+                    pattern_id="arrays_hashing",
+                    completed_at=datetime.now() - timedelta(days=7),
+                )
+            )
+
+
 def main() -> None:
     port = int(os.environ.get("E2E_PORT", "8765"))
     seed_db = os.environ.get("E2E_SEED_DB")
-    ai_client.stream_ai_response_with_tools = _mock_stream_ai_response_with_tools  # type: ignore[assignment]
+    ai_client.stream_ai_response_with_tools = _mock_stream_ai_response_with_tools
+
+    explained = bool(os.environ.get("E2E_EXPLAINED"))
+    credit.EXPLAINED_RELEASED = explained
 
     with tempfile.TemporaryDirectory(prefix="dsa_coach_e2e_") as tmp_dir:
         tmp_path = Path(tmp_dir)
@@ -251,6 +305,8 @@ def main() -> None:
             src = Path(seed_db).resolve()
             if src.exists():
                 shutil.copy2(src, db_path)
+        elif explained:
+            asyncio.run(_seed_due_reviews(db_path))
         app = create_app(
             db_path=db_path,
             solutions_dir=tmp_path / "solutions",

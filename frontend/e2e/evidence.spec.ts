@@ -81,16 +81,28 @@ test("Finish asks for work first, then saves a passing run as Coded", async ({ p
   await expect(button(page, "Show me the solution")).toBeVisible();
   await expect(button(page, "I solved it somewhere else")).toBeVisible();
 
-  const banner = page.getByTestId("rep-closure-banner");
   await button(page, "Finish").click();
-  await expect(banner).toContainText("Nothing to save yet");
+  await expect(page.getByTestId("rep-closure-banner")).toContainText("Nothing to save yet");
+
+  const card = page.getByTestId("result-card");
+  await type(page, "def group_anagrams(strs):\n    return []");
+  await button(page, "Run").click();
+  await expect(page.getByText(/0\/\d+ passed/)).toBeVisible();
+  await button(page, "Finish").click();
+  await expect(card).toContainText("Good progress on Group Anagrams.");
+  await expect(page.getByTestId("rep-closure-banner")).toHaveCount(0);
+  await button(page, "Keep going").click();
+  await expect(card).toHaveCount(0);
 
   await type(page, GROUP_ANAGRAMS);
   await button(page, "Run").click();
-  await expect(page.getByText(/\d+\/\d+ tests passed/)).toBeVisible();
+  await expect(page.getByText(/(\d+)\/\1 tests passed/)).toBeVisible();
   await button(page, "Finish").click();
-  await expect(banner).toContainText("Saved. Next review");
-  await expect(banner).toContainText("Coded");
+  await expect(card).toContainText("You solved Group Anagrams on your own!");
+  await expect(card).toContainText("Passed all the tests");
+  await button(page, "Done for today").click();
+  await expect(page.getByTestId("proactive-opening")).toBeVisible();
+  await expect(card).toHaveCount(0);
 
   await openPatterns(page);
   await expect(row(page, "Group Anagrams")).toContainText("Coded");
@@ -134,7 +146,9 @@ test("a blind review hides the pattern, keeps the last run, and a miss shows the
   await tab.close();
 
   await button(page, "Miss").click();
-  await expect(page.getByTestId("rep-closure-banner")).toContainText("worth practising");
+  await expect(page.getByTestId("result-card")).toContainText(
+    "You found something worth practising."
+  );
   await openPatterns(page);
   const problem = row(page, "Product of Array Except Self");
   await expect(problem).toContainText("Needs a refresh");
@@ -217,4 +231,15 @@ test("Blank Slate work in practice comes back after a reload", async ({ page }) 
   await expect(editor).toContainText("# from memory");
   await button(page, "View Saved").click();
   await expect(editor).toContainText("# my saved file");
+});
+
+test("on a small screen the card shows inside the editor", async ({ page }) => {
+  await page.goto("/");
+  await startReview(page, "arrays_hashing_subarray_sum_equals_k");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await button(page, "Miss").click();
+  const card = page.getByTestId("result-card");
+  await expect(card).toBeInViewport();
+  for (const each of await card.getByRole("button").all())
+    expect((await each.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });

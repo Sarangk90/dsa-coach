@@ -209,6 +209,12 @@ export const api = {
   }) =>
     apiFetch<AttemptView>("/api/attempts", { method: "POST", body: JSON.stringify(payload) }),
 
+  /** Read the open attempt of the session's problem. It never creates one. */
+  currentAttempt: (sessionId: string) =>
+    apiFetch<AttemptView | null>(
+      `/api/attempts/current?session_id=${encodeURIComponent(sessionId)}`
+    ),
+
   showSolution: (attemptId: string) =>
     apiFetch<AttemptView>(`/api/attempts/${encodeURIComponent(attemptId)}/solution`, {
       method: "POST",

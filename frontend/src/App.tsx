@@ -9,7 +9,9 @@ import type {
   ProgressSubTab,
   ReviewItem,
   RunSolutionResponse,
+  ResultCardData,
   SessionDetail,
+  SessionResult,
   SessionMode,
   SurfaceView,
   VisualTracePayload,
@@ -18,7 +20,8 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
-import { CoachView, type RepClosureBanner } from "./features/coach/CoachView";
+import { CoachView } from "./features/coach/CoachView";
+import { ResultCard } from "./features/coach/ResultCard";
 import { stateLabel } from "./features/progress/MasteryBadge";
 import type { QnaSubmissionMeta } from "./features/coach/MessageVisualizations";
 import { VisualTraceDrawer } from "./features/coach/VisualTraceDrawer";
@@ -121,7 +124,7 @@ export function App() {
   sourceRef.current = source;
   const pending = useRef(false);
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
-  const [repClosure, setRepClosure] = useState<RepClosureBanner | null>(null);
+  const [result, setResult] = useState<SessionResult | null>(null);
   const [pendingLaunch, setPendingLaunch] = useState<{
     title: string;
     description: string;
@@ -214,7 +217,7 @@ export function App() {
       setVisualTrace(null);
       setTurnTraces({});
       setDrawerTab("code");
-      setRepClosure(null);
+      setResult(null);
       setDrawerOpen(false);
       setSessionStartedAt(clockStart(created));
 
@@ -240,7 +243,7 @@ export function App() {
         activeSessionIdRef.current = res.session.id;
         setActiveSession(res.session);
         setMessages(res.messages);
-        setRepClosure(null);
+        setResult(null);
         setSessionStartedAt(clockStart(res.session));
         const history = groupTraces(res.visual_traces);
         const lastMessage = res.messages
@@ -354,7 +357,15 @@ export function App() {
     enabled: bootReady,
   });
 
+  // The open attempt, for the explanation ticks. This request changes nothing.
+  const attemptQuery = useQuery({
+    queryKey: ["attempt", activeSession?.id, activeSession?.current_quest],
+    queryFn: () => api.currentAttempt(activeSession!.id),
+    enabled: bootReady && Boolean(activeSession?.current_quest),
+  });
+
   const invalidateProgress = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["attempt"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     void queryClient.invalidateQueries({ queryKey: ["schedule"] });
     void queryClient.invalidateQueries({ queryKey: ["patterns"] });
@@ -375,7 +386,7 @@ export function App() {
 
       const turnId = crypto.randomUUID();
       turnSeqRef.current += 1;
-      setRepClosure(null);
+      setResult(null);
       setRecovered("");
 
       const optimisticUser: ChatMessage = {
@@ -516,12 +527,16 @@ export function App() {
                     title?: string;
                     next_review_date?: string | null;
                     message?: string;
+                    card?: ResultCardData | null;
                   }
                 | undefined;
-              if (repLogged && repLogged.quest_id && !targetSession.metadata.review_queue) {
-                setRepClosure({
-                  headline: repLogged.message || "Progress updated.",
+              if (repLogged?.quest_id) {
+                setResult({
+                  questId: repLogged.quest_id,
+                  status: "recorded",
+                  message: repLogged.message || "Progress updated.",
                   detail: repLogged.title || "",
+                  card: repLogged.card ?? null,
                 });
               }
               invalidateProgress();
@@ -926,7 +941,13 @@ export function App() {
       if (activeSessionIdRef.current !== id) return res;
       setActiveSession(saved.session);
       const proven = res.credit && res.credit !== "self_reported";
-      setRepClosure({ headline: res.message, detail: proven ? stateLabel(res.state) : "" });
+      setResult({
+        questId: current_quest,
+        status: res.status,
+        message: res.message,
+        detail: proven ? stateLabel(res.state) : "",
+        card: res.card,
+      });
       return res;
     } catch (err) {
       notify((err as Error).message, "error");
@@ -934,6 +955,25 @@ export function App() {
     } finally {
       pending.current = false;
     }
+  };
+
+  /** What "Continue" does after this result. */
+  const onward = () => {
+    if (result?.status !== "recorded")
+      return { label: "Keep going", run: () => setResult(null) };
+    const meta = activeSession?.metadata;
+    if (
+      meta?.warmup_state === "active" &&
+      meta.review_queue?.some((item) => item.status === "pending")
+    )
+      return { label: "Continue", run: () => void act("next") };
+    // The suggestion is stale until the dashboard has loaded this result.
+    const next = dashboardQuery.isFetching ? null : dashboardQuery.data?.next_up;
+    if (next?.kind !== "practice" || next.quest_id === result.questId) return null;
+    return {
+      label: "Continue",
+      run: () => void handleStartQuest(next.quest_id, next.pattern_id, next.title),
+    };
   };
 
   const handleShowSolution = async (attemptId: string) => {
@@ -1040,8 +1080,17 @@ export function App() {
             onFinishSession={() => void handleFinishSession()}
             onFinishMock={handleFinishMock}
             finishing={finishing}
-            repClosure={repClosure}
-            onDismissRepClosure={() => setRepClosure(null)}
+            result={
+              result && (
+                <ResultCard
+                  result={result}
+                  onward={onward()}
+                  onDone={() => void startFreshSession({ mode: "greeting" })}
+                  onDismiss={() => setResult(null)}
+                />
+              )
+            }
+            points={attemptQuery.data?.points ?? []}
             drawerOpen={drawerOpen}
             onCloseDrawer={() => {
               if (activeSession) drawerPreference(activeSession.id, "closed");

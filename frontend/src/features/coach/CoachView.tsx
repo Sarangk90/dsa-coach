@@ -1,12 +1,11 @@
 import { parseDsviz } from "./MessageVisualizations";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   AlertTriangle,
   BookOpen,
   ArrowUp,
   Workflow,
   BookmarkCheck,
-  CheckCircle2,
   ArrowDown,
   Square,
 } from "lucide-react";
@@ -16,6 +15,7 @@ import type {
   BriefingResponse,
   ChatMessage,
   CurriculumSource,
+  ExplanationPoint,
   DashboardSummary,
   SessionDetail,
   RunSolutionResponse,
@@ -24,17 +24,13 @@ import type {
 } from "../../api/types";
 import { PatternDrillCard } from "../progress/PatternDrillCard";
 import { CoachOpening } from "./CoachOpening";
+import { ExplanationTicks } from "./ExplanationTicks";
 import { ReviewCheckpoint, outcome } from "./ReviewCheckpoint";
 import { TraceActions, VisualTraceDrawer } from "./VisualTraceDrawer";
 import { VisualLab } from "./VisualLab";
 import { CodeDrawer } from "./CodeDrawer";
 import { MessageTurn } from "./MessageTurn";
 import type { QnaSubmissionMeta } from "./MessageVisualizations";
-
-export interface RepClosureBanner {
-  headline: string;
-  detail: string;
-}
 
 interface CoachViewProps {
   reviewRequest: number;
@@ -57,8 +53,9 @@ interface CoachViewProps {
   onFinishSession: () => void;
   onFinishMock: () => void;
   finishing: boolean;
-  repClosure: RepClosureBanner | null;
-  onDismissRepClosure: () => void;
+  /** The card of the last result, if one should show. */
+  result: ReactNode;
+  points: ExplanationPoint[];
   session: SessionDetail | null;
   onAction: (a: string) => void;
   onResume: (id: string) => void;
@@ -88,6 +85,17 @@ interface CoachViewProps {
   onRunPassed?: () => void;
 }
 
+const NARROW = "(max-width: 63.99rem)";
+const useNarrow = () =>
+  useSyncExternalStore(
+    (changed) => {
+      const query = window.matchMedia(NARROW);
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    },
+    () => window.matchMedia(NARROW).matches
+  );
+
 export function CoachView({
   reviewRequest,
   messages,
@@ -109,8 +117,8 @@ export function CoachView({
   onFinishSession,
   onFinishMock,
   finishing,
-  repClosure,
-  onDismissRepClosure,
+  result,
+  points,
   session,
   onAction,
   onResume,
@@ -256,6 +264,15 @@ export function CoachView({
       (answer.content?.trim().length ?? 0) >= 120
     );
   const isFreshChat = visibleMessages.length === 0 && !streaming && !current;
+
+  // On a small screen the drawer covers the conversation, so it shows the result.
+  const narrow = useNarrow();
+  const card = !lab && !streaming ? result : null;
+  const inDrawer = narrow && drawerOpen;
+  const resultRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (card && !inDrawer) resultRef.current?.scrollIntoView({ block: "nearest" });
+  }, [Boolean(card), inDrawer]);
 
   const jumpToLatest = () => {
     if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
@@ -491,6 +508,7 @@ export function CoachView({
                     />
                   </div>
                 )}
+                {card && !inDrawer && <div ref={resultRef}>{card}</div>}
               </div>
             </div>
 
@@ -503,46 +521,7 @@ export function CoachView({
           {/* Quiet Bottom Composer */}
           <div className="px-4 sm:px-6 pb-4 pt-2 shrink-0">
             <div className="mx-auto w-full max-w-[636px] space-y-2">
-              {/* Rewarding Rep Closure & Zero-Friction Queue Chaining Banner */}
-              {!lab && repClosure && !streaming && (
-                <div
-                  data-testid="rep-closure-banner"
-                  className="studio-feedback rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[0.82rem]"
-                  style={{
-                    backgroundColor: "var(--status-ok-bg)",
-                    borderColor: "var(--status-ok)",
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2
-                      className="w-4 h-4 shrink-0"
-                      style={{ color: "var(--status-ok)" }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
-                        {repClosure.headline}
-                      </span>
-                      {repClosure.detail && (
-                        <span className="ml-1.5" style={{ color: "var(--text-secondary)" }}>
-                          · {repClosure.detail}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={onDismissRepClosure}
-                      className="px-2 py-1 rounded-md text-[0.75rem] font-medium cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                </div>
-              )}
-
+              {!lab && <ExplanationTicks points={points} />}
               {retryScore && <button onClick={retryScore}>Score wasn’t saved · Retry score</button>}
               {current && session && !meta?.mock_started_at && (
                 <ReviewCheckpoint
@@ -760,6 +739,7 @@ export function CoachView({
           onReviewCode={onReviewCode}
           onDebugWithCoach={onDebugWithCoach}
           onFinish={onFinish}
+          result={inDrawer ? card : null}
           onShowSolution={onShowSolution}
           onFinishMock={onFinishMock}
           onNotify={onNotify}
