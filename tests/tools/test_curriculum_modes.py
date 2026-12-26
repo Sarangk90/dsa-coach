@@ -27,6 +27,7 @@ from dsa_coach.tools.quest_helpers import (
     _find_quest,
     _get_active_mode,
 )
+from tests.attempt_helpers import prove
 
 # A problem that exists ONLY in neetcode_150 (additive), never in fast_track.
 NEETCODE_ONLY_QUEST = "greedy_gas_station"
@@ -124,7 +125,8 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
     )
     assert started.success
 
-    done = await complete_quest(db=test_db, success=True, user_id=user_id)
+    await prove(test_db, NEETCODE_ONLY_QUEST, user_id=user_id)
+    done = await complete_quest(db=test_db, user_id=user_id)
     assert done.success
     assert done.data["quest_id"] == NEETCODE_ONLY_QUEST
 
@@ -134,6 +136,7 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
     assert completion.pattern_id == NEETCODE_ONLY_PATTERN
 
     # Review machinery accepts the neetcode quest by global id
+    await prove(test_db, NEETCODE_ONLY_QUEST, user_id=user_id)
     reviewed = await record_review(
         db=test_db, quest_id=NEETCODE_ONLY_QUEST, success=True, user_id=user_id
     )

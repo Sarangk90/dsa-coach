@@ -7,7 +7,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
-from tests.attempt_helpers import queue_session
+from tests.attempt_helpers import prove, queue_session
 
 
 @pytest_asyncio.fixture
@@ -26,9 +26,8 @@ async def test_complete_quest_logs_solve_event(test_db):
         open_browser=False,
         user_id="u",
     )
-    await complete_quest(
-        db=test_db, success=True, time_minutes=20, hints_used=1, user_id="u"
-    )
+    await prove(test_db, user_id="u", shown=True)
+    await complete_quest(db=test_db, user_id="u")
 
     events = await test_db.get_practice_events("u")
     solves = [e for e in events if e.event_type == "solve"]

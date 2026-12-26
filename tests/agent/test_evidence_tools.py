@@ -1,0 +1,242 @@
+"""The coach records evidence. It never decides the credit."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from dsa_coach.agent.sdk_agent import SDKCoachAgent
+from dsa_coach.agent.workflows import SessionMode
+from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
+from dsa_coach.domain.credit import POINTS
+from dsa_coach.services.attempts import finish_attempt, session_attempt
+from dsa_coach.storage.db import Database
+from dsa_coach.tools.consolidated import manage_solution
+from dsa_coach.tools.registry import ToolRegistry
+from tests.attempt_helpers import SOLUTION, TWO_SUM, prove, queue_session
+
+FULL_EXPLANATION = (
+    "I keep a hashmap of numbers I saw. For each number I look up the complement, "
+    "so one pass is enough. Duplicates work because I check before I insert. "
+    "o of n time o of n space"
+)
+EVIDENCE_TOOLS = {"show_solution", "record_explanation"}
+
+
+class Coach:
+    """A coach with a scripted model. Tools run for real."""
+
+    def __init__(self, db, agent, monkeypatch):
+        self.db, self.agent = db, agent
+        self.script: list[LLMResponse] = []
+        self.offered: set[str] = set()
+        self.prompt = ""
+
+        async def stream(**kwargs):
+            self.offered = {t["name"] for t in kwargs["tools"]}
+            self.prompt = str(kwargs["system_prompt"])
+            response = self.script.pop(0)
+            if response.content:
+                yield StreamChunk(type="text_delta", text=response.content)
+            yield StreamChunk(type="response_complete", response=response)
+
+        monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+
+    async def turn(self, text: str, *, reply: str = "Ok.", tools=()) -> list[dict]:
+        """Send a message. Return the result of each tool call."""
+        calls = [
+            ToolCall(id=f"t{i}", name=name, arguments=args)
+            for i, (name, args) in enumerate(tools)
+        ]
+        self.script = [LLMResponse(content=reply)]
+        if calls:
+            self.script.insert(0, LLMResponse(content="", tool_calls=calls))
+        events = [e async for e in self.agent.run_stream(text)]
+        assert not [e for e in events if e.type == "error"], events
+        return [e.data for e in events if e.type == "tool_result"]
+
+    async def attempt(self):
+        session = await self.db.get_session(self.agent.session.session.id)
+        return await session_attempt(self.db, session)
+
+    async def finish(self, outcome="progressed"):
+        attempt = await self.attempt()
+        return await finish_attempt(self.db, "default", attempt.id, outcome)
+
+
+@pytest.fixture
+async def db(tmp_path):
+    async with Database(tmp_path / "coach.db") as database:
+        yield database
+
+
+@pytest.fixture
+async def coach(db, tmp_path, monkeypatch):
+    agent = SDKCoachAgent(db=db, solutions_dir=tmp_path / "solutions")
+    await agent.initialize()
+    await agent.set_mode(
+        SessionMode.PRACTICING, pattern_id="arrays_hashing", quest_id=TWO_SUM
+    )
+    return Coach(db, agent, monkeypatch)
+
+
+@pytest.fixture
+async def reviewer(db, tmp_path, monkeypatch):
+    session = await queue_session(db)
+    agent = SDKCoachAgent(db=db, solutions_dir=tmp_path / "solutions")
+    await agent.resume_session(session.id)
+    return Coach(db, agent, monkeypatch)
+
+
+def explain(*points: str):
+    return ("record_explanation", {"points": list(points or POINTS)})
+
+
+async def test_questions_and_hints_leave_full_credit(coach):  # scenarios 1, 2
+    for text in ["Can the array be empty?", "Is O(n^2) too slow?", "I need a hint"]:
+        await coach.turn(text, reply="Think about what a hashmap lets you look up.")
+    await coach.turn("Another hint", tools=[("get_hint", {"level": "low"})])
+    [result] = await coach.turn(FULL_EXPLANATION, tools=[explain()])
+    assert result["success"], result
+    assert (await coach.finish()).credit == "explained"
+
+
+async def test_solution_first_then_explanation_is_learning(coach):  # scenario 3
+    await coach.turn("Show me", tools=[("show_solution", {"kind": "algorithm"})])
+    await coach.turn(FULL_EXPLANATION, tools=[explain()])
+    assert (await coach.finish()).credit == "learning"
+
+
+async def test_explanation_then_solution_in_the_same_turn(coach):  # scenario 7
+    await coach.turn(
+        FULL_EXPLANATION + " Now show me the code.",
+        tools=[("show_solution", {"kind": "code"}), explain()],
+    )
+    attempt = await coach.attempt()
+    assert [s["kind"] for s in attempt.solutions_shown] == ["code"]
+    assert (await coach.finish()).credit == "explained"
+
+
+async def test_short_dictated_point_is_accepted(coach):  # scenario 12
+    [result] = await coach.turn("o of n time o of n space", tools=[explain(POINTS[-1])])
+    assert result["success"]
+    assert result["data"]["accepted"] == [POINTS[-1]]
+    assert result["data"]["missing"] == list(POINTS[:-1])
+
+
+async def test_accepted_points_reach_the_next_prompt(coach):
+    await coach.turn("I use a hashmap", tools=[explain("approach")])
+    await coach.turn("What else?")
+    assert "do not ask for these again" in coach.prompt
+    line = next(x for x in coach.prompt.split("\\n") if "do not ask for these" in x)
+    assert "approach" in line and line.index("approach") < line.index("Still open")
+
+
+async def test_unknown_point_or_kind_is_refused(coach):
+    results = await coach.turn(
+        "ok",
+        tools=[explain("vibes"), ("show_solution", {"kind": "hint"})],
+    )
+    assert [r["success"] for r in results] == [False, False]
+    assert (await coach.attempt()).explanation == {}
+
+
+@pytest.mark.parametrize("who", ["coach", "reviewer"])
+async def test_coach_cannot_choose_credit(coach, reviewer, monkeypatch, who, db):
+    coach = Coach(db, {"coach": coach, "reviewer": reviewer}[who].agent, monkeypatch)
+    if who == "coach":
+        tools = [("complete_quest", {"success": True, "hints_used": 0})]
+    else:
+        tools = [("record_review", {"quest_id": TWO_SUM, "success": True})]
+    [result] = await coach.turn("I know this one", tools=tools)
+    assert result["data"]["status"] == "nothing"
+    assert result["data"]["missing"] == list(POINTS)
+    assert await db.get_practice_events("default") == []
+    assert await db.get_quest_completion("default", TWO_SUM) is None
+
+
+async def test_complete_quest_saves_a_tested_solution(coach, db):
+    await prove(db, session_id=coach.agent.session.session.id)
+    [result] = await coach.turn("Done", tools=[("complete_quest", {})])
+    assert (result["data"]["credit"], result["data"]["title"]) == ("coded", "Two Sum")
+    [event] = await db.get_practice_events("default")
+    assert event.credit == "coded"
+
+
+async def test_unfinished_work_keeps_the_question_open(coach, db):
+    await coach.turn("I use a hashmap", tools=[explain("approach")])
+    [result] = await coach.turn("Done", tools=[("complete_quest", {})])
+    assert result["data"]["status"] == "saved"
+    session = await db.get_session(coach.agent.session.session.id)
+    assert session.current_quest == TWO_SUM
+    assert coach.agent.workflow.state.current_quest == TWO_SUM
+
+
+async def test_coach_cannot_create_a_milestone(coach, db):
+    args = {"type": "milestone", "pattern_id": "arrays_hashing"}
+    [result] = await coach.turn("Yay", tools=[("record_learning", args)])
+    assert result["success"] is False
+    assert await db.get_recent_milestones("default") == []
+
+
+async def test_lesson_in_a_review_records_the_solution(reviewer):
+    await reviewer.turn("Teach me", tools=[("start_relearning", {})])
+    [shown] = (await reviewer.attempt()).solutions_shown
+    assert shown["kind"] == "walkthrough"
+    await reviewer.turn(FULL_EXPLANATION, tools=[explain()])
+    assert "record_explanation" in reviewer.offered
+    assert "acknowledge_explanation" not in reviewer.offered
+    assert (await reviewer.finish()).credit == "learning"
+
+
+async def test_every_mode_except_a_mock_has_the_evidence_tools(coach, db):
+    for mode in SessionMode:
+        names = {t["name"] for t in coach.agent.get_tools_for_llm()}
+        if mode != SessionMode.SIMULATING:
+            await coach.agent.set_mode(mode, quest_id=TWO_SUM)
+            names = {t["name"] for t in coach.agent.get_tools_for_llm()}
+            assert names >= EVIDENCE_TOOLS, mode
+    session = coach.agent.session.session
+    session.metadata["mock_started_at"] = "2026-03-01T09:00:00"
+    assert coach.agent.get_tools_for_llm() == []
+
+
+async def test_no_open_problem_is_a_clear_error(db):
+    session = await db.create_session()
+    for name, args in (explain(), ("show_solution", {"kind": "code"})):
+        result = await ToolRegistry().execute(
+            name, db=db, user_id="default", session_id=session.id, **args
+        )
+        assert result.success is False and "start_quest" in str(result.error)
+
+
+async def test_reading_a_saved_solution_is_recorded(db, tmp_path):
+    session = await queue_session(db)
+    path = tmp_path / "arrays_hashing" / f"{TWO_SUM}.py"
+    path.parent.mkdir()
+    path.write_text(SOLUTION)
+    await manage_solution(
+        db, "read", TWO_SUM, solutions_dir=tmp_path, session_id=session.id
+    )
+    [attempt] = await db.get_attempts("default", TWO_SUM)
+    assert [s["kind"] for s in attempt.solutions_shown] == ["saved_solution"]
+
+
+def test_tool_schemas_name_the_allowed_values():
+    tools = {t["name"]: t for t in ToolRegistry().to_anthropic_tools()}
+    text = json.dumps(tools["record_explanation"]["input_schema"])
+    assert all(point in text for point in POINTS)
+    for name in EVIDENCE_TOOLS | {"complete_quest", "record_review"}:
+        schema = json.dumps(tools[name]["input_schema"])
+        assert not re.search("hints_used|turn_|session_id", schema)
+
+
+def test_prompts_do_not_mention_old_rules():
+    skills = Path("dsa_coach/ai/skills")
+    text = "\n".join(p.read_text() for p in skills.glob("*.md"))
+    text += Path("dsa_coach/agent/sdk_agent.py").read_text()
+    for old in ("hints_used", "Cold Verified", "acknowledge_explanation"):
+        assert old not in text
+    core = (skills / "core.md").read_text()
+    assert "show_solution" in core and "record_explanation" in core

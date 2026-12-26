@@ -10,9 +10,10 @@ from pathlib import Path
 from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
-from ..services.progress_recorder import record_solve
+from ..services.attempts import finish_attempt, session_attempt
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
+from .evidence import finish_message
 from .quest_helpers import (
     SELECTABLE_CURRICULUM_MODES,
     _find_quest,
@@ -298,171 +299,76 @@ async def start_quest(
 
 @tool(
     name="complete_quest",
-    description="Mark current quest as complete. Automatically logs activity, checks for milestones, and suggests note creation if appropriate.",
+    description=(
+        "Finish the current practice problem. The app decides the credit from what "
+        "the student explained and coded, so you cannot choose it. If the result "
+        "says that something is missing, ask only for that."
+    ),
     category="consolidated",
 )
 async def complete_quest(
     db: Database,
-    success: bool = True,
-    time_minutes: int | None = None,
-    hints_used: int = 0,
     user_id: str = "default",
     session_id: str | None = None,
 ) -> ToolResult:
     """
-    Complete current quest with INTERNAL hooks.
+    Finish the current practice problem.
 
-    The actual recording (completion record, practice event, derived stats,
-    daily log, mastery milestone) is delegated to
-    ``dsa_coach.services.progress_recorder.record_solve`` - the same function
-    the dashboard's "Log a solve" action uses, so the two surfaces can never
-    disagree about scheduling, derived progress, or milestones. This tool
-    keeps only the agent-specific concerns: resolving the quest from session
-    state, and the note-suggestion hook (mentorship text only the agent
-    delivers).
-
-    Hooks (deterministic, always execute):
-    1. log_session_activity - Always logs problems solved
-    2. check_milestone - Awards milestone if progress >= 80
-    3. check_note_creation - Suggests note if progress >= 70
-
-    :param success: Whether the quest was solved successfully
-    :param time_minutes: Time taken in minutes (optional)
-    :param hints_used: Number of hints used
-    :return: Updated progress, milestone info, and note suggestions
+    :return: What was saved, or what is still missing
     """
     log = ToolLogger("complete_quest")
-    log.start(success=success, time_minutes=time_minutes, hints_used=hints_used)
+    log.start()
 
-    # Get current quest from session
     session = await _resolve_session(db, user_id, session_id)
-
     if not session or not session.current_quest:
         error_msg = "No quest currently assigned. Use start_quest first."
         log.error(error_msg)
-        return ToolResult(
-            success=False,
-            error=error_msg,
-        )
-
-    active_mode = await _get_active_mode(db, user_id, session_id=session.id)
-    outcome = await record_solve(
-        db,
-        user_id,
-        session.current_quest,
-        success=success,
-        time_minutes=time_minutes,
-        hints_used=hints_used,
-        mode=active_mode,
-    )
-    if outcome is None:
+        return ToolResult(success=False, error=error_msg)
+    if session.metadata.get("review_queue"):
+        return ToolResult(success=False, error="Use record_review in a review.")
+    quest = _find_quest(session.current_quest)
+    if not quest:
         error_msg = f"Quest '{session.current_quest}' not found in curriculum"
         log.error(error_msg)
-        return ToolResult(
-            success=False,
-            error=error_msg,
-        )
+        return ToolResult(success=False, error=error_msg)
 
-    if outcome.already_completed:
-        # Quest already completed - reject with clear message
-        log.logger.info(
-            f"RE_COMPLETION_REJECTED | quest={outcome.quest_id} "
-            f"original_completion={outcome.completed_at.isoformat()}"
-        )
-        # Clear current quest since they're "done" with it
-        if hasattr(db, "update_session_focus"):
-            await db.update_session_focus(session.id, current_quest=None)
-        else:
-            session.current_quest = None
-            await db.update_session(session)
+    attempt = await session_attempt(db, session)
+    assert attempt is not None
+    result = await finish_attempt(db, user_id, attempt.id, "progressed")
+    response = await finish_message(db, result)
+    pattern_id = str(quest.get("pattern", "unknown"))
+    response.data |= {
+        "quest_id": attempt.quest_id,
+        "title": quest.get("title", attempt.quest_id),
+        "pattern_id": pattern_id,
+    }
+    if result.status != "recorded":
+        return response
 
-        return ToolResult(
-            success=True,  # Not an error, just already done
-            data={
-                "quest_id": outcome.quest_id,
-                "already_completed": True,
-                "original_completion": outcome.completed_at.isoformat(),
-                "message": "This quest was already completed. Progress unchanged.",
-            },
-            message=f"Quest '{outcome.title}' was already completed on "
-            f"{outcome.completed_at.strftime('%Y-%m-%d')}. "
-            "No changes made to progress.",
-        )
-
-    # Clear current quest without clobbering metadata
-    if hasattr(db, "update_session_focus"):
-        await db.update_session_focus(session.id, current_quest=None)
-    else:
-        session.current_quest = None
-        await db.update_session(session)
-
-    # ============================================
-    # HOOK 1: Log Session Activity (ALWAYS - the write itself happens inside
-    # record_solve; this just surfaces it in the tool logs)
-    # ============================================
-    log.hook_executed("log_session_activity", f"problems=1 time={time_minutes}m")
-
-    # ============================================
-    # HOOK 2: Check Milestone (CONDITIONAL - awarding itself happens inside
-    # record_solve; this just surfaces the outcome in the tool logs)
-    # ============================================
-    if outcome.milestone_awarded:
-        log.hook_executed(
-            "check_milestone", f"AWARDED pattern_mastered for {outcome.pattern_id}"
-        )
-    else:
-        log.hook_executed(
-            "check_milestone", f"skipped (progress={outcome.pattern_progress})"
-        )
-
-    # ============================================
-    # HOOK 3: Check Note Creation (CONDITIONAL, agent-only: produces
-    # mentorship text, so it stays here rather than in the shared service)
-    # ============================================
-    note_suggestion = None
-    if outcome.pattern_progress >= NOTE_SUGGESTION_THRESHOLD:
-        session_messages = len(await db.get_messages(session.id))
-        start_progress = int((session.metadata or {}).get("start_progress", 0))
-        progress_gain = max(0, outcome.pattern_progress - start_progress)
+    await db.update_session_focus(session.id, current_quest=None)
+    progress = await db.get_pattern_progress(user_id, pattern_id)
+    percent = progress.progress if progress else 0
+    response.data |= {
+        "pattern_progress": percent,
+        "quests_completed": await db.get_total_quests_completed(user_id),
+        "note_suggestion": None,
+    }
+    if percent >= NOTE_SUGGESTION_THRESHOLD:
+        start = int((session.metadata or {}).get("start_progress", 0))
         should_create, reason = should_create_note(
-            outcome.pattern_id,
-            outcome.pattern_progress,
-            session_messages=session_messages,
-            progress_gain=progress_gain,
+            pattern_id,
+            percent,
+            session_messages=len(await db.get_messages(session.id)),
+            progress_gain=max(0, percent - start),
         )
         if should_create:
-            note_suggestion = {
-                "pattern_id": outcome.pattern_id,
+            response.data["note_suggestion"] = {
+                "pattern_id": pattern_id,
                 "reason": reason,
                 "action": "Consider creating a pattern note to solidify learning",
             }
-            log.hook_executed(
-                "check_note_creation", f"suggested for {outcome.pattern_id}"
-            )
-        else:
-            log.hook_executed("check_note_creation", f"skipped: {reason}")
-    else:
-        log.hook_executed(
-            "check_note_creation",
-            f"skipped (progress < {NOTE_SUGGESTION_THRESHOLD})",
-        )
-
-    log.success(f"quest={outcome.quest_id} progress={outcome.pattern_progress}%")
-    return ToolResult(
-        success=True,
-        data={
-            "quest_id": outcome.quest_id,
-            "title": outcome.title,
-            "pattern_id": outcome.pattern_id,
-            "pattern_progress": outcome.pattern_progress,
-            "quests_completed": outcome.total_quests_completed,
-            # Hook results
-            "activity_logged": True,
-            "milestone_awarded": outcome.milestone_awarded,
-            "note_suggestion": note_suggestion,
-        },
-        message=f"Quest complete! Pattern progress: {outcome.pattern_progress}%",
-    )
+    log.success(f"quest={attempt.quest_id} credit={result.credit}")
+    return response
 
 
 @tool(

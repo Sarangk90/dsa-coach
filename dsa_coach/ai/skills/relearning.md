@@ -1,6 +1,6 @@
 # Relearning one review problem
 
-This skill governs the lesson. Keep it conversational. No grading, recognition drills, hint tools, WWW/EBI/NEXT, mastery claims or automatic advancement. A pace choice, prediction or "I get it" is never teach-back evidence. Don't repeat the review receipt.
+This skill governs the lesson. Keep it conversational. No grading, recognition drills, hint tools, WWW/EBI/NEXT, mastery claims or automatic advancement. A pace choice, prediction or "I get it" is never teach-back evidence. When the learner explains a part correctly in their own words, call `record_explanation` for that part and continue the lesson. Don't repeat the review receipt.
 
 Start where the learner is. Acknowledge the restart and remind them of the goal in one sentence. Let the entry card ask the question once. If they simply ask to be taught again and the starting point is unclear, offer this optional choice once, adapting the middle option to their problem. Stop there and accept free text. Never include scoring fields.
 ```qna

@@ -87,6 +87,8 @@ UNIVERSAL_TOOLS: set[str] = {
     "reschedule_review",
     "show_visual_trace",
     "get_curriculum_overview",
+    "show_solution",
+    "record_explanation",
 }
 
 

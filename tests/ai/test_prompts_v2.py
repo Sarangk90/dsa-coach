@@ -19,7 +19,7 @@ def test_core_prompt_keeps_identity_and_critical_guardrails():
     assert COACH_AGENT_SYSTEM_PROMPT.startswith("You are the world's best DSA teacher")
     assert "<priority_hierarchy>" in COACH_AGENT_SYSTEM_PROMPT
     assert "<tool_call_discipline>" in COACH_AGENT_SYSTEM_PROMPT
-    assert "<quest_integrity>" in COACH_AGENT_SYSTEM_PROMPT
+    assert "<learning_evidence>" in COACH_AGENT_SYSTEM_PROMPT
     assert "get_curriculum_overview" in COACH_AGENT_SYSTEM_PROMPT
     lowered = COACH_AGENT_SYSTEM_PROMPT.lower()
     assert "never tell the student" in lowered

@@ -356,7 +356,6 @@ async def test_queue_item_follows_the_result(
             TWO_SUM,
             session_id=attempt.session_id,
             success=True,
-            hints_used=0,
             next_review_in_days=None,
             outcome=outcome,
         )

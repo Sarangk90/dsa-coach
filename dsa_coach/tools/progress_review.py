@@ -7,9 +7,15 @@ from pathlib import Path
 from typing import Literal
 
 from ..curriculum import get_pattern_name, get_problem_name
+from ..domain.credit import has_implementation
 from ..domain.review_scheduling import anchor_relative_interval
-from ..services.attempts import finish_attempt, open_practice
-from ..services.practice import review
+from ..services.attempts import (
+    finish_attempt,
+    open_practice,
+    record_solution_shown,
+    session_attempt,
+)
+from ..services.practice import current, review
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .evidence import finish_message
@@ -151,7 +157,7 @@ async def record_review(
             session_id=session_id,
         )
         assert outcome is not None
-        return finish_message(outcome)
+        return await finish_message(db, outcome)
 
     canonical = _resolve_canonical_quest_id(quest_id)
     if not await db.get_quest_completion(user_id, canonical):
@@ -169,15 +175,14 @@ async def record_review(
     attempt = await open_practice(
         db, user_id, canonical, session_id=session_id, source="fast_track"
     )
-    return finish_message(
-        await finish_attempt(
-            db,
-            user_id,
-            attempt.id,
-            "progressed",
-            next_review_in_days=next_review_in_days,
-        )
+    result = await finish_attempt(
+        db,
+        user_id,
+        attempt.id,
+        "progressed",
+        next_review_in_days=next_review_in_days,
     )
+    return await finish_message(db, result)
 
 
 @tool(
@@ -232,8 +237,6 @@ async def reschedule_review(
 
         next_review_date = today + timedelta(days=next_review_in_days)
         if session_id:
-            from ..services.practice import current
-
             session = await db.get_session(session_id)
             if not session or session.user_id != user_id:
                 return ToolResult(success=False, error="Session unavailable")
@@ -267,6 +270,27 @@ async def reschedule_review(
     )
 
 
+async def _record_saved_solution(
+    db: Database, user_id: str, session_id: str | None, quest_id: str, code: str
+) -> None:
+    """Record that a saved solution was opened, if it is a real solution."""
+    session = await db.get_session(session_id) if session_id else None
+    item = current(session) if session else None
+    if session and item and item["quest_id"] == quest_id:
+        attempt = await session_attempt(db, session)
+        if attempt and has_implementation(code):
+            await record_solution_shown(db, attempt.id, "saved_solution", code=code)
+    elif await db.get_quest_completion(user_id, quest_id):
+        await open_practice(
+            db,
+            user_id,
+            quest_id,
+            session_id=session_id,
+            source="fast_track",
+            saved_code=code,
+        )
+
+
 @tool(
     name="manage_solution",
     description="Create, read, list, or get template for solution files.",
@@ -278,6 +302,8 @@ async def manage_solution(
     quest_id: str | None = None,
     solutions_dir: Path | None = None,
     blind_mode: bool = False,
+    user_id: str = "default",
+    session_id: str | None = None,
 ) -> ToolResult:
     """
     Unified solution file management.
@@ -367,6 +393,7 @@ async def manage_solution(
             )
 
         content = solution_file.read_text()
+        await _record_saved_solution(db, user_id, session_id, quest_id, content)
         if blind_mode:
             content = "".join(
                 line

@@ -6,9 +6,12 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from ..constants import SLICE_READINESS
+from ..domain.credit import POINTS, known_points
+from ..services.practice import current
 
 if TYPE_CHECKING:
     from ..storage.db import Database
+    from ..storage.models import Session
 
 
 def _format_today_line(today: date | None = None) -> str:
@@ -385,6 +388,30 @@ def _compute_time_budget_line(time_budget_mins: int | None) -> str | None:
     )
 
 
+async def _format_explanation(db: Database, session: Session | None) -> str | None:
+    """Name the explanation points that the learner need not repeat."""
+    if session is None or not session.current_quest or not hasattr(db, "get_attempts"):
+        return None
+    item = current(session)
+    attempt = (
+        await db.get_attempt(item["key"])
+        if item
+        else await db.get_open_practice(session.user_id, session.current_quest)
+    )
+    if attempt is None or attempt.status != "open":
+        return None
+    others = await db.get_attempts(attempt.user_id, attempt.quest_id)
+    known = known_points(attempt, [a for a in others if a.id != attempt.id])
+    if not known:
+        return None
+    accepted = ", ".join(p for p in POINTS if p in known)
+    missing = ", ".join(p for p in POINTS if p not in known) or "nothing"
+    return (
+        f"EXPLANATION SO FAR: {accepted} accepted — do not ask for these again. "
+        f"Still open: {missing}."
+    )
+
+
 async def build_student_context(
     db: Database,
     user_id: str = "default",
@@ -483,6 +510,8 @@ async def build_student_context(
         guidance_lines.append(budget_line)
     if return_line:
         guidance_lines.append(return_line)
+    if explanation_line := await _format_explanation(db, current_session):
+        guidance_lines.append(explanation_line)
 
     guidance_block = "\n".join(guidance_lines)
     context += f"""

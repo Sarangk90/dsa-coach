@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,7 @@ class SDKCoachAgent:
         self._student_context: str | None = None
         self._has_friction: bool = False
         self._latest_user_message: str = ""
+        self._turn_started_at: datetime = datetime.now()
         self._token_usage: TokenUsage | None = None
 
     async def initialize(self, *, session_id: str | None = None) -> None:
@@ -370,9 +372,9 @@ class SDKCoachAgent:
                 teaching = item.get("activity") == "relearning"
                 instruction = (
                     "Blind recall has ended for this item. Teach conversationally without WWW/EBI/NEXT or grading. "
-                    "Follow the learner's questions, including prerequisite detours. Offer a fresh example for teach-back at a natural break. Call acknowledge_explanation only after a substantive correct explanation by the learner in a later turn. Give specific feedback, never change recall credit."
+                    "Follow the learner's questions, including prerequisite detours. Offer a fresh example for teach-back at a natural break. Call record_explanation for each part that the learner explains correctly, also if it is short or informal. Give specific feedback, never change recall credit."
                     if teaching
-                    else "If asked to reteach, rebuild or explain from scratch, first call start_relearning alone before any prose or grading. A small hint alone stays in recall. Never infer a grade from forgetting, asking for help or a kickoff. Only assess a genuine submitted answer. For a miss offer the Mark as missed control."
+                    else "If asked to reteach, rebuild or explain from scratch, first call start_relearning alone before any prose or grading. A small hint alone stays in recall. Never infer a grade from forgetting, asking for help or a kickoff. Only assess a genuine submitted answer. For a miss offer the Miss button."
                 )
                 blocks.append(
                     {
@@ -425,17 +427,14 @@ class SDKCoachAgent:
             available = [
                 t for t in available if self._practice_allows(t["name"], session, item)
             ]
-            available.append(
-                {
-                    "name": "acknowledge_explanation"
-                    if teaching
-                    else "start_relearning",
-                    "description": "Record a demonstrated explanation after a teach-back. Does not grade."
-                    if teaching
-                    else "Begin teaching this item when the learner asks for a lesson. Call alone before explaining. Does not grade.",
-                    "input_schema": {"type": "object", "properties": {}},
-                }
-            )
+            if not teaching:
+                available.append(
+                    {
+                        "name": "start_relearning",
+                        "description": "Begin teaching this item when the learner asks for a lesson. Call alone before explaining. Does not grade.",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                )
             return available
         if self._is_blind_mode() and self.workflow.state.mode != SessionMode.LEARNING:
             return [t for t in available if t["name"] != "show_visual_trace"]
@@ -481,6 +480,7 @@ class SDKCoachAgent:
         self.workflow.increment_message_count()
 
         self._latest_user_message = user_message
+        self._turn_started_at = datetime.now()
         turn_id = str(uuid.uuid4())
         await self.session.add_user_message(user_message, turn_id=turn_id)
 
@@ -661,6 +661,7 @@ class SDKCoachAgent:
         )
 
         self._latest_user_message = user_message
+        self._turn_started_at = datetime.now()
         self.workflow.increment_message_count()
         # If this is the first user reply on a proactive greeting session, persist
         # the Coach's instant opening as Turn 0 so the LLM sees what it offered.
@@ -1007,6 +1008,8 @@ class SDKCoachAgent:
                 "allow_browser": self.allow_browser,
                 "solutions_dir": self.solutions_dir,
                 "blind_mode": self._is_blind_mode(),
+                "turn_id": turn_id,
+                "turn_started_at": self._turn_started_at,
             }
 
             try:
@@ -1041,46 +1044,18 @@ class SDKCoachAgent:
                         or any(t.name == "start_relearning" for t in tool_calls)
                     ):
                         raise ValueError("No grade saved. Offer the review controls.")
-                if (
-                    active
-                    and item
-                    and tc.name in {"start_relearning", "acknowledge_explanation"}
-                ):
-                    evidence = tc.name == "acknowledge_explanation"
-                    if evidence and (
-                        not turn_id
-                        or item.get("lesson_turn") == turn_id
-                        or len(self._latest_user_message.split()) < 5
-                    ):
-                        raise ValueError("Ask for an explanation first.")
+                if active and item and tc.name == "start_relearning":
                     saved = await practice_activity(
-                        self.db,
-                        active.id,
-                        item["key"],
-                        "explained" if evidence else "relearn",
-                        turn_id,
+                        self.db, active.id, item["key"], "relearn", turn_id
                     )
                     active.metadata = saved.metadata
                     self.workflow.state.metadata["blind_mode"] = False
                     result = ToolResult(
                         success=True,
-                        message=(
-                            "Explanation acknowledged. Give specific feedback without grading."
-                            if evidence
-                            else "Teaching is enabled for this question. Follow the relearning skill for the learner’s current request. No grading."
-                        ),
+                        message="Teaching is enabled for this question. Follow the relearning skill for the learner’s current request. No grading.",
                     )
                 else:
                     result = await self.tools.execute(tc.name, **kwargs)
-                if (
-                    result.success
-                    and active
-                    and active.metadata.get("review_queue")
-                    and tc.name in ("get_hint", "review_code", "manage_solution")
-                ):
-                    from ..services.practice import mark_help
-
-                    await mark_help(self.db, active.id, tc.name == "manage_solution")
                 raw_results.append(result)
 
                 # Format result for LLM
@@ -1173,6 +1148,8 @@ class SDKCoachAgent:
             )
 
         elif tool_name == "complete_quest":
+            if data.get("status") != "recorded":
+                return
             self.workflow.complete_quest()
 
         elif tool_name == "diagnose_understanding":

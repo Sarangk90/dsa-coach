@@ -15,15 +15,16 @@ import uvicorn
 
 from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.api.app import create_app
+from dsa_coach.services.attempts import finish_attempt
 from dsa_coach.services.dashboard_service import (
     classify_mastery_status,
     get_dashboard_summary,
     get_pattern_roadmap,
     get_upcoming_schedule,
 )
-from dsa_coach.services.progress_recorder import record_solve
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
+from tests.attempt_helpers import prove
 
 
 @pytest.mark.asyncio
@@ -59,11 +60,13 @@ async def test_honest_three_state_mastery_and_capped_daily_review(tmp_path: Path
 
         # 2. New cold verified solve (assistance_tracked=True, hints=0)
         cold_qid = "sliding_window_minimum_window_substring"
-        await record_solve(db, "default", cold_qid, hints_used=0)
+        cold = await prove(db, cold_qid)
+        await finish_attempt(db, "default", cold.id, "progressed")
 
         # 3. New assisted solve (assistance_tracked=True, hints=2)
         assisted_qid = "sliding_window_longest_substring_without_repeating"
-        await record_solve(db, "default", assisted_qid, hints_used=2)
+        assisted = await prove(db, assisted_qid, shown=True)
+        await finish_attempt(db, "default", assisted.id, "progressed")
 
         # Make 5 problems overdue so daily_cap=4 triggers overflow.
         extra_due = [

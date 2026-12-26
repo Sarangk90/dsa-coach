@@ -500,7 +500,6 @@ async def stream_chat_turn(
                             item["key"],
                             session_id=s.id,
                             success=False,
-                            hints_used=0,
                             next_review_in_days=None,
                             key=item["key"],
                         )

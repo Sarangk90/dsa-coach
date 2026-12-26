@@ -28,7 +28,7 @@ def test_core_prompt_is_lean_and_free_of_legacy_clutter():
     core = load_core_prompt()
     assert core.startswith("You are the world's best DSA teacher")
     assert "<tool_call_discipline>" in core
-    assert "<quest_integrity>" in core
+    assert "<learning_evidence>" in core
     assert "obsidian" not in core.lower()
     assert "system design" not in core.lower()
     # Core prompt stays compact (~<= 8,000 chars vs legacy ~23,000 char monolith).

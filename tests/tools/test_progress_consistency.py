@@ -18,6 +18,7 @@ from dsa_coach.tools.consolidated import (
     start_quest,
 )
 from dsa_coach.tools.quest_helpers import _count_total_quests_for_pattern
+from tests.attempt_helpers import prove
 
 GRAPH_QUESTS = [
     "graphs_number_of_islands",
@@ -58,7 +59,8 @@ async def test_complete_quest_refreshes_stale_quests_total(
         open_browser=False,
         user_id=user_id,
     )
-    await complete_quest(db=test_db, success=True, user_id=user_id)
+    await prove(test_db, "two_pointers_3sum", user_id=user_id)
+    await complete_quest(db=test_db, user_id=user_id)
 
     pp = await test_db.get_pattern_progress(user_id, "two_pointers")
     expected_total = _count_total_quests_for_pattern("two_pointers", "fast_track")

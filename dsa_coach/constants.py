@@ -40,12 +40,3 @@ VALID_STUDENT_RESPONSES: set[str] = {
     "partially",
     "unknown",
 }
-VALID_MILESTONE_TYPES: set[str] = {
-    "pattern_mastered",
-    "streak",
-    "no_hints",
-    "speed_improvement",
-    "first_solve",
-    "concept_mastered",
-    "other",
-}

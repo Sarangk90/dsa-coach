@@ -71,7 +71,6 @@ async def review_quest(
         st.user_id,
         payload.quest_id,
         success=payload.success,
-        hints_used=payload.hints_used,
         next_review_in_days=payload.next_review_in_days,
         session_id=payload.session_id,
         key=idempotency_key,

@@ -52,6 +52,25 @@ async def solved_before(db: Database, *quest_ids: str, at: datetime | None = Non
         )
 
 
+async def solved_with_help(db: Database, quest_id: str, user_id: str) -> None:
+    """Add an assisted solve from three days ago, from before v11."""
+    at = datetime.now() - timedelta(days=3)
+    pattern = "arrays_hashing"
+    await db.upsert_quest_completion(
+        QuestCompletion(
+            id=f"{user_id}_{quest_id}",
+            user_id=user_id,
+            quest_id=quest_id,
+            pattern_id=pattern,
+            completed_at=at,
+            hints_used=2,
+        )
+    )
+    await db.add_practice_event(
+        user_id, quest_id, pattern, "solve", hints_used=2, event_date=at
+    )
+
+
 async def queue_session(db: Database, quest_id: str = TWO_SUM):
     """Create an active blind review session with one question."""
     session = await db.create_session(session_type="review", current_quest=quest_id)
@@ -73,8 +92,12 @@ async def prove(
     user_id: str = "default",
     session_id: str | None = None,
     code: str = SOLUTION,
+    shown: bool = False,
 ) -> Attempt:
-    """Record a passing run now, in the open attempt of a session or a problem."""
+    """Record a passing run now, in the open attempt of a session or a problem.
+
+    With ``shown``, the learner saw the algorithm first.
+    """
     attempt = None
     if session_id and (session := await db.get_session(session_id)):
         attempt = await service.session_attempt(db, session)
@@ -82,6 +105,8 @@ async def prove(
         attempt = await service.open_practice(
             db, user_id, quest_id, session_id=None, source="fast_track"
         )
+    if shown:
+        await service.record_solution_shown(db, attempt.id, "algorithm")
     return await service.record_run(
         db, attempt.id, code, passed=True, started_at=datetime.now()
     )

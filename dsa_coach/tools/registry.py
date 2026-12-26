@@ -151,6 +151,8 @@ def tool(
                     "allow_browser",
                     "solutions_dir",
                     "blind_mode",
+                    "turn_id",
+                    "turn_started_at",
                 ):
                     continue
 
@@ -274,6 +276,8 @@ class ToolRegistry:
                     "allow_browser",
                     "solutions_dir",
                     "blind_mode",
+                    "turn_id",
+                    "turn_started_at",
                 }
                 llm_args = {k: v for k, v in kwargs.items() if k not in context_keys}
                 try:

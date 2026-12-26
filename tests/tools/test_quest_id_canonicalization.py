@@ -74,12 +74,8 @@ async def test_complete_quest_records_canonical_id_from_alias_start(test_db: Dat
         user_id=user_id,
     )
 
-    complete_result = await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        user_id=user_id,
-    )
+    await prove(test_db, "course_schedule", user_id=user_id)
+    complete_result = await complete_quest(db=test_db, user_id=user_id)
     assert complete_result.success
     assert complete_result.data["quest_id"] == "graphs_course_schedule"
 

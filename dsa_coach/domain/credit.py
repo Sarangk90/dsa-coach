@@ -174,6 +174,20 @@ def _independent_points(attempt: Attempt) -> set[str]:
     return {p for p, e in attempt.explanation.items() if e["independent"]}
 
 
+def known_points(attempt: Attempt, others: Sequence[Attempt]) -> set[str]:
+    """Return the points that the learner need not explain again in this attempt.
+
+    A practice attempt continues the unfinished explanation of earlier attempts.
+    A review or a mock starts from zero, because it tests recall.
+    """
+    known = set(attempt.explanation)
+    if attempt.kind == "practice":
+        earlier = {p for other in others for p in _independent_points(other)}
+        if not earlier >= set(POINTS):
+            known |= earlier
+    return known
+
+
 def attempt_credit(attempt: Attempt, others: Sequence[Attempt]) -> str | None:
     """Return the credit that this attempt earns, or ``None``."""
     required = set(POINTS)

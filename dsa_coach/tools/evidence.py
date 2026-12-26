@@ -1,13 +1,141 @@
-"""Tools that record what the learner explained and which solutions were shown."""
+"""Tools that record what the learner explained and which solutions were shown.
+
+The coach reports what it saw. ``domain.credit`` decides what it is worth.
+"""
 
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import datetime
+from typing import Literal
 
-from ..services.attempts import FinishResult
-from .registry import ToolResult
+from pydantic import BaseModel, Field
+
+from ..domain.credit import POINTS, is_independent, known_points
+from ..services.attempts import (
+    FinishResult,
+    record_points,
+    record_solution_shown,
+    session_attempt,
+    shown_solutions,
+)
+from ..services.practice import current, practice_activity
+from ..storage.db import Database
+from ..storage.models import Attempt
+from .registry import ToolResult, tool
+
+SolutionKind = Literal[
+    "algorithm", "pseudocode", "code", "walkthrough", "saved_solution"
+]
+Point = Literal["approach", "why", "edge_cases", "complexity"]
+
+_NO_PROBLEM = "No problem is open. Call start_quest first."
 
 
-def finish_message(result: FinishResult) -> ToolResult:
-    """Tell the coach what was saved. An unfinished proof is not an error."""
-    return ToolResult(success=True, data=asdict(result), message=result.message)
+class ShowSolutionInput(BaseModel):
+    kind: SolutionKind = Field(description="What you are about to show")
+
+
+class RecordExplanationInput(BaseModel):
+    points: list[Point] = Field(
+        min_length=1,
+        description="Only the points that the student's current message shows",
+    )
+
+
+async def _attempt(db: Database, session_id: str | None) -> Attempt | None:
+    session = await db.get_session(session_id) if session_id else None
+    return await session_attempt(db, session) if session else None
+
+
+async def _points(db: Database, attempt: Attempt) -> dict[str, list[str]]:
+    others = await db.get_attempts(attempt.user_id, attempt.quest_id)
+    known = known_points(attempt, [a for a in others if a.id != attempt.id])
+    return {
+        "accepted": [p for p in POINTS if p in known],
+        "missing": [p for p in POINTS if p not in known],
+    }
+
+
+async def finish_message(db: Database, result: FinishResult) -> ToolResult:
+    """Tell the coach what was saved, or what is still missing."""
+    data, message = asdict(result), result.message
+    if result.status != "recorded" and (
+        attempt := await db.get_attempt(result.attempt_id)
+    ):
+        data |= await _points(db, attempt)
+        message += (
+            f" Not finished yet. Still to explain: {', '.join(data['missing'])}. "
+            "A run that passes the tests is also enough. Ask only for what is missing."
+        )
+        data["message"] = message
+    return ToolResult(success=True, data=data, message=message)
+
+
+@tool(
+    name="show_solution",
+    description=(
+        "Record that you are about to show the student the solution of the open "
+        "problem. Call it alone, before any solution text: the complete algorithm, "
+        "pseudocode, code or a full walkthrough, also when several hints together "
+        "give the full algorithm. Do not call it for questions, clarifications, "
+        "single hints, or naming a data structure. It costs the student nothing. "
+        "They can recall the solution on their own from tomorrow."
+    ),
+    category="consolidated",
+    args_schema=ShowSolutionInput,
+)
+async def show_solution(
+    db: Database, kind: SolutionKind, session_id: str | None = None
+) -> ToolResult:
+    """Record a shown solution in the open attempt."""
+    attempt = await _attempt(db, session_id)
+    if attempt is None:
+        return ToolResult(success=False, error=_NO_PROBLEM)
+    await record_solution_shown(db, attempt.id, kind)
+    return ToolResult(success=True, message="Recorded. Now show it.")
+
+
+@tool(
+    name="record_explanation",
+    description=(
+        "Record which parts of the open problem the student's current message "
+        "explains correctly. Call it in the same turn, each time a part is correct. "
+        "approach: the idea that solves it. why: why that idea is correct. "
+        "edge_cases: at least one edge case and what happens. complexity: time and "
+        "space. Judge the meaning only: short, dictated, informal or unpunctuated "
+        "answers count. Do not record a guess, a question, 'I get it', or something "
+        "that you said and the student only agreed to."
+    ),
+    category="consolidated",
+    args_schema=RecordExplanationInput,
+)
+async def record_explanation(
+    db: Database,
+    points: list[Point],
+    session_id: str | None = None,
+    turn_id: str | None = None,
+    turn_started_at: datetime | None = None,
+) -> ToolResult:
+    """Record explanation points at the time when the learner sent the message."""
+    attempt = await _attempt(db, session_id)
+    if attempt is None:
+        return ToolResult(success=False, error=_NO_PROBLEM)
+    said_at = turn_started_at or datetime.now()
+    attempt = await record_points(
+        db, attempt.id, list(points), message_id=turn_id or "", said_at=said_at
+    )
+    session = await db.get_session(session_id or "")
+    item = current(session) if session else None
+    if item and item.get("activity") == "relearning":
+        await practice_activity(db, session_id or "", item["key"], "explained", turn_id)
+    data: dict = await _points(db, attempt)
+    data["independent"] = is_independent(said_at, await shown_solutions(db, attempt))
+    if data["missing"]:
+        message = (
+            "Saved. Do not ask for the accepted points again. "
+            f"Still open: {', '.join(data['missing'])}."
+        )
+    else:
+        message = "All four points are accepted. The student can finish now."
+    return ToolResult(success=True, data=data, message=message)

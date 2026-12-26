@@ -10,8 +10,8 @@ import pytest
 import pytest_asyncio
 
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
-from tests.attempt_helpers import prove
+from dsa_coach.tools.consolidated import record_review
+from tests.attempt_helpers import prove, solved_with_help
 
 
 @pytest_asyncio.fixture
@@ -27,19 +27,7 @@ async def test_clean_review_redeems_hinted_completion(test_db: Database):
     user_id = "test_user"
     pattern_id = "arrays_hashing"
 
-    await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_two_sum",
-        open_browser=False,
-        user_id=user_id,
-    )
-    await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=2,
-        user_id=user_id,
-    )
+    await solved_with_help(test_db, "arrays_hashing_two_sum", user_id)
 
     before = await test_db.get_derived_pattern_stats(
         user_id, pattern_id, quests_total=6
@@ -63,19 +51,7 @@ async def test_review_without_evidence_does_not_redeem(test_db: Database):
     user_id = "test_user"
     pattern_id = "arrays_hashing"
 
-    await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_two_sum",
-        open_browser=False,
-        user_id=user_id,
-    )
-    await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=2,
-        user_id=user_id,
-    )
+    await solved_with_help(test_db, "arrays_hashing_two_sum", user_id)
 
     before = await test_db.get_derived_pattern_stats(
         user_id, pattern_id, quests_total=6

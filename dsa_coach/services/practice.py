@@ -125,19 +125,6 @@ async def practice_activity(
         return saved
 
 
-async def mark_help(db: Database, sid: str, reveal: bool = False) -> None:
-    async with db.transaction():
-        s = await db.get_session(sid)
-        if not s or not (item := current(s)) or item["status"] != "pending":
-            return
-        item["hints"] += 1
-        if reveal:
-            item["revealed"] = True
-        await db.update_session_metadata(
-            sid, {"review_queue": s.metadata["review_queue"]}
-        )
-
-
 _ITEM_STATUS = {
     None: "miss",
     "learning": "assisted",
@@ -152,7 +139,6 @@ async def review(
     *,
     session_id: str | None,
     success: bool,
-    hints_used: int = 0,  # no effect: the evidence decides the credit
     next_review_in_days: int | None = None,
     key: str | None = None,
     outcome: str | None = None,

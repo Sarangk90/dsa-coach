@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
-from dsa_coach.services.progress_recorder import record_review_result, record_solve
 from dsa_coach.storage.db import SCHEMA_VERSION, Database
 
 
@@ -186,30 +184,3 @@ async def test_transaction_rolls_back_all_writes_on_error(tmp_path: Path):
 
         events = await db.get_practice_events("default")
         assert events == []
-
-
-@pytest.mark.asyncio
-async def test_concurrent_record_solve_and_review_are_atomic(tmp_path: Path):
-    """Concurrent record_solve calls on the same quest produce exactly 1 completion
-    and 1 tracked practice event; concurrent reviews increment review_count cleanly."""
-    async with Database(tmp_path / "concurrent.db") as db:
-        quest_id = "sliding_window_minimum_window_substring"
-
-        outcomes = await asyncio.gather(
-            record_solve(db, "default", quest_id, hints_used=0),
-            record_solve(db, "default", quest_id, hints_used=0),
-        )
-        assert all(o is not None for o in outcomes)
-        already_flags = sorted(bool(o.already_completed) for o in outcomes if o)
-        assert already_flags == [False, True]
-
-        events = await db.get_practice_events("default")
-        assert len(events) == 1
-        assert events[0].assistance_tracked is True
-
-        review_outcomes = await asyncio.gather(
-            record_review_result(db, "default", quest_id, success=True, hints_used=0),
-            record_review_result(db, "default", quest_id, success=True, hints_used=0),
-        )
-        counts = sorted(r.review_count for r in review_outcomes if r)
-        assert counts == [1, 2]

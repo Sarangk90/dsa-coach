@@ -43,7 +43,7 @@ async def test_apply_workflow_hook_start_and_complete_quest_transitions():
 
     await agent._apply_workflow_hook(
         "complete_quest",
-        ToolResult(success=True, data={"quest_id": "q1"}),
+        ToolResult(success=True, data={"quest_id": "q1", "status": "recorded"}),
     )
     assert SessionMode(agent.workflow.state.mode) == SessionMode.GREETING
     assert agent.workflow.state.current_quest is None

@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Literal
 
 from ..constants import (
-    VALID_MILESTONE_TYPES,
     VALID_MISTAKE_TYPES,
     VALID_STUDENT_RESPONSES,
 )
@@ -256,12 +255,12 @@ async def diagnose_understanding(
 
 @tool(
     name="record_learning",
-    description="Record any learning event: mistakes, concepts understood/taught, or milestones. Single unified tool for all learning tracking.",
+    description="Record any learning event: mistakes or concepts understood/taught. Single unified tool for all learning tracking.",
     category="consolidated",
 )
 async def record_learning(
     db: Database,
-    type: Literal["mistake", "concept_understood", "concept_taught", "milestone"],
+    type: Literal["mistake", "concept_understood", "concept_taught"],
     pattern_id: str,
     concept: str | None = None,
     quest_id: str | None = None,
@@ -269,7 +268,6 @@ async def record_learning(
     description: str | None = None,
     student_response: str | None = None,
     lesson_learned: str | None = None,
-    milestone_type: str | None = None,
     user_id: str = "default",
     session_id: str | None = None,
 ) -> ToolResult:
@@ -284,7 +282,6 @@ async def record_learning(
     :param description: Human-readable description
     :param student_response: How student responded (understood, confused, etc.)
     :param lesson_learned: What was learned from mistake
-    :param milestone_type: Type of milestone achievement
     :return: Recording confirmation with any relevant stats
     """
     log = ToolLogger("record_learning")
@@ -430,35 +427,6 @@ async def record_learning(
                 "coaching_advice": coaching_advice,
             },
             message=f"Recorded teaching '{concept}' (explanation #{explanation_count})",
-        )
-
-    if type == "milestone":
-        # Record milestone achievement
-        if not milestone_type or milestone_type not in VALID_MILESTONE_TYPES:
-            milestone_type = "other"
-
-        canonical_quest_id = (
-            _resolve_canonical_quest_id(quest_id)
-            if quest_id and quest_id != "unknown"
-            else quest_id
-        )
-        milestone_id = await db.add_milestone(
-            user_id=user_id,
-            milestone_type=milestone_type,
-            description=description or f"Achievement: {milestone_type}",
-            pattern_id=pattern_id,
-            quest_id=canonical_quest_id,
-        )
-
-        return ToolResult(
-            success=True,
-            data={
-                "type": "milestone",
-                "pattern_id": pattern_id,
-                "milestone_id": milestone_id,
-                "milestone_type": milestone_type,
-            },
-            message=f"Milestone achieved: {description or milestone_type}",
         )
 
     return ToolResult(

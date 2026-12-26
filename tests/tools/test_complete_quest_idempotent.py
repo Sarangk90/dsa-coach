@@ -13,7 +13,7 @@ import pytest_asyncio
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
-from tests.attempt_helpers import prove
+from tests.attempt_helpers import prove, solved_with_help
 
 
 @pytest_asyncio.fixture
@@ -40,15 +40,10 @@ async def test_complete_quest_only_counts_once(test_db: Database):
     assert start_result.success
 
     # Complete it first time
-    first_complete = await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=0,
-        user_id=user_id,
-    )
+    await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
+    first_complete = await complete_quest(db=test_db, user_id=user_id)
     assert first_complete.success
-    assert first_complete.data.get("already_completed") is None
+    assert first_complete.data["credit"] == "coded"
 
     # Get the counts after first completion
     profile_after_first = await test_db.get_or_create_profile(user_id)
@@ -67,17 +62,13 @@ async def test_complete_quest_only_counts_once(test_db: Database):
     )
 
     # Complete it a SECOND time
-    second_complete = await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=20,
-        hints_used=0,
-        user_id=user_id,
-    )
+    await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
+    second_complete = await complete_quest(db=test_db, user_id=user_id)
 
-    # Second completion should succeed but indicate already completed
-    assert second_complete.success
-    assert second_complete.data.get("already_completed") is True
+    # A second pass is real practice, but it is not a second solved problem.
+    assert second_complete.data["status"] == "recorded"
+    completion = await test_db.get_quest_completion(user_id, "arrays_hashing_two_sum")
+    assert completion.review_count == 0
 
     # Verify counters DID NOT increment
     profile_after_second = await test_db.get_or_create_profile(user_id)
@@ -105,13 +96,7 @@ async def test_complete_quest_requires_active_quest(test_db: Database):
     user_id = "test_user"
 
     # Try to complete without starting a quest
-    result = await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=0,
-        user_id=user_id,
-    )
+    result = await complete_quest(db=test_db, user_id=user_id)
 
     assert result.success is False
     assert "No quest currently assigned" in result.error
@@ -130,13 +115,8 @@ async def test_quest_completion_records_are_unique(test_db: Database):
             open_browser=False,
             user_id=user_id,
         )
-        await complete_quest(
-            db=test_db,
-            success=True,
-            time_minutes=30,
-            hints_used=0,
-            user_id=user_id,
-        )
+        await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
+        await complete_quest(db=test_db, user_id=user_id)
 
     # There should only be ONE completion record
     completions = await test_db.get_completed_quests(user_id, "arrays_hashing")
@@ -169,13 +149,8 @@ async def test_derived_stats_match_actual_records(test_db: Database):
             open_browser=False,
             user_id=user_id,
         )
-        await complete_quest(
-            db=test_db,
-            success=True,
-            time_minutes=30,
-            hints_used=0,  # +15 progress each
-            user_id=user_id,
-        )
+        await prove(test_db, quest_id, user_id=user_id)
+        await complete_quest(db=test_db, user_id=user_id)
 
     # Get actual records
     completions = await test_db.get_completed_quests(user_id, pattern_id)
@@ -222,13 +197,8 @@ async def test_total_quests_completed_matches_records(test_db: Database):
             open_browser=False,
             user_id=user_id,
         )
-        await complete_quest(
-            db=test_db,
-            success=True,
-            time_minutes=30,
-            hints_used=0,
-            user_id=user_id,
-        )
+        await prove(test_db, quest_id, user_id=user_id)
+        await complete_quest(db=test_db, user_id=user_id)
 
     # Get actual records (all patterns)
     all_completions = await test_db.get_completed_quests(user_id)
@@ -255,28 +225,11 @@ async def test_progress_with_hints_calculates_correctly(test_db: Database):
         open_browser=False,
         user_id=user_id,
     )
-    await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=0,
-        user_id=user_id,
-    )
+    await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
+    await complete_quest(db=test_db, user_id=user_id)
 
     # Complete with hints (+10)
-    await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_group_anagrams",
-        open_browser=False,
-        user_id=user_id,
-    )
-    await complete_quest(
-        db=test_db,
-        success=True,
-        time_minutes=30,
-        hints_used=2,
-        user_id=user_id,
-    )
+    await solved_with_help(test_db, "arrays_hashing_group_anagrams", user_id)
 
     quests_total = 6
     derived = await test_db.get_derived_pattern_stats(

@@ -81,7 +81,6 @@ async def test_rollback_and_retry(studio, monkeypatch):
                 s["current_quest"],
                 session_id=sid,
                 success=True,
-                hints_used=0,
                 next_review_in_days=None,
             )
     assert not await db.get_practice_events("default")
@@ -207,7 +206,8 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
                 "steps": [{"label": "Read", "explanation": "Inspect", "values": [1]}],
             }
         elif step == 4:
-            name = "acknowledge_explanation"
+            name = "record_explanation"
+            args = {"points": ["why"]}
         else:
             text = "Try this.\n```dsviz\nsecret-diagram\n```"
             yield StreamChunk(type="text_delta", text=text[:12])
@@ -272,7 +272,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
         "progress/review",
         json={"quest_id": key, "session_id": sid, "success": True},
     )
-    assert ungraded.json()["status"] == "nothing"
+    assert ungraded.json()["status"] == "saved"
     assert not await db.get_practice_events("default")
     new = (await c.post(path + "/warmup", json={"action": "skip", "key": key})).json()
     assert new["blind_mode"] and new["current_quest"] != key
