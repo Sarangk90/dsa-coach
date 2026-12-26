@@ -1,7 +1,7 @@
 # Learning evidence and coaching: design for Phases 1 and 2
 
 Date: 2026-12-26
-Status: revision 3, approved on 2026-12-26. No product code is written.
+Status: revision 3, approved on 2026-12-26. Phases 1 and 2 are built. The Explained label waits for the accuracy check.
 Phase 1 plan: [Learning evidence](../plans/2026-12-26-phase-1-learning-evidence.md). It changes some rules (C1 to C7), and it wins where they differ.
 Companion: [Phone learning and visible progress](2026-12-26-phone-learning-and-rewards-design.md), Phases 3 to 5.
 
@@ -443,3 +443,27 @@ Found during the build:
 - The editor opens the next attempt right after Finish.
 - Finish and Miss are also in the review details panel, and they stay available during a lesson.
 - NeetCode pattern percentages no longer reuse the stored Fast Track value. A pattern with 0 of 3 solved showed 100%; it now shows 10%.
+
+## Changes made in Phase 2
+
+Plan: [Coaching experience](../plans/2026-12-26-phase-2-coaching-experience.md).
+
+| # | Change | Reason |
+|---|---|---|
+| D1 | `record_explanation` gets `messages_ago` (0 to 5), not message numbers | The coach already sees the order of messages. Numbers would add text to every prompt. |
+| D2 | A suggested miss is not stored. There is no `miss_reason` column. | It is only a question to the learner. After a reload it is gone, and the Miss button is still there. |
+| D3 | The card has no line such as "use a hashmap to avoid repeated searches" | No stored evidence contains that sentence, so only the model could write it. |
+| D4 | The card says when the learner no longer needs the solution: "Last time you used a solution. This time you did it alone." | This is the reward that you called the strongest. It is a query on `attempts`. |
+| D5 | The card is built when it is read. It is not saved in the receipt. | The Phase 1 code fails on a receipt with an unknown field, so a rollback would break a repeated Finish. |
+| D6 | "Practise next" uses the latest mistake only if it is newer than the first of the attempts it looks at | Some stored mistakes are many months old |
+| D7 | The accuracy check runs each of the 40 cases 3 times for the release decision | With 1 error in 15 runs, the true error rate can still be 28%. With 3 in 45, it is at most about 16% if the runs were independent. Repeats of one case are not fully independent, so read this as a rough guide. |
+| D8 | Each learner message in practice is bound to its problem, in the session's existing `practice_turns` | Time alone is not enough. After problem A, then B, then A again, a test accepted a message about B as proof for A. |
+| D9 | The coach follows the track that is selected on the screen | Today the coach always starts in Fast Track, so a NeetCode learner gets two different suggestions |
+| D10 | A practice session with work but no chat stays in the session list | "Start practice" sends no message now, and the list hides sessions with no messages |
+
+Found during the build:
+
+- The result card has a Close button and opens in the editor drawer on a narrow screen, where the chat is hidden.
+- After every recorded result, the editor opens the next attempt, also when the coach recorded it.
+- In "Practise next", a point that was explained in any earlier practice is not missing.
+- The accuracy check runs with the Explained label on, because that is what learners would get.

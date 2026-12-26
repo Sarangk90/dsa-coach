@@ -29,14 +29,15 @@ $$R(t, S) = \left(1 + \frac{19}{81} \cdot \frac{t}{S}\right)^{-0.5}$$
 
 | History | Stability $S$ | Day 1 | Day 7 | Day 30 | Day 180 (6 mos) | Human Label Today |
 |---|---:|---:|---:|---:|---:|---|
-| Solved once with hints | 1.5 d | 93% | 69% | 42% | **19%** | Rusty / Decayed |
-| Solved once cold (0 hints) | 4 d | 97% | 84% | 60% | **29%** | Rusty |
+| Solved once after a shown solution | 1.5 d | 93% | 69% | 42% | **19%** | Rusty / Decayed |
+| Solved once alone | 4 d | 97% | 84% | 60% | **29%** | Rusty |
 | Passed 2 spaced blind recalls | 14 d | 99% | 94% | 81% | **50%** | Fading |
 | Passed 4 spaced blind recalls | 45 d | 100% | 98% | 93% | **72%** | Still warm |
 
 ### How Stability Updates After Each Rep
-- **Cold Pass (0 hints, clean invariant):** $S_{\text{new}} = S \cdot (1.8 + 1.4 \cdot (1 - R))$ *(harder cold recalls earn bigger stability jumps)*
-- **Shaky / Assisted Pass (1+ hints):** $S_{\text{new}} = \max(2,\; S \cdot 1.15)$
+Questions and hints have no effect. Only a shown solution on the same day makes a pass assisted.
+- **Independent Pass (explained or coded alone):** $S_{\text{new}} = S \cdot (1.8 + 1.4 \cdot (1 - R))$ *(harder cold recalls earn bigger stability jumps)*
+- **Shaky Pass, or a pass after a shown solution:** $S_{\text{new}} = \max(2,\; S \cdot 1.15)$
 - **Miss / Blanked:** $S_{\text{new}} = \max(1,\; 0.35 \cdot S)$ *(retains partial savings effect if previously strong)*
 - **Savings Effect on Relearning:** Track prior peak stability ($S_{\text{peak}}$). After a 6-month gap, readiness honestly drops, but a single clean refresher rebounds stability much faster than a beginner.
 - **Automatic Review Trigger:** Surfaces automatically when $R(t, S)$ crosses target retention $R_{\text{target}} = 0.85$ (tightening to $0.90$ within 14 days of an interview date).
@@ -55,6 +56,7 @@ $$R(t, S) = \left(1 + \frac{19}{81} \cdot \frac{t}{S}\right)^{-0.5}$$
 - **Flow:** Instant, zero-LLM opening rendered as **Turn 1 from the Coach inside the chat stream** (fed directly into LLM context once the user replies), showing **problem titles only (pattern names hidden)** so the user can steer without spoilers:
   - *Yesterday / recent consolidation:* "Welcome back. Yesterday we worked on Two Sum, Valid Anagram, and Binary Search — ready for a quick recall on those?"
   - *Unfinished work:* "Last session you were halfway through Minimum Window Substring — want to pick up there?"
+  - The opening never says how many days the user was away.
   - *Long gap / Rusty patterns ($R < 60\%$):* **Pattern-grouped refresh** (*blocked practice*) so the brain reloads one mental model cleanly across 2–3 problems instead of thrashing randomly across unrelated patterns.
   - *Solid / Maintenance ($R \ge 60\%$):* **Interleaved Blind Recall** across different patterns to train true interview-grade cold recognition.
 - **Steering:** User replies in plain English (*"yes, review those 3"*, *"skip Two Sum"*, *"just give me a quick one"*, *"skip reviews, teach me DP"*, *"mock me"*). No time-slot tabs or mode wizards.
@@ -64,7 +66,8 @@ $$R(t, S) = \left(1 + \frac{19}{81} \cdot \frac{t}{S}\right)^{-0.5}$$
 - **Flow:** Agent steps through the capped batch (2–3 items max) one by one in Blind Mode:
   - Verbal recall first (Code Workbench stays closed unless opened or user asks to code).
   - Coach specifically probes **the user's past logged mistakes** on that pattern/problem.
-  - **Fluid conversation:** As soon as Item 1 lands, Coach calls `record_review` immediately (interruption-safe!), shares a 1-sentence takeaway + live stability gain, and seamlessly tees up Item 2 in the same turn.
+  - **Explanation from the conversation:** Coach records each part (approach, why, edge cases, cost) when the user shows it, then calls `record_review`. A result card shows what was proved. The session, not the Coach, offers the next question.
+  - **A miss is the user's decision:** after two nudges that did not help, Coach asks on the screen. It never records a miss itself.
   - **Inline Interactive Q&A Widget:** For quick pattern-spotting, invariant checks, or confidence check-ins during reviews, the Coach can emit a crisp clickable Q&A card directly inside the chat turn (clickable choices + optional free-text reply) so you can answer in 2 seconds without typing paragraphs.
   - **User agency:** Conversational overrides work naturally (*"I know this cold — push it out a month"*, *"I got lucky, ask me again in 2 days"*, *"skip reviews today"*).
   - **Review-vs-Progress balance:** Caps daily warm-up reviews (~5–10 mins / 2–3 items), then explicitly pivots to forward progress on weak/new patterns (flipping to ~90% review + mocks only when <7 days to interview).
@@ -81,7 +84,7 @@ $$R(t, S) = \left(1 + \frac{19}{81} \cdot \frac{t}{S}\right)^{-0.5}$$
 - **Trigger:** User asks to code a problem or clicks one in Progress.
 - **Flow:** Agent guides DIVE while Python Code Workbench slides open. User codes (auto-saved + external-edit conflict protection) and runs local curated tests:
   - Failing tests → 1-click **Debug with Coach** (tiny 3-element counterexample, auto-logs mistake).
-  - Passing tests → **Review Code** / invariant check → honest solve logged → updates $S_{\text{exec}}$.
+  - Passing tests → **Review Code** / invariant check → **Finish** → a result card from the stored evidence → updates $S_{\text{exec}}$.
 
 ### J6. Timed Blind Mock Interview
 - **Trigger:** User says *"mock interview me"* (or clicks `Mock interview`).
@@ -92,7 +95,7 @@ Structured into **`Overview`** + **`Patterns`** (with **`Matrix`** as a quiet 3r
 1. **Honest Readiness Today (`Overview`):** **Ever Learned** (permanent milestone) side-by-side with **Fresh Today** (decay-adjusted live readiness), plus the 3-bucket **Memory Health Bar** (`Fresh` / `Fading` / `Rusty`).
 2. **Proof It's Sticking (`Overview`):** **Average Memory Stability** (days), **Cold Recall Rate**, weekly reps, and calm interview-date pace indicator.
 3. **What Needs Attention Now (`Overview`):** Capped daily review / pattern-grouped rust-rescue batch + `+2d` snooze + **7-Day Decay Forecast** + instant **3-min Pattern Drill**.
-4. **Unified Pattern Map (`Patterns`):** Single compact 4-Dimension breakdown per pattern (no duplicate 8-card grids), live `Fresh / Fading / Rusty` state, problem list, and saved **Key Takeaways & Pitfalls**.
+4. **Unified Pattern Map (`Patterns`):** Counts on each row (explored, explained, implemented, interview-ready) and one sentence that says what to practise next. The percentage and its 4 parts are inside the open pattern. Also live `Fresh / Fading / Rusty` state, problem list, and saved **Key Takeaways & Pitfalls**.
 
 ### J8. Continuity & Setup Reliability
 - Missing/invalid API key surfaces a calm inline setup card immediately on boot.
@@ -112,7 +115,7 @@ Structured into **`Overview`** + **`Patterns`** (with **`Matrix`** as a quiet 3r
 | 4 | **The Review Treadmill** (old reviews crowding out DP / Graphs) | Cap daily warm-up reviews to 2–3 items (~5–10m), then explicitly pivot to forward progress (unless <7d to interview). | **V1 (Now)** |
 | 5 | **User Agency Over the Scheduler** | Must support *"I know this cold — push it out a month"*, *"I got lucky, ask me in 2 days"*, or *"skip reviews today"*. | **V1 (Now)** |
 | 6 | **Testing *Your* Specific Past Mistakes in Reviews** | Generic reviews miss your personal bugs; Coach should target your logged mistakes (e.g. `while left < right` on `[5]`). | **V1 (Now)** |
-| 7 | **Verbal Recall ≠ Bug-Free Code Under Pressure** | Implementation-heavy problems (LRU Cache, Merge K Lists) should eventually require a periodic "code-it-cold" gate before full `interview_proof` seal. | **V2 (Later)** |
+| 7 | **Verbal Recall ≠ Bug-Free Code Under Pressure** | Implementation-heavy problems (LRU Cache, Merge K Lists) should eventually require a periodic "code-it-cold" gate. *Done in Phase 1: Verified and Interview-ready need the explanation and the code.* | **V2 (Later)** |
 | 8 | **Problem Memorization vs. Unseen Pattern Transfer** | Once classic problems are solid, graduate reviews to unseen sibling problems / constraint twists in Blind Mode. | **V2 (Later)** |
 | 9 | **The Night-Before-Interview 1-Page Cheat Sheet** | Dedicated calm read-only view aggregating all personal takeaways + top recurring bugs across every pattern. | **V2 (Later)** |
 | 10 | **Off-App Practice & Real Interview Debriefs** | Structured flow to log external LeetCode solves or real phone-screen misses into mastery & review queues. | **V2 (Later)** |

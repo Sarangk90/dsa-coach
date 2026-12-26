@@ -32,7 +32,7 @@ make check                           # lint + format + typecheck + test
 
 - **Single interface, zero clutter**: Everything lives in the Unified Browser Studio (`python coach.py` → FastAPI + React).
 - **Data safety**: `coach.db` is live user progress — never manually edit or overwrite. `solutions/` and `notes/` are user files. Tests must use `tmp_path` fixtures and mock LLM calls.
-- **Honest credit**: Callers report an outcome; `services/attempts.py` decides the credit from stored evidence. Questions and hints are never recorded as help. A state never goes down, and memory is separate. Problem states: `to_do`, `learning`, `explained`, `coded`, `verified`, `interview_ready`. `EXPLAINED_RELEASED` stays `False` until the Phase 2 accuracy check.
+- **Honest credit**: Callers report an outcome; `services/attempts.py` decides the credit from stored evidence. Questions and hints are never recorded as help. A state never goes down, and memory is separate. Problem states: `to_do`, `learning`, `explained`, `coded`, `verified`, `interview_ready`. `EXPLAINED_RELEASED` stays `False` until `scripts/eval_explanations.py` passes its limits (paid, ask first). A new coach model needs a new check. Result cards are built from evidence on each read and are never stored.
 - **TDD enforced**: Write failing reproducer/acceptance tests first, then implement minimal root-cause changes.
 - **Storage**: Async `Database` (`dsa_coach/storage/db.py`, SQLite WAL v11) is the sole DB interface; every standalone write must acquire `self._write_guard()` and multi-table mutations must use `async with db.transaction():`.
 
@@ -46,7 +46,7 @@ make check                           # lint + format + typecheck + test
   - `skill_router.py`: Deterministic skill selection routed by session mode, Blind Mode, `time_budget_mins`, and friction signals.
   - `student_context.py`: Per-turn dynamic context (scaffolding tier, interview mode, time budget, no-guilt return calibration).
   - `client.py` / `formatting.py` / `tracing.py`: Async Anthropic/OpenAI streaming clients with prompt-cache breakpoints, adaptive thinking, `ANTHROPIC_WORKSPACE_ID` header support, and optional Langfuse tracing.
-- **`dsa_coach/domain/`**: Pure zero-I/O domain logic (`credit.py` evidence rules and problem states, `mastery.py` pattern score, `memory_decay.py`, `readiness.py`, `review_scheduling.py`).
+- **`dsa_coach/domain/`**: Pure zero-I/O domain logic (`credit.py` evidence rules and problem states, `result_card.py` the text after a session, `recommender.py` the one order for the next problem, `practice_focus.py` what to practise next, `mastery.py` pattern score, `memory_decay.py`, `readiness.py`, `review_scheduling.py`).
 - **`dsa_coach/services/`**: `attempts.py` (open an attempt, record runs, explanations and shown solutions, finish), `progress_recorder.py` (the only writer of memory, dates and events), `mastery_service.py` (one source of problem states for every reader), `dashboard_service.py` (async dashboard/schedule/matrix/roadmaps), `drill_service.py` (curriculum-backed leak-proof Pattern Drill), `takeaway_service.py` (idempotent session distillation).
 - **`dsa_coach/runner/`**: Hardened Python 3 subprocess runner (`executor.py`), Jedi autocomplete (`completer.py`), and curated `problem_specs/`.
 - **`dsa_coach/tools/`**: 20 async agent tools (`registry.py`, `evidence.py`, `session_quest.py`, `pattern_learning.py`, `progress_review.py`, `curriculum_overview.py`, `visual_trace.py`).

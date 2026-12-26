@@ -28,7 +28,11 @@ Ask as many questions as you like. Questions and hints never cost anything.
 | Coded | You coded it on your own and all tests passed |
 | Interview-ready | You recalled it on your own at least 5 days later |
 
-The server also stores what you explain. The **Explained** and **Verified** states appear after the accuracy check of Phase 2.
+The server also stores what you explain. The **Explained** and **Verified** states appear after the accuracy check of the coach (`scripts/eval_explanations.py`, a paid run).
+
+- After a session, a card says what you showed and what comes next. It uses only stored evidence.
+- If you are stuck, the coach can ask if you want to revisit the problem tomorrow. Only you decide.
+- The home page and the coach suggest the same next problem. **Start practice** opens it without a message to the coach.
 
 - **Finish** saves the work. The server decides the credit from your runs and explanations. Unfinished work stays for the next session.
 - **Show me the solution** is part of learning. Work on the same day counts as Learning. From the next day you can prove it on your own.
