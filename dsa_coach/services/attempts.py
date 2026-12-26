@@ -274,15 +274,15 @@ async def record_run(
         }
         if not is_changed_code(code, spec.starter_code if spec else None, shown):
             return attempt
-        attempt = accept_run(
-            attempt,
-            code,
-            passed=passed,
-            at=started_at,
-            independent=is_independent(
-                started_at, [_shown_at(s) for a in attempts for s in a.solutions_shown]
-            ),
+        independent = is_independent(
+            started_at, [_shown_at(s) for a in attempts for s in a.solutions_shown]
         )
+        attempt = accept_run(
+            attempt, code, passed=passed, at=started_at, independent=independent
+        )
+        if passed and not independent:
+            # The same code tomorrow is still today's helped solution.
+            attempt = _with_solution(attempt, "code", code_digest(code), started_at)
         await db.update_attempt(attempt)
         return attempt
 

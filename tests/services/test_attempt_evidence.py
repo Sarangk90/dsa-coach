@@ -88,6 +88,19 @@ async def test_rewriting_after_blank_slate_counts(db):
     assert a.passed_independent is True
 
 
+@pytest.mark.parametrize("reopen", [False, True])
+async def test_helped_code_run_again_the_next_day_proves_nothing(learner, reopen):
+    await learner.show()
+    await learner.run()
+    learner.day(2)
+    if reopen:
+        await learner.open(saved_code=SOLUTION)
+    await learner.run()
+    assert learner.attempt.passed_independent is False
+    await learner.run(code=OTHER_SOLUTION)  # an own rewrite the day after
+    assert learner.attempt.passed_independent is True
+
+
 async def test_same_code_from_memory_counts_in_a_later_review(learner):
     await solved_before(learner.db, TWO_SUM)
     await learner.open(saved_code=SOLUTION)

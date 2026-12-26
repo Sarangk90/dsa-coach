@@ -21,6 +21,7 @@ from dsa_coach.services.dashboard_service import (
     get_pattern_roadmap,
     get_pattern_standings,
     get_practice_matrix_async,
+    get_upcoming_schedule,
 )
 from dsa_coach.services.mastery_service import get_problem_states
 from dsa_coach.storage.db import Database
@@ -76,6 +77,21 @@ async def test_117_style_history_stays_visible(db):
     assert s["coded_count"] == s["verified_count"] == s["interview_ready_count"] == 0
     states = await get_problem_states(db, USER)
     assert {s.state for s in states.values()} == {"learning"}
+
+
+async def test_every_list_marks_an_earlier_solve(db):
+    # Due now, and due within the next days.
+    now = datetime.now()
+    await solved_before(db, TWO_SUM)
+    await solved_before(db, FAST_TRACK_IDS[-1], at=now - timedelta(days=1))
+    [due] = (await get_dashboard_summary(db))["review_batch"]["today"][:1]
+    days = (await get_upcoming_schedule(db))["days"]
+    planned = [i for d in days for i in d["items"]]
+    matrix = await get_practice_matrix_async(db)
+    rows = [p for pat in matrix["patterns"] for p in pat["problems"]]
+    assert due["earlier_solve"] is True
+    assert planned and all(i["earlier_solve"] for i in planned)
+    assert sum(r["earlier_solve"] for r in rows) == 2
 
 
 async def test_every_reader_shows_the_same_state(db):

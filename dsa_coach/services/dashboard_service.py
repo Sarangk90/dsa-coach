@@ -183,6 +183,7 @@ def _build_due_review_items(
                 "review_count": comp.review_count,
                 "last_failed": last_failed,
                 "mastery_state": states.get(qid, TO_DO).state,
+                "earlier_solve": states.get(qid, TO_DO).earlier_solve,
                 "stability_days": round(comp.stability_days, 1),
                 **_memory_fields(
                     current_recall(comp, q_events, today), comp.stability_days
@@ -594,6 +595,7 @@ async def get_upcoming_schedule(
                     "review_count": comp.review_count,
                     "last_failed": False,
                     "mastery_state": states[qid].state,
+                    "earlier_solve": states[qid].earlier_solve,
                     "deferred": False,
                 }
             )
@@ -1000,6 +1002,7 @@ async def get_practice_matrix_async(
                 "status": status,
                 "mastery_state": states.get(qid, TO_DO).state,
                 "solved": states.get(qid, TO_DO).solved,
+                "earlier_solve": states.get(qid, TO_DO).earlier_solve,
                 "first_solved": first_solved,
                 "next_review_date": next_review,
                 "leetcode_url": p["leetcode_url"],
