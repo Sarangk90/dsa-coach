@@ -61,7 +61,11 @@ async def launch(
         )
         items = summary["review_batch"]["today"]
         if mock:
-            known = {c.quest_id for c in await st.db.get_completed_quests(st.user_id)}
+            known = {
+                c.quest_id
+                for c in await st.db.get_completed_quests(st.user_id)
+                if c.success
+            }
             seen = await st.db.conn.execute_fetchall(
                 "SELECT current_quest FROM sessions WHERE user_id=? AND session_type='mock'",
                 (st.user_id,),

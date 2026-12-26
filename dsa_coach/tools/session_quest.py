@@ -11,6 +11,7 @@ from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
 from ..services.attempts import finish_attempt, session_attempt
+from ..services.dashboard_service import get_pattern_standings
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .evidence import finish_message
@@ -34,6 +35,15 @@ from .registry import ToolResult, tool
 def _is_headless() -> bool:
     """Return True when COACH_HEADLESS is enabled (e.g. web/API backend)."""
     return os.getenv("COACH_HEADLESS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _pattern_score(
+    db: Database, user_id: str, pattern_id: str, session_id: str
+) -> int:
+    """Return the 0-100 score of a pattern in the active curriculum."""
+    mode = await _get_active_mode(db, user_id, session_id=session_id)
+    standing = (await get_pattern_standings(db, user_id, mode)).get(pattern_id)
+    return standing.score if standing else 0
 
 
 @tool(
@@ -84,9 +94,11 @@ async def get_dashboard(
             }
 
     # Get weak patterns (sorted by progress, lowest first)
-    all_progress = await db.get_all_pattern_progress(user_id)
+    active_mode = await _get_active_mode(db, user_id, session_id=session_id)
+    standings = await get_pattern_standings(db, user_id, active_mode)
+    started = [s for s in standings.values() if s.score > 0]
     weak_patterns = (
-        [] if effective_blind else sorted(all_progress, key=lambda p: p.progress)[:5]
+        [] if effective_blind else sorted(started, key=lambda s: s.score)[:5]
     )
 
     # Get due reviews
@@ -103,10 +115,7 @@ async def get_dashboard(
             }
         )
 
-    # Get total quests completed (derived from quest_completions - source of truth)
     total_quests_completed = await db.get_total_quests_completed(user_id)
-
-    active_mode = await _get_active_mode(db, user_id, session_id=session_id)
 
     return ToolResult(
         success=True,
@@ -123,9 +132,9 @@ async def get_dashboard(
                 {
                     "pattern_id": p.pattern_id,
                     "pattern_name": get_pattern_name(p.pattern_id),
-                    "progress": p.progress,
-                    "quests_completed": p.quests_completed,
-                    "quests_total": p.quests_total,
+                    "progress": p.score,
+                    "quests_completed": p.solved,
+                    "quests_total": p.total,
                 }
                 for p in weak_patterns
             ],
@@ -206,13 +215,12 @@ async def start_quest(
             )
 
         completed = await db.get_completed_quests(user_id, pattern_id)
-        completed_ids = {c.quest_id for c in completed}
-
-        quest = None
-        for q in all_quests:
-            if q["id"] not in completed_ids:
-                quest = _find_quest(q["id"], active_mode)
-                break
+        tried = {c.quest_id for c in completed}
+        solved = {c.quest_id for c in completed if c.success}
+        unsolved = [q["id"] for q in all_quests if q["id"] not in solved]
+        # A missed problem returns as a review, so an untried one comes first.
+        unsolved.sort(key=lambda quest_id: quest_id in tried)
+        quest = _find_quest(unsolved[0], active_mode) if unsolved else None
 
         if not quest:
             return ToolResult(
@@ -346,8 +354,7 @@ async def complete_quest(
         return response
 
     await db.update_session_focus(session.id, current_quest=None)
-    progress = await db.get_pattern_progress(user_id, pattern_id)
-    percent = progress.progress if progress else 0
+    percent = await _pattern_score(db, user_id, pattern_id, session.id)
     response.data |= {
         "pattern_progress": percent,
         "quests_completed": await db.get_total_quests_completed(user_id),
@@ -413,8 +420,7 @@ async def get_hint(
     # Determine hint level
     if level == "auto":
         pattern_id = quest.get("pattern", "unknown")
-        pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-        current_progress = pattern_progress.progress if pattern_progress else 0
+        current_progress = await _pattern_score(db, user_id, pattern_id, session.id)
 
         if current_progress >= NOTE_SUGGESTION_THRESHOLD:
             level = "high"

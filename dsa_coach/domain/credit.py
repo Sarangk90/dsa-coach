@@ -53,6 +53,9 @@ class ProblemState:
     points: tuple[str, ...]
 
 
+TO_DO = ProblemState("to_do", "none", False, False, ())
+
+
 # ==================== Independence and code ====================
 
 
@@ -272,9 +275,11 @@ def problem_state(
     events: Sequence[PracticeEvent],
     completion: QuestCompletion | None,
     *,
-    explained_released: bool = EXPLAINED_RELEASED,
+    explained_released: bool | None = None,
 ) -> ProblemState:
     """Return the learner state and the best evidence for one problem."""
+    if explained_released is None:
+        explained_released = EXPLAINED_RELEASED
     events = sorted(events, key=lambda e: e.event_date)
     passes = [a.passed_at for a in attempts if a.passed_at and a.passed_independent]
     coded_at = min(passes, default=None)

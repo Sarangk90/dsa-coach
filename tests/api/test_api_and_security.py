@@ -17,7 +17,6 @@ from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.api.app import create_app
 from dsa_coach.services.attempts import finish_attempt
 from dsa_coach.services.dashboard_service import (
-    classify_mastery_status,
     get_dashboard_summary,
     get_pattern_roadmap,
     get_upcoming_schedule,
@@ -29,7 +28,7 @@ from tests.attempt_helpers import prove
 
 @pytest.mark.asyncio
 async def test_honest_three_state_mastery_and_capped_daily_review(tmp_path: Path):
-    """Mastery honestly distinguishes cold_verified, assisted, and legacy rows,
+    """Coded, assisted and earlier solves stay apart,
     and daily review batch caps at 4 while spilling overflow into upcoming days."""
     async with Database(tmp_path / "dash.db") as db:
         # 1. Legacy completion (pre-v8: assistance_tracked=False, hints=0)
@@ -96,9 +95,8 @@ async def test_honest_three_state_mastery_and_capped_daily_review(tmp_path: Path
         assert summary["review_batch"]["cap"] == 4
         assert len(summary["review_batch"]["today"]) == 4
         assert summary["review_batch"]["overflow_count"] >= 1
-        assert summary["stats"]["cold_verified_count"] == 1
-        assert summary["stats"]["assisted_count"] == 1
-        assert summary["stats"]["legacy_count"] >= 1
+        assert summary["stats"]["coded_count"] == 1
+        assert summary["stats"]["earlier_solves"] >= 1
 
         schedule = await get_upcoming_schedule(
             db, user_id="default", source="fast_track", days=7, daily_cap=4
@@ -118,18 +116,16 @@ async def test_honest_three_state_mastery_and_capped_daily_review(tmp_path: Path
         )
         assert roadmap is not None
         by_id = {p["problem_id"]: p for p in roadmap["problems"]}
-        assert by_id[cold_qid]["mastery_state"] == "cold_verified"
-        assert by_id[assisted_qid]["mastery_state"] == "assisted"
+        assert by_id[cold_qid]["mastery_state"] == "coded"
+        assert by_id[assisted_qid]["mastery_state"] == "learning"
 
         tp_roadmap = await get_pattern_roadmap(
             db, user_id="default", pattern_id="two_pointers", source="fast_track"
         )
         assert tp_roadmap is not None
         tp_by_id = {p["problem_id"]: p for p in tp_roadmap["problems"]}
-        assert tp_by_id[legacy_qid]["mastery_state"] == "legacy"
-
-        # Pure classifier sanity check
-        assert classify_mastery_status(None, []) == "not_started"
+        assert tp_by_id[legacy_qid]["mastery_state"] == "learning"
+        assert tp_by_id[legacy_qid]["earlier_solve"] is True
 
 
 @pytest.mark.asyncio

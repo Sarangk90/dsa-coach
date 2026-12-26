@@ -11,10 +11,10 @@ from ..constants import (
 )
 from ..curriculum import get_curriculum_data
 from ..logging_config import ToolLogger
+from ..services.dashboard_service import get_pattern_standings
 from ..storage.db import Database
 from ..storage.models import ConceptUnderstanding
 from .quest_helpers import (
-    _count_total_quests_for_pattern,
     _get_all_quests_for_pattern,
     _get_pattern_concepts,
     _get_pattern_from_curriculum,
@@ -47,6 +47,7 @@ async def list_patterns(
     curriculum = data.get("curriculum", {}).get(mode, [])
     all_progress = await db.get_all_pattern_progress(user_id)
     progress_by_id = {p.pattern_id: p for p in all_progress}
+    standings = await get_pattern_standings(db, user_id, mode)
 
     result = []
     for pattern_data in curriculum:
@@ -55,6 +56,7 @@ async def list_patterns(
             continue
 
         progress = progress_by_id.get(pattern_id)
+        standing = standings.get(pattern_id)
         all_quests = _get_all_quests_for_pattern(pattern_id, mode)
 
         result.append(
@@ -64,10 +66,10 @@ async def list_patterns(
                     "pattern_name", pattern_id.replace("_", " ").title()
                 ),
                 "description": f"{pattern_data.get('tier', 'foundation').title()} - {pattern_data.get('estimated_time_hours', 0)}h",
-                "progress": progress.progress if progress else 0,
-                "quests_completed": progress.quests_completed if progress else 0,
+                "progress": standing.score if standing else 0,
+                "quests_completed": standing.solved if standing else 0,
                 "quests_total": len(all_quests),
-                "mastered": progress.mastered if progress else False,
+                "mastered": standing.mastered if standing else False,
                 "has_syllabus": bool(pattern_data.get("concepts")),
                 "sequence_order": pattern_data.get("sequence_order", 999),
                 "last_practiced": progress.last_practiced.isoformat()
@@ -129,7 +131,7 @@ async def get_pattern_details(
 
     # Get quest completion status
     completed_quests = await db.get_completed_quests(user_id, pattern_id)
-    completed_ids = {c.quest_id for c in completed_quests}
+    completed_ids = {c.quest_id for c in completed_quests if c.success}
 
     # Build quests list
     practice_problems = []
@@ -163,12 +165,7 @@ async def get_pattern_details(
     # Get teaching history
     teaching_history = await db.get_teaching_history(user_id, pattern_id)
 
-    # Get derived stats (source of truth), scaled against the live curriculum
-    # total so the reported progress matches all_quests_count.
-    curriculum_total = _count_total_quests_for_pattern(pattern_id, mode)
-    derived_stats = await db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=curriculum_total or None
-    )
+    standing = (await get_pattern_standings(db, user_id, mode)).get(pattern_id)
 
     result = {
         "pattern_id": pattern_id,
@@ -180,11 +177,11 @@ async def get_pattern_details(
         "practice_problems": practice_problems,
         "all_quests_count": len(all_quests),
         "progress": {
-            "progress": derived_stats["progress"],
-            "quests_completed": derived_stats["quests_completed"],
+            "progress": standing.score if standing else 0,
+            "quests_completed": standing.solved if standing else 0,
             "concepts_understood": len([c for c in concepts if c["understood"]]),
             "concepts_total": len(concepts),
-            "mastered": derived_stats["mastered"],
+            "mastered": standing.mastered if standing else False,
             "last_practiced": progress.last_practiced.isoformat()
             if progress and progress.last_practiced
             else None,

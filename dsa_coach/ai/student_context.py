@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from ..constants import SLICE_READINESS
 from ..domain.credit import POINTS, known_points
+from ..services.dashboard_service import get_pattern_standings
 from ..services.practice import current
 
 if TYPE_CHECKING:
@@ -34,18 +35,12 @@ def _format_mastery_snapshot(patterns: list) -> str:
         return "No patterns started yet."
 
     lines = []
-    for p in sorted(patterns, key=lambda x: x.progress, reverse=True):
-        level = (
-            "MASTERED"
-            if p.progress >= 80
-            else "PROFICIENT"
-            if p.progress >= 60
-            else "DEVELOPING"
-            if p.progress >= 30
-            else "BEGINNER"
-        )
+    for p in sorted(patterns, key=lambda x: x.score, reverse=True):
         pattern_name = p.pattern_id.replace("_", " ").title()
-        lines.append(f"- {pattern_name}: {p.progress}% ({level})")
+        detail = f"{p.solved} of {p.total} solved, {p.coded} coded"
+        if p.mastered:
+            detail += ", MASTERED"
+        lines.append(f"- {pattern_name}: {p.score}% ({detail})")
 
     return "\n".join(lines) if lines else "No patterns started yet."
 
@@ -180,7 +175,7 @@ async def _compute_slice_progress(db: Database, user_id: str) -> dict:
     from ..curriculum import get_curriculum_data
 
     completed_quests = await db.get_completed_quests(user_id)
-    completed_ids = {q.quest_id for q in completed_quests}
+    completed_ids = {q.quest_id for q in completed_quests if q.success}
 
     quests_path = Path(__file__).parent.parent.parent / "quests.json"
     try:
@@ -290,7 +285,7 @@ def _compute_scaffolding_tier(current_pattern: str | None, patterns: list) -> st
     if not patterns:
         return "SCAFFOLDING: no active focus \u2014 assess before scaffolding."
 
-    progress_by_id = {p.pattern_id: p.progress for p in patterns}
+    progress_by_id = {p.pattern_id: p.score for p in patterns}
 
     if current_pattern:
         progress = progress_by_id.get(current_pattern, 0)
@@ -433,7 +428,6 @@ async def build_student_context(
     """
     # Gather all student data
     profile = await db.get_or_create_profile(user_id)
-    patterns = await db.get_all_pattern_progress(user_id)
     due_reviews = await db.get_due_reviews(user_id)
     recurring_mistakes = await db.get_recurring_mistake_types(user_id)
     concepts_struggling = await db.get_struggling_concepts(user_id)
@@ -443,6 +437,10 @@ async def build_student_context(
         await db.get_session(session_id) if session_id else None
     ) or await db.get_latest_session(user_id)
     weekly_activity = await db.get_weekly_activity(user_id)
+    meta = getattr(current_session, "metadata", None) or {}
+    source = meta.get("active_curriculum_mode") or meta.get("source")
+    standings = await get_pattern_standings(db, user_id, source or "fast_track")
+    patterns = [s for s in standings.values() if s.solved > 0 or s.score > 0]
 
     # Compute Google L6 slice progress
     slice_counts = await _compute_slice_progress(db, user_id)

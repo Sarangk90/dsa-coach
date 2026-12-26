@@ -53,7 +53,7 @@ async def test_click_without_work_never_adds_mastery(studio):
     attempt = await _open(c, "arrays_hashing_group_anagrams")
     assert (await _finish(c, attempt["id"])).json()["status"] == "nothing"
     after = scores((await c.get("patterns")).json())
-    assert all(after[p] <= score for p, score in scores(before).items())
+    assert after == scores(before)
 
 
 async def test_unknown_problem_is_404(studio):

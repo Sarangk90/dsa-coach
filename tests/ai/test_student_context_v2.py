@@ -19,10 +19,11 @@ from dsa_coach.ai.student_context import (
     _compute_scaffolding_tier,
     _format_today_line,
 )
+from dsa_coach.services.dashboard_service import PatternStanding
 
 
 def _pattern(pattern_id: str, progress: int):
-    return SimpleNamespace(pattern_id=pattern_id, progress=progress)
+    return PatternStanding(pattern_id, 1, 10, 0, 0, progress, False)
 
 
 # --- _compute_scaffolding_tier ---
@@ -161,9 +162,6 @@ class _FakeDB:
     async def get_or_create_profile(self, _user_id):
         return SimpleNamespace(name="Alice", interview_date=self._interview_date)
 
-    async def get_all_pattern_progress(self, _user_id):
-        return [_pattern("graphs", 65)]
-
     async def get_due_reviews(self, _user_id):
         return []
 
@@ -193,6 +191,10 @@ class _FakeDB:
         return {}
 
 
+async def _fake_standings(*_args):
+    return {"graphs": _pattern("graphs", 65)}
+
+
 async def _fake_slice_progress(_db, _user_id):
     return {
         "slice-1": {"done": 1, "total": 2},
@@ -208,6 +210,7 @@ async def test_build_student_context_always_includes_today_and_adaptive_guidance
     monkeypatch.setattr(
         student_context_mod, "_compute_slice_progress", _fake_slice_progress
     )
+    monkeypatch.setattr(student_context_mod, "get_pattern_standings", _fake_standings)
     context = await student_context_mod.build_student_context(
         _FakeDB(interview_date="2026-03-01", current_pattern="graphs"), "u1"
     )

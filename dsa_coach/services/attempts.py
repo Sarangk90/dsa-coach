@@ -10,7 +10,11 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from uuid import uuid4
 
-from ..curriculum import resolve_canonical_quest_id
+from ..curriculum import (
+    get_pattern_name,
+    load_all_problems,
+    resolve_canonical_quest_id,
+)
 from ..domain.credit import (
     INDEPENDENT_CREDITS,
     POINTS,
@@ -30,6 +34,7 @@ from ..domain.readiness import review_due_date
 from ..runner import get_problem_spec
 from ..storage.db import Database
 from ..storage.models import Attempt, QuestCompletion, Session
+from .mastery_service import get_problem_states, is_mastered
 from .practice import AttemptConflictError, current, once
 from .progress_recorder import CLAIM_REVIEW_DAYS, record_result
 
@@ -341,6 +346,22 @@ async def _recorded(
     )
 
 
+async def _award_mastery(db: Database, user_id: str, pattern_id: str) -> None:
+    """Add the milestone of a mastered pattern. Later calls change nothing."""
+    ids = [
+        p["problem_id"]
+        for p in load_all_problems(None)
+        if p["pattern_id"] == pattern_id
+    ]
+    if is_mastered(ids, await get_problem_states(db, user_id)):
+        await db.add_milestone(
+            user_id,
+            "pattern_mastered",
+            f"Mastered {get_pattern_name(pattern_id)}",
+            pattern_id=pattern_id,
+        )
+
+
 async def _question(db: Database, attempt: Attempt) -> tuple[dict, dict]:
     """Return the session metadata and the queue item behind an attempt."""
     session = await db.get_session(attempt.session_id) if attempt.session_id else None
@@ -427,6 +448,7 @@ async def finish_attempt(
                     }
                 )
             )
+            await _award_mastery(db, user_id, completion.pattern_id)
             return asdict(await _recorded(db, attempt.id, credit, completion, now))
 
         fields = {"outcome": outcome}

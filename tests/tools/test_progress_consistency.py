@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.services.dashboard_service import get_pattern_standings
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import PatternProgress, QuestCompletion
 from dsa_coach.tools.consolidated import (
@@ -99,9 +100,8 @@ async def test_get_pattern_details_progress_uses_curriculum_total(test_db: Datab
     assert details.success
 
     total = _count_total_quests_for_pattern("graphs", "fast_track")
-    expected = await test_db.get_derived_pattern_stats(
-        user_id, "graphs", quests_total=total
-    )
+    standing = (await get_pattern_standings(test_db, user_id))["graphs"]
+    assert standing.total == total
     assert details.data["all_quests_count"] == total
     assert details.data["progress"]["quests_completed"] == len(GRAPH_QUESTS)
-    assert details.data["progress"]["progress"] == expected["progress"]
+    assert details.data["progress"]["progress"] == standing.score

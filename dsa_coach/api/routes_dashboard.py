@@ -11,6 +11,7 @@ from dsa_coach.services.dashboard_service import (
     get_dashboard_summary,
     get_pattern_roadmap,
     get_pattern_roadmaps,
+    get_pattern_standings,
     get_practice_matrix_async,
     get_upcoming_schedule,
 )
@@ -114,8 +115,9 @@ async def pattern_drill(
 ) -> dict:
     """Return unlabeled 3-minute Pattern Recognition Drill items weighted toward weak patterns."""
     st = _state(request)
-    all_progress = await st.db.get_all_pattern_progress(st.user_id)
-    weak = [p.pattern_id for p in sorted(all_progress, key=lambda p: p.progress)[:6]]
+    standings = await get_pattern_standings(st.db, st.user_id, source)
+    started = [s for s in standings.values() if s.score > 0]
+    weak = [s.pattern_id for s in sorted(started, key=lambda s: s.score)[:6]]
     return {
         "items": generate_pattern_drill(count=count, weak_patterns=weak, source=source)
     }

@@ -192,9 +192,9 @@ class ProgressMixin:
         }
 
     async def get_total_quests_completed(self, user_id: str = "default") -> int:
-        """Count total completed quests from records (source of truth)."""
+        """Count solved problems on all tracks (source of truth)."""
         async with self.conn.execute(
-            "SELECT COUNT(*) FROM quest_completions WHERE user_id = ?",
+            "SELECT COUNT(*) FROM quest_completions WHERE user_id = ? AND success = 1",
             (user_id,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -214,7 +214,7 @@ class ProgressMixin:
                 COALESCE(SUM(time_minutes), 0) as time_spent_mins,
                 COALESCE(SUM(hints_used), 0) as hints_used
             FROM quest_completions
-            WHERE user_id = ? AND DATE(completed_at) = ?
+            WHERE user_id = ? AND DATE(completed_at) = ? AND success = 1
             """,
             (user_id, date_str),
         ) as cursor:

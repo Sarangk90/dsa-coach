@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import PatternProgress, QuestCompletion
+from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools import progress_review as progress_review_mod
 from dsa_coach.tools import session_quest as session_quest_mod
 from dsa_coach.tools.consolidated import (
@@ -130,15 +130,10 @@ async def test_get_hint_auto_uses_progress_and_missing_level_falls_back(
 
     monkeypatch.setattr(session_quest_mod, "_find_quest", fake_find_quest)
 
-    await test_db.upsert_pattern_progress(
-        PatternProgress(
-            id=f"{user_id}_arrays_hashing",
-            user_id=user_id,
-            pattern_id="arrays_hashing",
-            progress=80,
-            quests_total=6,
-        )
-    )
+    async def score(*_args) -> int:
+        return 80
+
+    monkeypatch.setattr(session_quest_mod, "_pattern_score", score)
 
     auto = await get_hint(db=test_db, level="auto", user_id=user_id)
     assert auto.success

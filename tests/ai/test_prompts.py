@@ -8,23 +8,22 @@ import pytest
 
 from dsa_coach.ai import prompts
 from dsa_coach.ai import student_context as student_context_mod
+from dsa_coach.services.dashboard_service import PatternStanding
 
 
 def test_format_mastery_snapshot_sorts_and_labels_levels():
     patterns = [
-        SimpleNamespace(pattern_id="graphs", progress=35),
-        SimpleNamespace(pattern_id="arrays_hashing", progress=85),
-        SimpleNamespace(pattern_id="trees", progress=60),
-        SimpleNamespace(pattern_id="dp", progress=20),
+        PatternStanding("graphs", 5, 14, 2, 0, 35, False),
+        PatternStanding("arrays_hashing", 6, 6, 6, 3, 85, True),
     ]
 
     formatted = prompts._format_mastery_snapshot(patterns)  # noqa: SLF001
     lines = formatted.splitlines()
 
-    assert "Arrays Hashing: 85% (MASTERED)" in lines[0]
-    assert "Trees: 60% (PROFICIENT)" in lines[1]
-    assert any("(DEVELOPING)" in line for line in lines)
-    assert any("(BEGINNER)" in line for line in lines)
+    assert lines == [
+        "- Arrays Hashing: 85% (6 of 6 solved, 6 coded, MASTERED)",
+        "- Graphs: 35% (5 of 14 solved, 2 coded)",
+    ]
 
 
 def test_format_helpers_cover_none_and_mixed_input_shapes():
@@ -118,7 +117,10 @@ async def test_compute_slice_progress_reads_slice_tags(monkeypatch, tmp_path):
 
     class FakeDB:
         async def get_completed_quests(self, _user_id):
-            return [SimpleNamespace(quest_id="q_slice_1")]
+            return [
+                SimpleNamespace(quest_id="q_slice_1", success=True),
+                SimpleNamespace(quest_id="q_slice_2", success=False),
+            ]
 
     result = await prompts._compute_slice_progress(FakeDB(), "u1")  # noqa: SLF001
     assert result["slice-1"] == {"total": 1, "done": 1}
@@ -131,9 +133,6 @@ async def test_build_student_context_includes_key_sections(monkeypatch):
     class FakeDB:
         async def get_or_create_profile(self, _user_id):
             return SimpleNamespace(name="Alice")
-
-        async def get_all_pattern_progress(self, _user_id):
-            return [SimpleNamespace(pattern_id="graphs", progress=65)]
 
         async def get_due_reviews(self, _user_id):
             return [SimpleNamespace(quest_id="q1", pattern_id="graphs")]
@@ -166,6 +165,11 @@ async def test_build_student_context_includes_key_sections(monkeypatch):
                 "time_spent_mins": 125,
                 "patterns_worked": ["graphs", "arrays_hashing"],
             }
+
+    async def fake_standings(*_args):
+        return {"graphs": PatternStanding("graphs", 9, 14, 0, 0, 65, False)}
+
+    monkeypatch.setattr(student_context_mod, "get_pattern_standings", fake_standings)
 
     async def fake_slice_progress(_db, _user_id):
         return {

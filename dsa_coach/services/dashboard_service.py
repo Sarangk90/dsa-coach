@@ -1,24 +1,22 @@
 """Async dashboard, schedule, pattern roadmap, and practice matrix service.
 
-Operates directly on async ``Database`` (zero ``SyncDatabase`` overhead),
-classifies mastery honestly across 3 completed states (``cold_verified``,
-``assisted``, ``legacy``), caps daily reviews to prevent debt spirals, and
-produces the 4-stage Pattern Mastery Ladder for the unified browser UI.
+Operates directly on async ``Database``. The states come from
+``mastery_service`` and the pattern score from ``domain.mastery``, so every
+screen and coach tool shows the same numbers. Daily reviews have a cap.
 """
 
 from __future__ import annotations
 
 import contextlib
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
 from dsa_coach.curriculum import get_curriculum_data, load_all_problems
-from dsa_coach.domain.mastery import (
-    classify_problem_mastery,
-    compute_pattern_mastery,
-)
+from dsa_coach.domain.credit import TO_DO, ProblemState
+from dsa_coach.domain.mastery import compute_pattern_mastery
 from dsa_coach.domain.memory_decay import (
     classify_memory_state,
     compute_retrievability,
@@ -30,6 +28,7 @@ from dsa_coach.domain.readiness import (
     compute_decay_readiness,
     review_due_date,
 )
+from dsa_coach.services.mastery_service import get_problem_states, is_mastered
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import (
     ConceptUnderstanding,
@@ -42,17 +41,28 @@ DEFAULT_DAILY_REVIEW_CAP = 3
 _MAX_CONCEPT_NOTES = 6
 
 
-def classify_mastery_status(
-    completion: QuestCompletion | None,
-    events: list[PracticeEvent],
-    today: date | None = None,
-) -> str:
-    """Honestly classify a problem's mastery state from tracked evidence.
+PROVEN_IN_CODE = ("coded", "verified", "interview_ready")
 
-    Returns one of: ``"not_started"``, ``"interview_proof"``, ``"cold_verified"``,
-    ``"assisted"``, ``"legacy"``.
-    """
-    return classify_problem_mastery(completion, events, today=today)
+
+@dataclass(frozen=True)
+class PatternStanding:
+    """How far the learner is in one pattern."""
+
+    pattern_id: str
+    solved: int
+    total: int
+    coded: int  # coded, verified or interview_ready
+    interview_ready: int  # interview_ready and the memory is fresh
+    score: int  # 0-100
+    mastered: bool
+
+
+def _is_ready_now(state: ProblemState, recall: float | None) -> bool:
+    return (
+        state.state == "interview_ready"
+        and recall is not None
+        and classify_memory_state(recall) == "fresh"
+    )
 
 
 def _memory_fields(recall: float | None, stability_days: float) -> dict[str, Any]:
@@ -123,10 +133,21 @@ def _pattern_metadata_map(source: str | None) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _is_blind_test(event: PracticeEvent) -> bool:
+    """True for a blind recall. Help and claims say nothing about recall."""
+    return (
+        event.event_type == "review"
+        and event.assistance_tracked
+        and bool(event.was_blind)
+        and event.credit not in ("learning", "self_reported")
+    )
+
+
 def _build_due_review_items(
     problems: list[dict[str, Any]],
     completions: dict[str, QuestCompletion],
     events_by_quest: dict[str, list[PracticeEvent]],
+    states: dict[str, ProblemState],
     today: date,
 ) -> list[dict[str, Any]]:
     """Build prioritized due/overdue review items."""
@@ -161,7 +182,7 @@ def _build_due_review_items(
                 "days_overdue": days_overdue,
                 "review_count": comp.review_count,
                 "last_failed": last_failed,
-                "mastery_state": classify_mastery_status(comp, q_events, today),
+                "mastery_state": states.get(qid, TO_DO).state,
                 "stability_days": round(comp.stability_days, 1),
                 **_memory_fields(
                     current_recall(comp, q_events, today), comp.stability_days
@@ -181,71 +202,6 @@ def _build_due_review_items(
         )
     )
     return due_items
-
-
-def _build_mastery_ladder(
-    *,
-    concepts_understood: int,
-    concepts_total: int,
-    solved_count: int,
-    total_problems: int,
-    cold_verified_count: int,
-    overdue_count: int,
-    mastered: bool,
-) -> dict[str, Any]:
-    """Compute the 4-stage Pattern Mastery Ladder."""
-    stage1_done = concepts_understood > 0 or solved_count > 0
-    stage2_done = solved_count >= max(1, min(2, total_problems))
-    stage3_done = cold_verified_count >= max(1, min(2, total_problems))
-    stage4_done = mastered and overdue_count == 0 and cold_verified_count > 0
-
-    current_stage = 1
-    if stage1_done:
-        current_stage = 2
-    if stage2_done:
-        current_stage = 3
-    if stage3_done:
-        current_stage = 4
-
-    stages = [
-        {
-            "stage": 1,
-            "key": "understand",
-            "label": "Understand",
-            "detail": (
-                f"{concepts_understood}/{concepts_total} concepts"
-                if concepts_total
-                else "Core intuition"
-            ),
-            "completed": stage1_done,
-        },
-        {
-            "stage": 2,
-            "key": "guided",
-            "label": "Guided",
-            "detail": f"{solved_count}/{total_problems} solved",
-            "completed": stage2_done,
-        },
-        {
-            "stage": 3,
-            "key": "independent",
-            "label": "Independent",
-            "detail": f"{cold_verified_count} cold verified",
-            "completed": stage3_done,
-        },
-        {
-            "stage": 4,
-            "key": "cold_mastery",
-            "label": "Cold Mastery",
-            "detail": (
-                "Ready"
-                if stage4_done
-                else (f"{overdue_count} overdue" if overdue_count else "In progress")
-            ),
-            "completed": stage4_done,
-        },
-    ]
-    return {"current_stage": current_stage, "stages": stages}
 
 
 def _build_smart_review_plan(
@@ -382,6 +338,7 @@ async def get_dashboard_summary(
 
     profile = await db.get_profile_or_default(user_id)
     completions_list = await db.get_completed_quests(user_id)
+    states = await get_problem_states(db, user_id)
     events = [
         ev for ev in await db.get_practice_events(user_id) if ev.quest_id in visible_ids
     ]
@@ -393,12 +350,13 @@ async def get_dashboard_summary(
             events_by_quest[ev.quest_id].append(ev)
 
     today = date.today()
-    due_items = _build_due_review_items(problems, completions, events_by_quest, today)
+    due_items = _build_due_review_items(
+        problems, completions, events_by_quest, states, today
+    )
 
-    interview_proof_count = 0
-    cold_count = 0
-    assisted_count = 0
-    legacy_count = 0
+    coded_count = 0
+    verified_count = 0
+    interview_ready_count = 0
     fresh_count = 0
     fading_count = 0
     rusty_count = 0
@@ -406,18 +364,12 @@ async def get_dashboard_summary(
     stabilities: list[float] = []
 
     for qid, comp in completions.items():
-        state = classify_mastery_status(comp, events_by_quest.get(qid, []), today)
-        if state == "interview_proof":
-            interview_proof_count += 1
-            cold_count += 1
-        elif state == "cold_verified":
-            cold_count += 1
-        elif state == "assisted":
-            assisted_count += 1
-        elif state == "legacy":
-            legacy_count += 1
-
+        state = states[qid]
         r_val = current_recall(comp, events_by_quest.get(qid, []), today)
+        coded_count += state.state in PROVEN_IN_CODE
+        verified_count += state.state in ("verified", "interview_ready")
+        interview_ready_count += _is_ready_now(state, r_val)
+
         if r_val is None:
             continue
         retrievabilities.append(r_val)
@@ -439,7 +391,7 @@ async def get_dashboard_summary(
             days_to_interview = None
 
     total_problems = len(problems)
-    completed_count = len(completions)
+    completed_count = sum(1 for c in completions.values() if c.success)
     overall_pct = (
         round((completed_count / total_problems) * 100) if total_problems else 0
     )
@@ -455,8 +407,7 @@ async def get_dashboard_summary(
         for e in events
         if week_ago <= e.event_date.date() <= today
         and e.event_type == "review"
-        and e.assistance_tracked
-        and e.was_blind
+        and _is_blind_test(e)
     ]
     cold_recall_rate = (
         round(
@@ -554,10 +505,11 @@ async def get_dashboard_summary(
             },
             "streak_days": _compute_streak_days(events, today),
             "days_since_last_practice": days_since_last_practice,
-            "interview_proof_count": interview_proof_count,
-            "cold_verified_count": cold_count,
-            "assisted_count": assisted_count,
-            "legacy_count": legacy_count,
+            "total_solved": await db.get_total_quests_completed(user_id),
+            "earlier_solves": sum(1 for s in states.values() if s.earlier_solve),
+            "coded_count": coded_count,
+            "verified_count": verified_count,
+            "interview_ready_count": interview_ready_count,
             "due_reviews_count": len(due_items),
             "overdue_count": overdue_count,
         },
@@ -592,6 +544,7 @@ async def get_upcoming_schedule(
     problem_by_id = {p["problem_id"]: p for p in problems}
 
     completions_list = await db.get_completed_quests(user_id)
+    states = await get_problem_states(db, user_id)
     events = await db.get_practice_events(user_id)
     completions = {
         c.quest_id: c for c in completions_list if c.quest_id in problem_by_id
@@ -606,7 +559,9 @@ async def get_upcoming_schedule(
     day_buckets: dict[date, list[dict[str, Any]]] = {d: [] for d in day_dates}
 
     # 1. Due & overdue items prioritized into today up to daily_cap; remainder spills forward.
-    due_items = _build_due_review_items(problems, completions, events_by_quest, today)
+    due_items = _build_due_review_items(
+        problems, completions, events_by_quest, states, today
+    )
     summary = await get_dashboard_summary(db, user_id, source, daily_cap=daily_cap)
     day_buckets[today] = summary["review_batch"]["today"]
     assigned = {r["quest_id"] for r in day_buckets[today]}
@@ -638,9 +593,7 @@ async def get_upcoming_schedule(
                     "days_overdue": 0,
                     "review_count": comp.review_count,
                     "last_failed": False,
-                    "mastery_state": classify_mastery_status(
-                        comp, events_by_quest.get(qid, [])
-                    ),
+                    "mastery_state": states[qid].state,
                     "deferred": False,
                 }
             )
@@ -674,21 +627,20 @@ async def get_pattern_roadmaps(
     user_id: str = "default",
     source: str | None = "fast_track",
 ) -> list[dict[str, Any]]:
-    """Return full 4-stage Mastery Ladder roadmaps for all patterns in ``source``."""
+    """Return the roadmap of every pattern in ``source``."""
     norm_source = _normalize_source(source)
     problems = load_all_problems(norm_source)
     pat_meta = _pattern_metadata_map(norm_source)
 
     completions_list = await db.get_completed_quests(user_id)
     events = await db.get_practice_events(user_id)
-    pattern_progress_list = await db.get_all_pattern_progress(user_id)
+    states = await get_problem_states(db, user_id)
     all_mistakes = await db.get_all_mistakes(user_id)
     all_concepts = await db.get_all_concepts(user_id)
     all_takeaways = await db.get_pattern_takeaways(user_id)
     recognition_stats = await db.get_pattern_recognition_stats(user_id)
 
     completions = {c.quest_id: c for c in completions_list}
-    progress_by_pattern = {p.pattern_id: p for p in pattern_progress_list}
     events_by_quest: dict[str, list[PracticeEvent]] = defaultdict(list)
     for ev in events:
         events_by_quest[ev.quest_id].append(ev)
@@ -718,20 +670,17 @@ async def get_pattern_roadmaps(
     for pid in pattern_order:
         p_rows = problems_by_pattern[pid]
         meta = pat_meta.get(pid, {})
-        pp = progress_by_pattern.get(pid)
 
         solved_count = 0
-        interview_proof_count = 0
-        cold_count = 0
-        assisted_count = 0
-        legacy_count = 0
+        coded_count = 0
+        interview_ready_count = 0
         overdue_count = 0
         due_today_count = 0
         blind_passes = 0
         blind_attempts = 0
-        pattern_retrievabilities: list[float] = []
+        recalls: list[float] = []
         pattern_stabilities: list[float] = []
-        problem_states: list[str] = []
+        evidence: list[str] = []
         formatted_problems: list[dict[str, Any]] = []
 
         rec_stat = recognition_stats.get(pid)
@@ -743,16 +692,11 @@ async def get_pattern_roadmaps(
             qid = p["problem_id"]
             comp = completions.get(qid)
             q_events = events_by_quest.get(qid, [])
-            mastery_state = classify_mastery_status(comp, q_events, today)
-            problem_states.append(mastery_state)
+            state = states.get(qid, TO_DO)
+            evidence.append(state.evidence)
 
             for ev in q_events:
-                if (
-                    ev.assistance_tracked
-                    and ev.event_type == "review"
-                    and ev.was_blind
-                    and not ev.recognition_recorded
-                ):
+                if _is_blind_test(ev) and not ev.recognition_recorded:
                     blind_attempts += 1
                     if ev.success and ev.hints_used == 0:
                         blind_passes += 1
@@ -765,20 +709,14 @@ async def get_pattern_roadmaps(
                 "memory_summary": None,
             }
             if comp:
-                solved_count += 1
+                solved_count += state.solved
                 recall = current_recall(comp, q_events, today)
                 memory = _memory_fields(recall, comp.stability_days)
-                pattern_retrievabilities.append(recall or 0.0)
-                pattern_stabilities.append(comp.stability_days)
-                if mastery_state == "interview_proof":
-                    interview_proof_count += 1
-                    cold_count += 1
-                elif mastery_state == "cold_verified":
-                    cold_count += 1
-                elif mastery_state == "assisted":
-                    assisted_count += 1
-                elif mastery_state == "legacy":
-                    legacy_count += 1
+                if recall is not None:
+                    recalls.append(recall)
+                    pattern_stabilities.append(comp.stability_days)
+                coded_count += state.state in PROVEN_IN_CODE
+                interview_ready_count += _is_ready_now(state, recall)
 
                 due = review_due_date(
                     comp.completed_at, comp.last_reviewed, comp.next_review_in
@@ -797,7 +735,9 @@ async def get_pattern_roadmaps(
                     "difficulty": p["difficulty"],
                     "slice": p["slice"],
                     "leetcode_url": p["leetcode_url"],
-                    "mastery_state": mastery_state,
+                    "mastery_state": state.state,
+                    "solved": state.solved,
+                    "earlier_solve": state.earlier_solve,
                     "stability_days": round(comp.stability_days, 1) if comp else None,
                     **memory,
                     "urgency": urgency,
@@ -823,11 +763,7 @@ async def get_pattern_roadmaps(
             if m.get("recurrence_count", 1) >= 2
         )
 
-        avg_r = (
-            sum(pattern_retrievabilities) / len(pattern_retrievabilities)
-            if pattern_retrievabilities
-            else None
-        )
+        avg_r = sum(recalls) / len(recalls) if recalls else None
         avg_s = (
             round(sum(pattern_stabilities) / len(pattern_stabilities), 1)
             if pattern_stabilities
@@ -847,53 +783,34 @@ async def get_pattern_roadmaps(
 
         mastery_breakdown = compute_pattern_mastery(
             total_problems=total,
-            problem_states=problem_states,
-            overdue_count=overdue_count,
+            evidence=evidence,
+            recalls=recalls,
             concepts_understood=understood_count,
             concepts_total=concepts_total,
             recurring_mistakes=recurring_mistakes,
             blind_passes=blind_passes,
             blind_attempts=blind_attempts,
-            avg_retrievability=avg_r,
         )
-        progress_score = (
-            mastery_breakdown.overall if solved_count > 0 or pp is None else pp.progress
-        )
-        mastered = mastery_breakdown.tier == "interview_proof"
-
-        ladder = _build_mastery_ladder(
-            concepts_understood=understood_count,
-            concepts_total=concepts_total,
-            solved_count=solved_count,
-            total_problems=total,
-            cold_verified_count=cold_count,
-            overdue_count=overdue_count,
-            mastered=mastered,
-        )
-
         roadmaps.append(
             {
                 "pattern_id": pid,
                 "pattern_name": meta.get("pattern_name")
                 or pid.replace("_", " ").title(),
                 "description": meta.get("description", ""),
-                "progress": progress_score,
+                "progress": mastery_breakdown.overall,
                 "solved": solved_count,
                 "total": total,
-                "interview_proof": interview_proof_count,
-                "cold_verified": cold_count,
-                "assisted": assisted_count,
-                "legacy": legacy_count,
+                "coded": coded_count,
+                "interview_ready": interview_ready_count,
                 "overdue_count": overdue_count,
                 "due_today_count": due_today_count,
-                "mastered": mastered,
+                "mastered": is_mastered((p["problem_id"] for p in p_rows), states),
                 "memory_state": pat_memory_state,
                 "avg_retrievability": round(avg_r, 3) if avg_r is not None else None,
                 "avg_stability_days": avg_s,
                 "memory_summary": pat_memory_summary,
                 "recognition_state": rec_state,
                 "mastery_breakdown": mastery_breakdown.to_dict(),
-                "ladder": ladder,
                 "concepts": [
                     {
                         "concept": c.concept,
@@ -928,6 +845,24 @@ async def get_pattern_roadmaps(
         )
 
     return roadmaps
+
+
+async def get_pattern_standings(
+    db: Database, user_id: str, source: str | None = "fast_track"
+) -> dict[str, PatternStanding]:
+    """Return solved count, proofs and score of every pattern in ``source``."""
+    return {
+        r["pattern_id"]: PatternStanding(
+            pattern_id=r["pattern_id"],
+            solved=r["solved"],
+            total=r["total"],
+            coded=r["coded"],
+            interview_ready=r["interview_ready"],
+            score=r["progress"],
+            mastered=r["mastered"],
+        )
+        for r in await get_pattern_roadmaps(db, user_id, source)
+    }
 
 
 async def get_pattern_roadmap(
@@ -968,6 +903,7 @@ async def get_practice_matrix_async(
     interview_date = await db.get_interview_date(user_id)
 
     completions = {c.quest_id: c for c in completions_list}
+    states = await get_problem_states(db, user_id)
     events_by_quest: dict[str, list[PracticeEvent]] = defaultdict(list)
     for ev in events:
         if ev.quest_id in visible_ids:
@@ -1062,9 +998,8 @@ async def get_practice_matrix_async(
                 "difficulty": p["difficulty"],
                 "slice": p["slice"],
                 "status": status,
-                "mastery_state": classify_mastery_status(
-                    comp, events_by_quest.get(qid, [])
-                ),
+                "mastery_state": states.get(qid, TO_DO).state,
+                "solved": states.get(qid, TO_DO).solved,
                 "first_solved": first_solved,
                 "next_review_date": next_review,
                 "leetcode_url": p["leetcode_url"],
@@ -1084,7 +1019,7 @@ async def get_practice_matrix_async(
             {
                 "pattern_id": pid,
                 "pattern_name": pattern_names.get(pid, pid.replace("_", " ").title()),
-                "done": sum(1 for pr in probs if pr["status"] != "todo"),
+                "done": sum(1 for pr in probs if pr["solved"]),
                 "total": len(probs),
                 "concept_notes": [
                     {"concept": c.concept, "notes": c.notes, "understood": c.understood}

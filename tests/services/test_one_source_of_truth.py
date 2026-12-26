@@ -1,0 +1,276 @@
+"""Every screen, coach tool and milestone reads the same problem states."""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from dsa_coach.ai.student_context import build_student_context
+from dsa_coach.curriculum import load_all_problems
+from dsa_coach.domain import credit
+from dsa_coach.domain.credit import POINTS
+from dsa_coach.domain.mastery import compute_pattern_mastery
+from dsa_coach.services.attempts import (
+    finish_attempt,
+    open_practice,
+    record_miss,
+    record_points,
+    record_self_report,
+)
+from dsa_coach.services.dashboard_service import (
+    get_dashboard_summary,
+    get_pattern_roadmap,
+    get_pattern_standings,
+    get_practice_matrix_async,
+)
+from dsa_coach.services.mastery_service import get_problem_states
+from dsa_coach.storage.db import Database
+from dsa_coach.tools.pattern_learning import get_pattern_details, list_patterns
+from dsa_coach.tools.quest_helpers import _recommend_next_quest
+from dsa_coach.tools.session_quest import get_dashboard
+from tests.attempt_helpers import TWO_SUM, prove, solved_before
+
+USER = "default"
+STACK_IDS = [
+    p["problem_id"]
+    for p in load_all_problems("fast_track")
+    if p["pattern_id"] == "monotonic_stack"
+]
+FAST_TRACK_IDS = [p["problem_id"] for p in load_all_problems("fast_track")]
+NEETCODE_IDS = [p["problem_id"] for p in load_all_problems("neetcode_150")]
+
+
+@pytest.fixture
+async def db(tmp_path):
+    async with Database(tmp_path / "one.db") as database:
+        yield database
+
+
+async def code_it(db, quest_id=TWO_SUM):
+    attempt = await prove(db, quest_id)
+    return await finish_attempt(db, USER, attempt.id, "progressed")
+
+
+async def explain_it(db, quest_id):
+    attempt = await open_practice(
+        db, USER, quest_id, session_id=None, source="fast_track"
+    )
+    await record_points(
+        db, attempt.id, list(POINTS), message_id="m", said_at=datetime.now()
+    )
+
+
+async def stats(db, source="fast_track"):
+    return (await get_dashboard_summary(db, source=source))["stats"]
+
+
+async def arrays_roadmap(db):
+    roadmap = await get_pattern_roadmap(db, USER, "arrays_hashing")
+    assert roadmap is not None
+    return roadmap
+
+
+async def test_117_style_history_stays_visible(db):
+    await solved_before(db, *FAST_TRACK_IDS[:3], *NEETCODE_IDS[:2])
+    s = await stats(db)
+    assert (s["total_solved"], s["completed"], s["earlier_solves"]) == (5, 3, 5)
+    assert s["coded_count"] == s["verified_count"] == s["interview_ready_count"] == 0
+    states = await get_problem_states(db, USER)
+    assert {s.state for s in states.values()} == {"learning"}
+
+
+async def test_every_reader_shows_the_same_state(db):
+    await code_it(db)
+    standing = (await get_pattern_standings(db, USER))["arrays_hashing"]
+    assert (standing.solved, standing.coded, standing.total) == (1, 1, 6)
+    assert 0 < standing.score < 40
+    assert (standing.interview_ready, standing.mastered) == (0, False)
+
+    roadmap = await arrays_roadmap(db)
+    [row] = [p for p in roadmap["problems"] if p["problem_id"] == TWO_SUM]
+    assert row["mastery_state"] == "coded"
+    assert (roadmap["solved"], roadmap["progress"]) == (1, standing.score)
+
+    matrix = await get_practice_matrix_async(db)
+    [arrays] = [p for p in matrix["patterns"] if p["pattern_id"] == "arrays_hashing"]
+    [cell] = [p for p in arrays["problems"] if p["problem_id"] == TWO_SUM]
+    assert (cell["mastery_state"], arrays["done"]) == ("coded", 1)
+
+    [weak] = (await get_dashboard(db)).data["weak_patterns"]
+    assert (weak["progress"], weak["quests_completed"]) == (standing.score, 1)
+
+    [listed] = [
+        p for p in (await list_patterns(db)).data if p["pattern_id"] == "arrays_hashing"
+    ]
+    details = (await get_pattern_details(db, "arrays_hashing")).data["progress"]
+    for shown in (listed, details):
+        assert (shown["progress"], shown["quests_completed"]) == (standing.score, 1)
+        assert shown["mastered"] is False
+
+    context = await build_student_context(db, USER)
+    assert f"Arrays Hashing: {standing.score}% (1 of 6 solved, 1 coded)" in context
+
+
+def score(evidence, recalls, total=19, **kwargs):
+    return compute_pattern_mastery(
+        total_problems=total,
+        evidence=evidence + ["none"] * (total - len(evidence)),
+        recalls=recalls,
+        concepts_understood=0,
+        concepts_total=kwargs.pop("concepts_total", 4),
+        recurring_mistakes=0,
+        **kwargs,
+    )
+
+
+def test_one_verified_problem_of_19_is_5_percent():
+    assert score(["verified"], [1.0]).overall == 5
+
+
+def test_memory_points_use_all_problems_and_ignore_claims():
+    assert score(["coded"], [1.0], total=10).retention == 3
+    claim = score(["self_reported"], [], total=1, concepts_total=0)
+    assert (claim.overall, claim.tier) == (0, "unseen")
+
+
+async def test_miss_keeps_the_state_and_lowers_the_fresh_count(db):
+    await code_it(db)
+    before = await stats(db)
+    await record_miss(db, USER, TWO_SUM)
+    after = await stats(db)
+    assert before["coded_count"] == after["coded_count"] == 1
+    assert before["completed"] == after["completed"] == 1
+    assert (before["memory_health"]["fresh"], after["memory_health"]["fresh"]) == (1, 0)
+    assert after["memory_health"]["rusty"] == 1
+
+
+async def test_a_missed_new_problem_is_not_solved(db):
+    await record_miss(db, USER, TWO_SUM)
+    s = await stats(db)
+    assert (s["total_solved"], s["completed"], s["overall_progress"]) == (0, 0, 0)
+    assert (await arrays_roadmap(db))["solved"] == 0
+    assert "1 of 6 solved" not in await build_student_context(db, USER)
+
+
+async def test_claim_adds_nothing_even_without_concepts(db):
+    before = await get_pattern_standings(db, USER, None)
+    for quest_id in (TWO_SUM, NEETCODE_IDS[0]):
+        await record_self_report(db, USER, quest_id)
+    after = await get_pattern_standings(db, USER, None)
+    assert {p: s.score for p, s in after.items()} == {
+        p: s.score for p, s in before.items()
+    }
+    s = await stats(db)
+    assert (s["readiness_score"], sum(s["memory_health"].values())) == (0, 0)
+
+
+async def test_blind_scores_ignore_help_and_claims(db):
+    await code_it(db)
+    at = datetime.now() - timedelta(hours=1)
+    for value, success in (("learning", True), ("self_reported", True)):
+        await db.add_practice_event(
+            USER,
+            TWO_SUM,
+            "arrays_hashing",
+            "review",
+            success=success,
+            event_date=at,
+            assistance_tracked=True,
+            was_blind=True,
+            credit=value,
+        )
+    assert (await stats(db))["cold_recall_rate"] is None
+    before = (await arrays_roadmap(db))["progress"]
+    await db.add_practice_event(
+        USER,
+        TWO_SUM,
+        "arrays_hashing",
+        "review",
+        event_date=at,
+        assistance_tracked=True,
+        was_blind=True,
+        credit="coded",
+    )
+    assert (await stats(db))["cold_recall_rate"] == 100
+    assert (await arrays_roadmap(db))["progress"] > before
+
+
+@pytest.mark.parametrize("released", [True, False])
+async def test_milestone_needs_every_testable_problem_verified(
+    db, monkeypatch, released
+):
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", released)
+    first, last = STACK_IDS
+    await explain_it(db, first)
+    await code_it(db, first)
+    assert await db.get_recent_milestones(USER) == []
+    await explain_it(db, last)
+    for _ in range(2):  # a second pass awards nothing new
+        await code_it(db, last)
+    won = await db.get_recent_milestones(USER)
+    assert [(m["type"], m["pattern_id"]) for m in won] == (
+        [("pattern_mastered", "monotonic_stack")] if released else []
+    )
+    standing = (await get_pattern_standings(db, USER))["monotonic_stack"]
+    assert (standing.coded, standing.mastered) == (2, released)
+
+
+async def test_later_patterns_stay_unlocked_for_old_solves(db):
+    """Old solves have no proof, but they still open the next patterns."""
+    arrays = [q for q in FAST_TRACK_IDS if q.startswith("arrays_hashing_")]
+    at = datetime.now() - timedelta(days=1)
+    await solved_before(db, *arrays, at=at)
+    await db.conn.execute("UPDATE quest_completions SET pattern_id = 'arrays_hashing'")
+    await db.conn.commit()
+    quest = await _recommend_next_quest(db, USER)
+    assert quest is not None
+    assert quest["pattern"] != "arrays_hashing"
+
+
+async def test_nobody_reads_the_old_columns(db):
+    await code_it(db)
+    expected = await get_pattern_standings(db, USER)
+    await db.conn.execute("UPDATE pattern_progress SET progress = 99, mastered = 1")
+    await db.conn.commit()
+    assert await get_pattern_standings(db, USER) == expected
+    percent = expected["arrays_hashing"].score
+    assert (await get_dashboard(db)).data["weak_patterns"][0]["progress"] == percent
+    details = (await get_pattern_details(db, "arrays_hashing")).data["progress"]
+    assert (details["progress"], details["mastered"]) == (percent, False)
+    assert "99%" not in await build_student_context(db, USER)
+
+
+async def test_interview_ready_counts_only_fresh_memory(db, monkeypatch):
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
+    await explain_it(db, TWO_SUM)
+    await code_it(db)
+    # Move everything 6 days back, then recall it blind today.
+    back = timedelta(days=6)
+    for a in await db.get_attempts(USER, TWO_SUM):
+        points = {
+            p: {**e, "at": (datetime.fromisoformat(e["at"]) - back).isoformat()}
+            for p, e in a.explanation.items()
+        }
+        await db.update_attempt(
+            a.model_copy(
+                update={"explanation": points, "passed_at": a.passed_at - back}
+            )
+        )
+    await db.conn.execute(
+        "UPDATE practice_events SET event_date = ?",
+        ((datetime.now() - back).isoformat(),),
+    )
+    await db.add_practice_event(
+        USER,
+        TWO_SUM,
+        "arrays_hashing",
+        "review",
+        assistance_tracked=True,
+        was_blind=True,
+        credit="coded",
+    )
+    assert (await stats(db))["interview_ready_count"] == 1
+    await record_miss(db, USER, TWO_SUM)
+    s = await stats(db)
+    assert (s["interview_ready_count"], s["verified_count"]) == (0, 1)
+    # Memory went down, but the achievement stays.
+    assert (await get_problem_states(db, USER))[TWO_SUM].state == "interview_ready"

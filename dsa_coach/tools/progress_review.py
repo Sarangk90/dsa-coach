@@ -49,7 +49,7 @@ async def get_progress_summary(
 
     # Filter to recent days
     cutoff = datetime.now() - timedelta(days=days)
-    recent = [c for c in completions if c.completed_at >= cutoff]
+    recent = [c for c in completions if c.success and c.completed_at >= cutoff]
 
     # Group by day
     by_day: dict[str, list[dict]] = {}
