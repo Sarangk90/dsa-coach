@@ -421,3 +421,25 @@ async def test_only_the_newest_messages_stay_bound(coach, db):
     turns = session.metadata["practice_turns"]
     assert list(turns) == [f"turn-{i}" for i in range(5, 25)]
     assert turns["turn-24"] == {"key": TWO_SUM}
+
+
+@pytest.mark.parametrize("who", ["coach", "reviewer"])
+async def test_the_coach_result_carries_the_card(coach, reviewer, db, monkeypatch, who):
+    one = Coach(db, {"coach": coach, "reviewer": reviewer}[who].agent, monkeypatch)
+    await prove(db, session_id=one.agent.session.session.id)
+    call: tuple[str, dict] = ("complete_quest", {})
+    if who == "reviewer":
+        call = ("record_review", {"quest_id": TWO_SUM, "success": True})
+    one.script = [
+        LLMResponse(
+            content="", tool_calls=[ToolCall(id="t", name=call[0], arguments=call[1])]
+        ),
+        LLMResponse(content="Ok."),
+    ]
+    events = [e async for e in one.agent.run_stream("Done")]
+    [rep] = [
+        e.data["rep_logged"]
+        for e in events
+        if e.type == "state_updated" and "rep_logged" in e.data
+    ]
+    assert rep["card"]["headline"] == "You solved Two Sum on your own!"

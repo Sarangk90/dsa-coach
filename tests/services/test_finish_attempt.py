@@ -1,16 +1,18 @@
 """One service decides credit, memory and schedule."""
 
+import json
 from datetime import date, timedelta
 
 import pytest
 
+from dsa_coach.domain import credit as rules
 from dsa_coach.domain.memory_decay import (
     completion_retrievability,
     days_until_target_retention,
     update_stability,
 )
 from dsa_coach.domain.readiness import review_due_date
-from dsa_coach.services.attempts import finish_attempt, record_self_report
+from dsa_coach.services.attempts import finish_attempt, record_miss, record_self_report
 from dsa_coach.services.practice import AttemptConflictError, current, review
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
@@ -452,3 +454,157 @@ async def test_finish_after_only_the_saved_solution_says_what_to_do(old_learner)
     await old_learner.run()
     result = await old_learner.finish()
     assert result.status == "nothing" and "Blank Slate" in result.message
+
+
+# ==================== The result card ====================
+
+RECEIPT_KEYS = {
+    "attempt_id",
+    "status",
+    "credit",
+    "state",
+    "next_review_date",
+    "message",
+    "memory_summary",
+}
+ALONE = "Last time you used a solution. This time you did it alone."
+
+
+@pytest.fixture
+def released(monkeypatch):
+    monkeypatch.setattr(rules, "EXPLAINED_RELEASED", True)
+
+
+async def receipts(db) -> list[dict]:
+    async with db.conn.execute("SELECT result FROM attempt_receipts") as cursor:
+        return [json.loads(row[0]) async for row in cursor]
+
+
+async def test_repeated_finish_returns_the_same_card(learner, released):
+    await learner.points()
+    first = await learner.finish()
+    assert first.card["headline"] == "You understood Two Sum!"
+    assert first.card["next_step"] == "Next, implement it in the editor."
+    done = learner.attempt
+    learner.day(9)
+    await learner.run()  # later work, in the next attempt
+    await learner.finish()
+    learner.attempt = done
+    assert (await learner.finish_again()).card == first.card
+
+
+async def test_receipt_keeps_seven_fields(learner, db):
+    """Phase 1 fails on a receipt with an unknown field."""
+    await learner.run()
+    result = await learner.finish()
+    assert result.card
+    session = await db.create_session()
+    for success in (True, False):
+        reviewed = await review(
+            db,
+            "default",
+            TWO_SUM,
+            session_id=session.id,
+            success=success,
+            key=f"key-{success}",
+            outcome="self_reported" if success else "missed",
+        )
+        assert reviewed is not None and reviewed.card is None
+    rows = await receipts(db)
+    assert len(rows) == 3
+    assert all(set(row) == RECEIPT_KEYS for row in rows)
+
+
+async def test_phase1_receipt_without_card_still_loads(learner):
+    await learner.run()
+    await learner.finish()
+    [row] = await receipts(learner.db)
+    assert "card" not in row
+    assert (await learner.finish_again()).card["done"] == ["Passed all the tests"]
+
+
+async def test_review_and_practice_return_a_card(old_learner, db):
+    attempt = await old_learner.review()
+    result = await review(
+        db, "default", TWO_SUM, session_id=attempt.session_id, success=False
+    )
+    assert result is not None and result.card is not None
+    assert result.card["headline"] == "You found something worth practising."
+    old_learner.attempt = None
+    await old_learner.run(passed=False)
+    saved = await old_learner.finish()
+    assert (saved.status, saved.card["headline"]) == (
+        "saved",
+        "Good progress on Two Sum.",
+    )
+
+
+async def test_result_without_an_attempt_has_no_card(db):
+    assert (await record_self_report(db, "default", TWO_SUM)).card is None
+    assert (await record_miss(db, "default", TWO_SUM)).card is None
+
+
+async def test_note_after_a_solution_shows_once(learner):
+    await learner.show()
+    await learner.run()
+    assert (await learner.finish()).card["note"] == ""
+    learner.day(2)
+    await learner.run(code=OTHER_SOLUTION)
+    assert (await learner.finish()).card["note"] == ALONE
+    learner.day(4)
+    await learner.review()
+    await learner.run()
+    assert (await learner.finish()).card["note"] == ""
+
+
+async def test_note_after_a_solution_without_a_finish(learner):
+    """Many learners read a solution and close the app."""
+    await learner.show()
+    learner.day(2)
+    await learner.run()
+    assert (await learner.finish()).card["note"] == ALONE
+
+
+async def test_no_note_after_reading_a_better_solution(learner):
+    await learner.run()
+    await learner.finish()
+    await learner.show()  # the same day, after an independent pass
+    learner.day(3)
+    await learner.run(code=OTHER_SOLUTION)
+    assert (await learner.finish()).card["note"] == ""
+
+
+async def test_no_note_after_only_the_saved_solution(learner):
+    await learner.show("saved_solution")
+    learner.day(2)
+    await learner.run()
+    assert (await learner.finish()).card["note"] == ""
+
+
+async def test_welcome_back_only_for_the_first_result(learner, db):
+    await learner.run()
+    assert (await learner.finish()).card["note"] == ""
+    learner.day(30)
+    await learner.review()
+    await learner.run()
+    assert (await learner.finish()).card["note"] == "Good to see you again."
+    other = Learner(db, "arrays_hashing_group_anagrams")
+    other.day(30)
+    await other.run(passed=False)
+    assert (await other.finish("missed")).card["note"] == ""
+
+
+async def test_interview_ready_headline(learner, released):
+    await learner.points()
+    await learner.run()
+    await learner.finish()
+    learner.day(8)
+    await learner.review()
+    await learner.run()
+    ready = "You recalled Two Sum on your own after a break!"
+    assert (await learner.finish()).card["headline"] == ready
+    assert (await learner.finish_again()).card["headline"] == ready
+    learner.day(20)
+    await learner.review()
+    await learner.run()
+    assert (await learner.finish()).card["headline"] != ready

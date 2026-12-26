@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
 from datetime import date
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -147,6 +146,7 @@ async def review(
     from .attempts import (
         FinishResult,
         finish_attempt,
+        receipt,
         record_miss,
         record_self_report,
         session_attempt,
@@ -167,7 +167,7 @@ async def review(
 
             async def write() -> dict:
                 record = record_miss if outcome == "missed" else record_self_report
-                return asdict(await record(db, user, q))
+                return receipt(await record(db, user, q))
 
             fields = {"quest_id": q, "outcome": outcome, "session_id": session_id}
             return FinishResult(**await once(db, user, "review", key, fields, write))

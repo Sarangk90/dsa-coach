@@ -6,15 +6,17 @@ rules; every function here reads and writes inside one transaction.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from uuid import uuid4
 
 from ..curriculum import (
     get_pattern_name,
+    get_problem_name,
     load_all_problems,
     resolve_canonical_quest_id,
 )
+from ..domain import credit as rules
 from ..domain.credit import (
     INDEPENDENT_CREDITS,
     POINTS,
@@ -28,10 +30,12 @@ from ..domain.credit import (
     is_changed_code,
     is_earlier_solve,
     is_independent,
+    known_points,
     problem_state,
 )
 from ..domain.memory_decay import completion_retrievability, human_memory_summary
 from ..domain.readiness import review_due_date
+from ..domain.result_card import build_card
 from ..runner import get_problem_spec
 from ..storage.db import Database
 from ..storage.models import Attempt, Message, QuestCompletion, Session
@@ -41,6 +45,7 @@ from .progress_recorder import CLAIM_REVIEW_DAYS, record_result
 
 OUTCOMES = ("progressed", "shaky", "missed", "self_reported")
 SHAKY_REVIEW_DAYS = 2
+WELCOME_BACK_DAYS = 7
 
 
 @dataclass
@@ -54,6 +59,13 @@ class FinishResult:
     next_review_date: str | None
     message: str
     memory_summary: str = ""
+    # Built on each read. It is not in the receipt, so older code can read that.
+    card: dict | None = None
+
+
+def receipt(result: FinishResult) -> dict:
+    """Return the part of a result that is stored for a repeated Finish."""
+    return {k: v for k, v in asdict(result).items() if k != "card"}
 
 
 def _shown_at(entry: dict) -> datetime:
@@ -472,6 +484,72 @@ async def _question(db: Database, attempt: Attempt) -> tuple[dict, dict]:
     return meta, next((i for i in queue if i["key"] == attempt.id), {})
 
 
+def _until(attempt: Attempt, at: datetime) -> Attempt:
+    """Return an attempt as it was at a time. Later proofs do not count."""
+    explanation = {
+        p: e
+        for p, e in attempt.explanation.items()
+        if datetime.fromisoformat(e["at"]) <= at
+    }
+    update: dict[str, object] = {"explanation": explanation}
+    if attempt.passed_at and attempt.passed_at > at:
+        update |= {"passed_at": None, "passed_independent": None}
+    return attempt.model_copy(update=update)
+
+
+async def _with_card(
+    db: Database,
+    attempt: Attempt,
+    attempts: list[Attempt],
+    result: FinishResult,
+    now: datetime,
+) -> FinishResult:
+    """Add the card. Only older results count, so a repeat gives the same card."""
+    at = attempt.finished_at or now
+    others = [_until(a, at) for a in attempts if a.id != attempt.id]
+    results = sorted(
+        (
+            e
+            for e in await db.get_practice_events(attempt.user_id)
+            if e.attempt_id != attempt.id and e.event_date <= at
+        ),
+        key=lambda e: e.event_date,
+    )
+    events = [e for e in results if e.quest_id == attempt.quest_id]
+
+    alone = [e.event_date.date() for e in events if e.credit in INDEPENDENT_CREDITS]
+    helped = [
+        _shown_at(s).date()
+        for a in (*others, attempt)
+        for s in a.solutions_shown
+        if s["kind"] != "saved_solution"
+    ]
+    proved = _proved_at(attempt, result.credit, at).date()
+    used_solution_before = result.credit in INDEPENDENT_CREDITS and any(
+        day < proved and (not alone or day > max(alone)) for day in helped
+    )
+    quiet_days = (at.date() - results[-1].event_date.date()).days if results else 0
+
+    due = result.next_review_date
+    card = build_card(
+        title=get_problem_name(attempt.quest_id),
+        attempt=attempt,
+        points=known_points(attempt, others),
+        status=result.status,
+        credit=result.credit,
+        missed=result.status == "recorded" and result.credit is None,
+        state_before=problem_state(others, events, None).state,
+        state=result.state,
+        has_tests=get_problem_spec(attempt.quest_id) is not None,
+        due=date.fromisoformat(due) if due else None,
+        today=at.date(),
+        used_solution_before=used_solution_before,
+        back_after_break=quiet_days >= WELCOME_BACK_DAYS,
+        released=rules.EXPLAINED_RELEASED,
+    )
+    return replace(result, card=asdict(card) if card else None)
+
+
 async def finish_attempt(
     db: Database,
     user_id: str,
@@ -514,7 +592,7 @@ async def finish_attempt(
                 )
             else:
                 message = "Nothing to save yet. Explain an idea or run some code first."
-            return FinishResult(
+            result = FinishResult(
                 attempt_id=attempt.id,
                 status="saved" if partial else "nothing",
                 credit=None,
@@ -522,6 +600,7 @@ async def finish_attempt(
                 next_review_date=None,
                 message=message,
             )
+            return await _with_card(db, attempt, attempts, result, now)
 
         async def write() -> dict:
             await _open_attempt(db, attempt.id)
@@ -563,11 +642,11 @@ async def finish_attempt(
                 )
             )
             await _award_mastery(db, user_id, completion.pattern_id)
-            return asdict(await _recorded(db, attempt.id, credit, completion, now))
+            return receipt(await _recorded(db, attempt.id, credit, completion, now))
 
         fields = {"outcome": outcome}
         saved = await once(db, user_id, "finish_attempt", attempt.id, fields, write)
-        return FinishResult(**saved)
+        return await _with_card(db, attempt, attempts, FinishResult(**saved), now)
 
 
 async def _record_without_attempt(

@@ -849,6 +849,7 @@ class SDKCoachAgent:
                                 "message": raw_res.data.get("message") or "",
                                 "memory_summary": raw_res.data.get("memory_summary")
                                 or "",
+                                "card": raw_res.data.get("card"),
                                 "pattern_progress": raw_res.data.get(
                                     "pattern_progress"
                                 ),
