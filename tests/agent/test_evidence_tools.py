@@ -566,3 +566,39 @@ async def test_the_first_message_can_open_and_explain_a_problem(
         tools=[("start_quest", {"quest_id": TWO_SUM}), explain()],
     )
     assert result["success"], result
+
+
+@pytest.mark.parametrize("args", [{}, {"success": True}])
+async def test_the_coach_saves_a_review_without_naming_the_default(reviewer, db, args):
+    """The model leaves out ``success`` because true is its default."""
+    await reviewer.turn(FULL_EXPLANATION, tools=[explain()])
+    [result] = await reviewer.turn(
+        "done", tools=[("record_review", {"quest_id": TWO_SUM, **args})]
+    )
+    assert result["success"], result
+    assert result["data"]["status"] == "recorded"
+    [event] = await db.get_practice_events()
+    assert event.success
+
+
+async def test_the_default_does_not_save_an_empty_review(reviewer, db):
+    [result] = await reviewer.turn(
+        "done", tools=[("record_review", {"quest_id": TWO_SUM})]
+    )
+    assert result["data"]["status"] == "nothing"
+    [refused] = await reviewer.turn(
+        "I missed it",
+        tools=[("record_review", {"quest_id": TWO_SUM, "success": False})],
+    )
+    assert refused["success"] is False
+    assert await db.get_practice_events() == []
+
+
+def test_prompts_ask_for_a_check_before_a_record():
+    core = (Path("dsa_coach/ai/skills") / "core.md").read_text()
+    assert "Test a part before you record it" in core
+    assert "do not record that part" in core
+    assert "A missing detail is not a wrong step" in core
+    tool = ToolRegistry().get_tool("record_explanation")
+    assert "every valid input" in tool.description
+    assert "both time and space" in tool.description

@@ -132,7 +132,9 @@ async def _turn(agent: SDKCoachAgent, message: str, run: Run) -> Turn:
             rounds += previous != "tool_start"
             turn.calls.append({k: event.data[k] for k in ("name", "args")})
         if event.type == "tool_result":
-            turn.used.append({k: event.data[k] for k in ("name", "success", "data")})
+            args = turn.calls[len(turn.used)]["args"]
+            result = {k: event.data[k] for k in ("name", "success", "data", "error")}
+            turn.used.append({**result, "args": args})
         if event.type == "done":
             reply = {"role": "assistant", "content": event.data["content"]}
             run.conversation.append({**reply, "tools": turn.used})
@@ -268,7 +270,7 @@ def _print(runs: list[Run], tokens: Counter, broken: list[str]) -> None:
         for message in run.conversation:
             print(f"[{message['role']}] {message['content']}")
             for used in message.get("tools", []):
-                print(f"    -> {used['name']} {'ok' if used['success'] else 'error'}")
+                print(f"    -> {used['name']} {used['error'] or 'ok'}")
     print(f"\n{'set':<10}{'passed':>8}{'failed':>8}{'not run':>9}")
     for name in SETS:
         rows = [r for r in runs if r.set == name]

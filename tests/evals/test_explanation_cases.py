@@ -120,6 +120,8 @@ async def test_the_judgement_counts_when_the_tool_fails(
     monkeypatch.setattr(f"dsa_coach.tools.evidence.{method}", locked)
     run = await run_case(tested)
     assert run.failure or run.not_run, run
+    [tool] = run.conversation[-1]["tools"]  # the report says what went wrong
+    assert "locked" in tool["error"] and tool["args"]
 
 
 async def test_an_api_error_is_not_run_and_never_a_pass(model):

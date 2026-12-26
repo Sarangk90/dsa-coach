@@ -1048,7 +1048,7 @@ class SDKCoachAgent:
                         kwargs["quest_id"] = item["quest_id"]
                     # A queued miss is a learner decision handled by the explicit chat command or button.
                     if tc.name == "record_review" and (
-                        tc.arguments.get("success") is not True
+                        tc.arguments.get("success", True) is not True
                         or any(t.name == "start_relearning" for t in tool_calls)
                     ):
                         raise ValueError("No grade saved. Offer the review controls.")
