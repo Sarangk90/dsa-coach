@@ -259,7 +259,8 @@ def _build_smart_review_plan(
         chosen: list[dict[str, Any]] = []
         min_days_ago = recent_ids[0][0]
         chosen = [due_by_id[qid] for _, _, qid in recent_ids[:max_items]]
-        time_phrase = "yesterday" if min_days_ago == 1 else f"{min_days_ago} days ago"
+        # Never count the days for the learner.
+        time_phrase = "yesterday" if min_days_ago == 1 else "recently"
         return {
             "mode": "yesterday",
             "time_phrase": time_phrase,

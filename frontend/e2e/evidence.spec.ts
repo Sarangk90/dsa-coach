@@ -18,6 +18,11 @@ const PRODUCTS = [
   "        right *= nums[-1 - i]",
   "    return out",
 ].join("\n");
+const TOP_K = [
+  "from collections import Counter",
+  "def top_k_frequent(nums, k):",
+  "    return [n for n, _ in Counter(nums).most_common(k)]",
+].join("\n");
 
 /** Call the API like the app does, to prepare a test. */
 async function call(page: Page, path: string, body: unknown) {
@@ -100,6 +105,12 @@ test("Finish asks for work first, then saves a passing run as Coded", async ({ p
   await button(page, "Finish").click();
   await expect(card).toContainText("You solved Group Anagrams on your own!");
   await expect(card).toContainText("Passed all the tests");
+  // A second click must not look like the solve was lost.
+  const again = page.waitForResponse((r) => r.url().endsWith("/finish"));
+  await button(page, "Finish").click();
+  expect((await (await again).json()).status).toBe("recorded");
+  await expect(card).toContainText("You solved Group Anagrams on your own!");
+  await expect(page.getByTestId("rep-closure-banner")).toHaveCount(0);
   await button(page, "Done for today").click();
   await expect(page.getByTestId("proactive-opening")).toBeVisible();
   await expect(card).toHaveCount(0);
@@ -268,6 +279,14 @@ test("the coach asks before a problem is marked as missed", async ({ page }) => 
   expect(await row(page, title).textContent()).toBe(before);
   await button(page, "Coach").click();
 
+  // The question is old as soon as the learner goes on.
+  await getStuck();
+  await composer.fill("Wait, I have an idea");
+  await composer.press("Enter");
+  await expect(page.getByText(/what invariant/i).last()).toBeVisible();
+  await expect(button(page, "Stop response")).toHaveCount(0);
+  await expect(prompt).toHaveCount(0);
+
   await getStuck();
   await button(page, "Yes, tomorrow").click();
   await expect(page.getByTestId("result-card")).toContainText(
@@ -302,4 +321,20 @@ test("a pattern row shows counts, and the percentage only when it is open", asyn
   await expect(pattern("Greedy").last().getByTestId("pattern-counts")).toHaveText(
     /^\d+ of \d+ explored$/
   );
+});
+
+test("a passing run closes the question about a miss", async ({ page }) => {
+  await page.goto("/");
+  await openPatterns(page);
+  await button(page, "Practice Top K Frequent Elements").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def top_k_frequent");
+  const prompt = page.getByTestId("miss-suggestion");
+  await page.getByLabel("Message DSA Coach").fill("I am stuck");
+  await page.getByLabel("Message DSA Coach").press("Enter");
+  await expect(prompt).toBeVisible();
+  await type(page, TOP_K);
+  await button(page, "Run").click();
+  await expect(page.getByText(/(\d+)\/\1 tests passed/)).toBeVisible();
+  await expect(prompt).toHaveCount(0);
 });

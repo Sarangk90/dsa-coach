@@ -7,6 +7,7 @@ import pytest
 
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.ai.student_context import build_student_context
+from dsa_coach.curriculum import load_all_problems
 from tests.attempt_helpers import DRAFT, TWO_SUM, solved_before
 
 NEETCODE = "neetcode_150"
@@ -104,3 +105,28 @@ async def test_nobody_counts_the_missed_days(studio):
     assert "welcome them back" in context
     for text in (briefing["opening_message"], briefing["greeting"], context):
         assert not re.search(r"\b(3[89]|4[01]) ?d", text), text
+
+
+@pytest.mark.parametrize("days", [1, 2, 3])
+async def test_the_opening_does_not_count_a_short_break(studio, days):
+    c, db = studio
+    await db.conn.execute("DELETE FROM quest_completions")
+    await db.conn.execute("DELETE FROM practice_events")
+    await solved_before(db, TWO_SUM, at=datetime.now() - timedelta(days=days))
+    sid = await _session(c)
+    opening = (await c.get(f"sessions/{sid}/briefing")).json()["opening_message"]
+    word = "Yesterday" if days == 1 else "Recently"
+    assert f"{word} we worked on **Two Sum**" in opening
+    assert "days ago" not in opening
+
+
+async def test_all_tracks_go_on_after_fast_track(studio, coach_tools):
+    c, db = studio
+    solved = [p["problem_id"] for p in load_all_problems("fast_track")]
+    await solved_before(db, *solved, at=datetime.now())
+    home = (await c.get("dashboard", params={"source": "all"})).json()["next_up"]
+    assert home["kind"] == "practice" and home["quest_id"] not in solved
+    sid = await _session(c, source="all")
+    coach_tools.append(("start_quest", {}))
+    await _say(c, sid, "all")
+    assert await _quest(c, sid) == home["quest_id"]

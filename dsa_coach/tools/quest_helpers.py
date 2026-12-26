@@ -133,11 +133,13 @@ async def _set_active_mode(
 async def _recommend_next_quest(
     db: Database,
     user_id: str,
-    mode: str = "fast_track",
+    mode: str | None = "fast_track",
 ) -> dict | None:
-    """Recommend the same new problem as the home page."""
+    """Recommend the same new problem as the home page. No mode means all tracks."""
     found = next_new_problem(await db.get_completed_quests(user_id), mode)
-    return _find_quest(found["problem_id"], mode) if found else None
+    if not found:
+        return None
+    return _find_quest(found["problem_id"], mode or DEFAULT_CURRICULUM_MODE)
 
 
 def _get_solutions_dir() -> Path:

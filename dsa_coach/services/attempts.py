@@ -253,6 +253,22 @@ async def shown_points(db: Database, attempt: Attempt) -> list[str]:
     return [p for p in rules.POINTS if p in known]
 
 
+def _question_key(session: Session) -> str | None:
+    if item := current(session):
+        return item["key"]
+    quest_id = session.current_quest
+    return resolve_canonical_quest_id(quest_id) if quest_id else None
+
+
+def is_about_another_question(session: Session, turn_id: str | None) -> bool:
+    """Say if the learner sent this message while another question was open.
+
+    A message without a question can open one: "Let's do Two Sum, I'd use a map".
+    """
+    turn = session.metadata.get("practice_turns", {}).get(turn_id or "")
+    return bool(turn) and turn.get("key") != _question_key(session)
+
+
 async def answer_message(
     db: Database, session: Session, messages_ago: int
 ) -> Message | None:
@@ -265,7 +281,7 @@ async def answer_message(
         return None
     item = current(session)
     quest_id = resolve_canonical_quest_id(session.current_quest)
-    key = item["key"] if item else quest_id
+    key = _question_key(session)
     turns = session.metadata.get("practice_turns", {})
 
     def bound(message: Message) -> bool:
@@ -578,6 +594,11 @@ async def finish_attempt(
             credit = "self_reported"
         if credit is None and not missed and attempt.status == "open":
             partial = has_partial_work(attempt)
+            if done := await finished_today(db, attempt, now=now):
+                # The editor opened this attempt after Finish. Show that result.
+                return await finish_attempt(
+                    db, user_id, done.id, done.outcome or "progressed", now=now
+                )
             if partial:
                 message = (
                     "Your work is saved. Continue any time from where you stopped."

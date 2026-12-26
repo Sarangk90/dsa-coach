@@ -1126,6 +1126,7 @@ async def stream_openai_responses_with_tools(
         output_tokens = 0
         cache_read_tokens = 0
         final_response_obj: Any = None
+        cut_off = ""  # why the answer stopped before its end
 
         async with openai.AsyncOpenAI(api_key=api_key, base_url=base_url) as client:
             stream = await client.responses.create(**kwargs)
@@ -1194,8 +1195,11 @@ async def stream_openai_responses_with_tools(
                             arguments=parsed_args,
                         )
 
-                elif ev_type == "response.completed":
+                elif ev_type in ("response.completed", "response.incomplete"):
                     resp = getattr(event, "response", None)
+                    if ev_type == "response.incomplete":
+                        details = getattr(resp, "incomplete_details", None)
+                        cut_off = getattr(details, "reason", None) or "incomplete"
                     final_response_obj = resp
                     usage = getattr(resp, "usage", None)
                     if usage is not None:
@@ -1238,6 +1242,7 @@ async def stream_openai_responses_with_tools(
         ]
         if tool_calls:
             stop_reason = "tool_use"
+        stop_reason = cut_off or stop_reason
 
         content = "".join(content_parts)
         thinking = "".join(thinking_parts)

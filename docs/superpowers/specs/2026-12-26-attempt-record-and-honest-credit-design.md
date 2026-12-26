@@ -467,3 +467,12 @@ Found during the build:
 - After every recorded result, the editor opens the next attempt, also when the coach recorded it.
 - In "Practise next", a point that was explained in any earlier practice is not missing.
 - The accuracy check runs with the Explained label on, because that is what learners would get.
+
+Found in the review of the branch:
+
+- A message that was sent while another problem was open is never proof for the next problem, also in the same turn.
+- A second Finish on the same day shows the first result again, because the editor already has the next, empty attempt.
+- The opening says "Recently", not "3 days ago".
+- With all tracks selected, the coach also looks in every track, like the home page.
+- The question about a miss closes on a passing run and on a new message.
+- In the accuracy check, a wrong decision of the coach counts even if the tool then fails. An answer that is empty, cut off or at the limit of tool calls is "not run". A correct explanation must also earn credit.

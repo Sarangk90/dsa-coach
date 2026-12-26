@@ -125,3 +125,14 @@ test("Progress offers the explanation and names what to practise next", async ({
     page.getByTitle("Your earlier solve is kept. Explain it or code it again to move it up.").first()
   ).toBeVisible();
 });
+
+test("a learner who is stuck from the start can move the question to tomorrow", async ({ page }) => {
+  await startReview(page, { quest_id: "arrays_hashing_two_sum" });
+  await say(page, "I am stuck");
+  const prompt = page.getByTestId("miss-suggestion");
+  await expect(prompt).toContainText("Revisit this tomorrow?");
+  await expect(prompt).not.toContainText(/hashing|arrays_/i);
+  await button(page, "Yes, tomorrow").click();
+  await expect(page.getByTestId("result-card")).toContainText("You found something worth practising.");
+  await expect(prompt).toHaveCount(0);
+});

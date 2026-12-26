@@ -608,3 +608,15 @@ async def test_interview_ready_headline(learner, released):
     await learner.review()
     await learner.run()
     assert (await learner.finish()).card["headline"] != ready
+
+
+async def test_a_second_finish_shows_the_same_result(learner):
+    """After Finish, the editor opens the next attempt. It is still empty."""
+    await learner.run()
+    first = await learner.finish()
+    second = await learner.finish()
+    assert learner.attempt.id != first.attempt_id
+    assert second == first
+    assert len(await learner.events()) == 1
+    learner.day(2)
+    assert (await learner.finish()).status == "nothing"

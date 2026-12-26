@@ -476,8 +476,6 @@ async def _everything(db) -> tuple:
 async def test_a_suggested_miss_changes_nothing(who, coach, reviewer, db, monkeypatch):
     scripted = {"coach": coach, "reviewer": reviewer}[who]
     fixture = Coach(db, scripted.agent, monkeypatch)
-    attempt = await fixture.attempt()
-    before = await _everything(db)
     calls = [
         ToolCall(id=f"t{i}", name="suggest_miss", arguments={"reason": reason})
         for i, reason in enumerate(("why", "edge_cases"))
@@ -492,8 +490,12 @@ async def test_a_suggested_miss_changes_nothing(who, coach, reviewer, db, monkey
         for e in events
         if e.type == "state_updated" and "miss_suggested" in e.data
     ]
+    # The learner was stuck from the start: nothing was recorded or opened before.
+    [attempt], events, completed = await _everything(db)
     assert prompt == {"label": "the edge cases", "attempt_id": attempt.id}
-    assert await _everything(db) == before
+    assert attempt.status == "open" and not attempt.explanation
+    assert (events, completed) == ([], [])
+    assert (await fixture.attempt()).id == attempt.id
 
 
 async def test_only_practice_and_reviews_can_suggest_a_miss(coach, db):
@@ -528,8 +530,10 @@ async def test_a_suggested_miss_needs_a_known_reason_and_open_work(coach, db):
             reason=reason,
         )
 
+    await db.update_session_focus(session_id, current_quest=None)
     result = await suggest("why")
     assert result.success is False and "No problem is open" in str(result.error)
+    await db.update_session_focus(session_id, current_quest=TWO_SUM)
     await prove(db, session_id=session_id)
     assert (await suggest("laziness")).success is False
     assert (await suggest("why")).success is True
@@ -537,3 +541,28 @@ async def test_a_suggested_miss_needs_a_known_reason_and_open_work(coach, db):
     await coach.attempt()  # the editor opens the next attempt
     result = await suggest("why")
     assert result.success is False and "already finished" in str(result.error)
+
+
+async def test_a_message_about_one_problem_is_no_proof_for_the_next(coach, db):
+    """The coach opens the next problem and records in the same turn."""
+    anagrams = "arrays_hashing_group_anagrams"
+    [_, result] = await coach.turn(
+        FULL_EXPLANATION + " Next: group anagrams please",
+        tools=[("start_quest", {"quest_id": anagrams}), explain()],
+    )
+    assert result["success"] is False and "not an answer" in result["error"]
+    assert not any(a.explanation for a in await db.get_attempts("default", anagrams))
+    [result] = await coach.turn("Sorted letters are the key", tools=[explain("why")])
+    assert result["success"], result
+
+
+async def test_the_first_message_can_open_and_explain_a_problem(
+    db, tmp_path, monkeypatch
+):
+    agent = SDKCoachAgent(db=db, solutions_dir=tmp_path / "solutions")
+    await agent.initialize()
+    [_, result] = await Coach(db, agent, monkeypatch).turn(
+        "Let's do Two Sum. " + FULL_EXPLANATION,
+        tools=[("start_quest", {"quest_id": TWO_SUM}), explain()],
+    )
+    assert result["success"], result

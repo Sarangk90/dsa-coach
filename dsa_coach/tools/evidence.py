@@ -17,7 +17,7 @@ from ..services.attempts import (
     FinishResult,
     answer_message,
     finished_today,
-    peek_attempt,
+    is_about_another_question,
     record_points,
     record_solution_shown,
     session_attempt,
@@ -147,6 +147,9 @@ async def record_explanation(
         if earlier is None:
             return ToolResult(success=False, error=_NOT_AN_ANSWER)
         turn_id, said_at = earlier.turn_id, earlier.created_at
+    elif session and is_about_another_question(session, turn_id):
+        # The coach opened this problem after the message.
+        return ToolResult(success=False, error=_NOT_AN_ANSWER)
     item = current(session) if session else None
     lesson = bool(item and item.get("activity") == "relearning")
     if lesson and item:
@@ -189,10 +192,10 @@ async def record_explanation(
 async def suggest_miss(
     db: Database, reason: MissReason, session_id: str | None = None
 ) -> ToolResult:
-    """Offer a miss to the learner. Change nothing."""
-    session = await db.get_session(session_id) if session_id else None
-    attempt = await peek_attempt(db, session) if session else None
-    if attempt is None:
+    """Offer a miss to the learner. Record no evidence and no result."""
+    # A learner who is stuck from the start has no attempt yet. The answer needs one.
+    attempt = await _attempt(db, session_id)
+    if attempt is None or attempt.status != "open":
         return ToolResult(success=False, error=_NO_PROBLEM)
     if await finished_today(db, attempt):
         return ToolResult(

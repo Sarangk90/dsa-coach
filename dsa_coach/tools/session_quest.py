@@ -10,7 +10,7 @@ from pathlib import Path
 from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
-from ..services.attempts import finish_attempt, finished_today, session_attempt
+from ..services.attempts import finish_attempt, session_attempt
 from ..services.dashboard_service import get_pattern_standings
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
@@ -231,7 +231,13 @@ async def start_quest(
         quest_id = quest["id"]
     else:
         # Use DB-native recommendation logic.
-        quest = await _recommend_next_quest(db, user_id, active_mode)
+        # With all tracks selected, home also looks in every track.
+        session = await _resolve_session(db, user_id, session_id)
+        selected = (session.metadata or {}).get("source") if session else None
+        everything = not mode and selected == "all"
+        quest = await _recommend_next_quest(
+            db, user_id, None if everything else active_mode
+        )
         if not quest:
             return ToolResult(
                 success=False,
@@ -342,8 +348,6 @@ async def complete_quest(
 
     attempt = await session_attempt(db, session)
     assert attempt is not None
-    if done := await finished_today(db, attempt):
-        attempt = done
     result = await finish_attempt(
         db, user_id, attempt.id, attempt.outcome or "progressed"
     )

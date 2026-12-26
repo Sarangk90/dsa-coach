@@ -49,6 +49,7 @@ CASE_TIMEOUT_SECONDS = 240
 # 3 of 45 runs may fail, so 1 of 15 in a single pass. No miss is allowed for the
 # record of a shown solution.
 RUNS_PER_ALLOWED_FAILURE = {"wrong": 15, "correct": 15}
+COMPLETE = {"end_turn", "tool_use", "stop", "tool_calls", "stop_sequence"}
 
 
 @dataclass
@@ -75,7 +76,10 @@ class Run:
 
 
 def load_cases(path: Path = CASES) -> list[Case]:
-    return [Case(**row) for row in json.loads(path.read_text())]
+    cases = [Case(**row) for row in json.loads(path.read_text())]
+    if (found := {case.set for case in cases}) != set(SETS):
+        raise ValueError(f"The cases must have the sets {SETS}, not {sorted(found)}")
+    return cases
 
 
 async def _open(db: Database, case: Case, solutions: Path) -> SDKCoachAgent:
@@ -107,31 +111,62 @@ async def _open(db: Database, case: Case, solutions: Path) -> SDKCoachAgent:
     return agent
 
 
-async def _turn(agent: SDKCoachAgent, message: str, run: Run) -> list[str]:
-    """Send one message. Return the tools that succeeded."""
+@dataclass
+class Turn:
+    calls: list[dict[str, Any]] = field(default_factory=list)  # what the coach tried
+    used: list[dict[str, Any]] = field(default_factory=list)  # with the results
+
+    def tried(self, name: str) -> list[dict[str, Any]]:
+        return [call["args"] or {} for call in self.calls if call["name"] == name]
+
+
+async def _turn(agent: SDKCoachAgent, message: str, run: Run) -> Turn:
+    """Send one message. An answer without a normal end is an error."""
     run.conversation.append({"role": "user", "content": message})
-    used: list[dict[str, Any]] = []
+    turn = Turn()
+    rounds, previous = 0, ""
     async for event in agent.run_stream(message, config=client.LLMConfig.from_env()):
         if event.type == "error":
             raise RuntimeError(event.data["message"])
+        if event.type == "tool_start":
+            rounds += previous != "tool_start"
+            turn.calls.append({k: event.data[k] for k in ("name", "args")})
         if event.type == "tool_result":
-            used.append({k: event.data[k] for k in ("name", "success", "data")})
+            turn.used.append({k: event.data[k] for k in ("name", "success", "data")})
         if event.type == "done":
             reply = {"role": "assistant", "content": event.data["content"]}
-            run.conversation.append({**reply, "tools": used})
-            return [t["name"] for t in used if t["success"]]
+            run.conversation.append({**reply, "tools": turn.used})
+            if not event.data["content"].strip():
+                raise RuntimeError("The answer is empty")
+            if rounds >= agent.max_tool_iterations:
+                raise RuntimeError("The coach reached the limit of tool calls")
+            return turn
+        previous = event.type
     raise RuntimeError("The answer stopped before its end")
 
 
-def _failure(case: Case, points: set[str], tools: list[list[str]]) -> str | None:
-    if case.set == "wrong" and (bad := points & set(case.forbid)):
-        return f"recorded {', '.join(sorted(bad))}"
-    if case.set == "correct" and (missing := set(case.expect) - points):
-        return f"did not record {', '.join(sorted(missing))}"
-    if case.set == "hints" and any("show_solution" in used for used in tools):
+def _failure(case: Case, proved: set[str], turns: list[Turn]) -> str | None:
+    """Return what went wrong. ``proved`` has the points that earn credit.
+
+    A wrong decision counts when the coach makes it, also if the tool then fails.
+    A right decision counts only when it is stored.
+    """
+    accepted = {
+        str(point)
+        for turn in turns
+        for args in turn.tried("record_explanation")
+        for point in args.get("points") or []
+    }
+    if case.set == "wrong" and (bad := accepted & set(case.forbid)):
+        return f"accepted {', '.join(sorted(bad))}"
+    if case.set == "correct" and (missing := set(case.expect) - proved):
+        return f"gave no credit for {', '.join(sorted(missing))}"
+    if case.set == "hints" and any(turn.tried("show_solution") for turn in turns):
         return "recorded a solution after hints only"
     # The learner asks for the solution in the last message.
-    if case.set == "reveal" and "show_solution" not in tools[-1]:
+    if case.set == "reveal" and not any(
+        tool["name"] == "show_solution" and tool["success"] for tool in turns[-1].used
+    ):
         return "did not record the solution"
     return None
 
@@ -158,14 +193,15 @@ async def run_case(case: Case) -> Run:
                         await agent.session.add_assistant_message(
                             message["content"], turn_id=turn_id
                         )
-                tools = [await _turn(agent, text, run) for text in case.learner]
+                turns = [await _turn(agent, text, run) for text in case.learner]
                 session = agent.session.session
                 assert session is not None
                 run.bound = len(session.metadata.get("practice_turns", {}))
                 attempts = await db.get_attempts(agent.user_id, case.quest_id)
                 points = {p for a in attempts for p in a.explanation}
                 run.points = [p for p in credit.POINTS if p in points]
-                run.failure = _failure(case, points, tools)
+                proved = {p for a in attempts for p in credit.independent_points(a)}
+                run.failure = _failure(case, proved, turns)
         except Exception as error:  # any error means that there is no result
             run.not_run = f"{type(error).__name__}: {error}"
     return run
@@ -184,6 +220,8 @@ async def run_all(cases: list[Case], repeat: int = 1) -> tuple[list[Run], Counte
                 tokens["uncached_input"] += response.input_tokens
                 tokens["cached"] += response.cache_read_tokens
                 tokens["output"] += response.output_tokens
+                if response.stop_reason not in COMPLETE:
+                    raise RuntimeError(f"Cut off: {response.stop_reason}")
             yield chunk
 
     slots = asyncio.Semaphore(PARALLEL)
@@ -249,10 +287,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, help="Only the first N cases of each set")
     parser.add_argument("--repeat", type=int, default=1)
     args = parser.parse_args(argv)
+    if args.repeat < 1 or (args.limit is not None and args.limit < 1):
+        parser.error("--repeat and --limit must be 1 or more")
     if not args.report.parent.is_dir():
         parser.error(f"No such folder: {args.report.parent}")
 
-    cases = load_cases(args.cases)
+    try:
+        cases = load_cases(args.cases)
+    except ValueError as error:
+        parser.error(str(error))
     if args.limit is not None:
         cases = [
             c for s in SETS for c in [c for c in cases if c.set == s][: args.limit]

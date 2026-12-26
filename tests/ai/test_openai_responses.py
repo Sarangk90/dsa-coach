@@ -293,3 +293,58 @@ async def test_stream_ai_response_auto_routes_custom_base_url_to_chat_completion
     assert chunks_proxy[-1].response is not None
     assert chunks_proxy[-1].response.content == "from-chat"
     assert called == ["responses", "chat_completions"]
+
+
+@pytest.mark.parametrize("with_call", [False, True])
+async def test_a_cut_off_answer_says_so(monkeypatch, with_call):
+    """The model can use the whole limit for its reasoning and say nothing."""
+    call = SimpleNamespace(
+        type="response.output_item.done",
+        item=SimpleNamespace(
+            type="function_call", call_id="c", name="get_hint", arguments="{}"
+        ),
+    )
+    end = SimpleNamespace(
+        type="response.incomplete",
+        response=SimpleNamespace(
+            incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+            usage=SimpleNamespace(
+                input_tokens=10, output_tokens=4096, input_tokens_details=None
+            ),
+        ),
+    )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            self.responses = SimpleNamespace(create=self.create)
+
+        async def create(self, **kwargs):
+            async def events():
+                for event in [call, end] if with_call else [end]:
+                    yield event
+
+            return events()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(client, "OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setattr(client, "openai", SimpleNamespace(AsyncOpenAI=FakeOpenAI))
+    chunks = [
+        c
+        async for c in client.stream_ai_response_with_tools(
+            messages=[{"role": "user", "content": "Hi"}],
+            system_prompt="Coach",
+            tools=[],
+            config=client.LLMConfig(
+                provider="openai", model="m", openai_api_mode="responses"
+            ),
+        )
+    ]
+    response = chunks[-1].response
+    assert response.stop_reason == "max_output_tokens"
+    assert (response.output_tokens, response.has_tool_calls) == (4096, with_call)

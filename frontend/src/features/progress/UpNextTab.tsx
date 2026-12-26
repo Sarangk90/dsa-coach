@@ -77,7 +77,7 @@ export function UpNextTab({
     : plan?.mode === "rusty_pattern" && plan.pattern_name
       ? `Pattern Refresh · ${plan.pattern_name}`
       : plan?.mode === "yesterday"
-        ? `Recent Consolidation (${plan.time_phrase || "yesterday"})`
+        ? "Recent Consolidation" + (plan.time_phrase === "yesterday" ? " (yesterday)" : "")
         : "Today's Focus";
 
   const focusSubtext = dashboard.warmup_closed

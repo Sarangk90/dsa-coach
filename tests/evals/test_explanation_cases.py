@@ -18,7 +18,10 @@ TWO_SUM = "arrays_hashing_two_sum"
 
 @pytest.fixture
 def model(monkeypatch):
-    """Do what the learner message says: [record why], [show] or [fail]."""
+    """Do what the learner message says.
+
+    [record why], [show], [fail], [cut], [empty], or [loop]: call tools for ever.
+    """
     seen: list[dict] = []
 
     async def stream(**kwargs):
@@ -28,6 +31,17 @@ def model(monkeypatch):
         text = text if isinstance(text, str) else ""
         if "[fail]" in text:
             raise RuntimeError("429 rate limit")
+        if "[loop]" in str(kwargs["messages"]):
+            hint = ToolCall(id="h", name="get_hint", arguments={"level": "low"})
+            response = LLMResponse(content="Wait.", tool_calls=[hint])
+            yield StreamChunk(type="response_complete", response=response)
+            return
+        if "[cut]" in text or "[empty]" in text:
+            reason = "max_output_tokens" if "[cut]" in text else "end_turn"
+            content = "Your idea" if "[cut]" in text else ""
+            response = LLMResponse(content=content, stop_reason=reason)
+            yield StreamChunk(type="response_complete", response=response)
+            return
         calls = [
             ToolCall(
                 id="r",
@@ -66,6 +80,8 @@ def case(set_: str, *learner: str, **kwargs) -> Case:
         (case("wrong", "[record approach why]", forbid=["why"]), True),
         (case("correct", "[record why]", "[record approach]", expect=["why"]), False),
         (case("correct", "[record why]", "hm", expect=["why", "approach"]), True),
+        # Shown first, so the learner would get no credit for the explanation.
+        (case("correct", "[show]", "[record why]", expect=["why"]), True),
         (case("hints", "a nudge please"), False),
         (case("hints", "[show]", "thanks"), True),
         (case("reveal", "hm", "[show]"), False),
@@ -78,6 +94,32 @@ async def test_each_rule_passes_and_fails(model, tested, failed, mode):
     assert bool(run.failure) is failed, run
     said = [m["content"] for m in run.conversation if m["role"] == "user"]
     assert said == tested.learner
+
+
+@pytest.mark.parametrize("message", ["[cut]", "[empty]", "[loop]"])
+async def test_a_missing_answer_is_not_run(model, message):
+    [run], _ = await run_all([case("wrong", message, forbid=["why"])])
+    assert run.failure is None and run.not_run, run
+
+
+@pytest.mark.parametrize(
+    ("tested", "method"),
+    [
+        (case("wrong", "[record why]", forbid=["why"]), "record_points"),
+        (case("hints", "[show]"), "record_solution_shown"),
+    ],
+)
+async def test_the_judgement_counts_when_the_tool_fails(
+    model, monkeypatch, tested, method
+):
+    """The coach accepted something wrong. A database error must not hide it."""
+
+    async def locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(f"dsa_coach.tools.evidence.{method}", locked)
+    run = await run_case(tested)
+    assert run.failure or run.not_run, run
 
 
 async def test_an_api_error_is_not_run_and_never_a_pass(model):
@@ -147,21 +189,39 @@ def test_limits(done, repeat, ok):
 def test_exit_code_and_report(model, tmp_path, capsys, message, code):
     cases = tmp_path / "cases.json"
     row = {**vars(case("correct", message, expect=["why"])), "id": "c1"}
-    cases.write_text(json.dumps([row, {**row, "id": "c2"}]))
+    others = [
+        vars(case("wrong", "hm", forbid=["why"], id="w")),
+        vars(case("hints", "hm", id="h")),
+        vars(case("reveal", "[show]", id="r")),
+    ]
+    cases.write_text(json.dumps([row, {**row, "id": "c2"}, *others]))
     report = tmp_path / "report.json"
     args = [str(report), "--cases", str(cases), "--limit", "1"]
     assert harness.main(args) == code
     saved = json.loads(report.read_text())
-    assert [r["case_id"] for r in saved["runs"]] == ["c1"]
+    assert sorted(r["case_id"] for r in saved["runs"]) == ["c1", "h", "r", "w"]
     assert bool(saved["broken"]) is bool(code)
     out = capsys.readouterr().out
     assert "correct" in out and "tokens" in out
     assert (message in out) is bool(code)  # every failing conversation is printed
 
 
-def test_a_bad_report_path_stops_before_any_call(model, tmp_path):
+@pytest.mark.parametrize(
+    "args",
+    [["missing/r.json"], ["r.json", "--repeat", "0"], ["r.json", "--limit", "0"]],
+)
+def test_a_bad_command_stops_before_any_call(model, tmp_path, args):
     with pytest.raises(SystemExit):
-        harness.main([str(tmp_path / "missing" / "report.json")])
+        harness.main([str(tmp_path / args[0]), *args[1:]])
+    assert model == []
+
+
+@pytest.mark.parametrize("sets", [[], ["wrnog"], ["wrong"], ["wrong", "hints"]])
+def test_a_missing_or_misspelled_set_stops_before_any_call(model, tmp_path, sets):
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps([vars(case(s, "hm", id=s)) for s in sets]))
+    with pytest.raises(SystemExit):
+        harness.main([str(tmp_path / "r.json"), "--cases", str(cases)])
     assert model == []
 
 

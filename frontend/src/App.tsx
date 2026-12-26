@@ -393,6 +393,7 @@ export function App() {
       const turnId = crypto.randomUUID();
       turnSeqRef.current += 1;
       setResult(null);
+      setMissSuggested(null);
       setRecovered("");
 
       const optimisticUser: ChatMessage = {
@@ -856,12 +857,19 @@ export function App() {
     title: string,
     blind = false
   ) => {
-    const sess = await startFreshSession({
-      mode: blind ? "reviewing" : "practicing",
-      pattern_id: patternId,
-      quest_id: questId,
-      blind_mode: blind,
-    });
+    let sess: SessionDetail;
+    try {
+      sess = await startFreshSession({
+        mode: blind ? "reviewing" : "practicing",
+        pattern_id: patternId,
+        quest_id: questId,
+        blind_mode: blind,
+      });
+    } catch (err) {
+      notify((err as Error).message, "error");
+      setBriefingVersion((n) => n + 1); // show the opening screen again
+      return;
+    }
     setView("coach");
     if (!blind) {
       // Practice starts without a model call. The learner writes first.
@@ -1155,6 +1163,7 @@ export function App() {
             onShowSolution={handleShowSolution}
             onNotify={notify}
             onRunPassed={() => {
+              setMissSuggested(null);
               if (activeSession?.metadata.review_queue)
                 setActiveSession((prev) =>
                   prev?.id === activeSession.id
