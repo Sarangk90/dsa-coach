@@ -309,3 +309,22 @@ async def test_a_claim_does_not_hide_the_last_miss(db):
     await record_self_report(db, USER, TWO_SUM, now=datetime.now() - timedelta(days=4))
     due = (await get_dashboard_summary(db))["review_batch"]["today"]
     assert [d["last_failed"] for d in due if d["quest_id"] == TWO_SUM] == [True]
+
+
+@pytest.mark.parametrize("track", ["fast_track", "neetcode_150"])
+@pytest.mark.parametrize("solves", [0, 1, 5, 20])
+async def test_home_and_coach_suggest_the_same_problem(db, track, solves):
+    for _ in range(solves):
+        quest = await _recommend_next_quest(db, USER, track)
+        assert quest is not None
+        await solved_before(db, quest["id"], at=datetime.now())
+    home = (await get_dashboard_summary(db, source=track))["next_up"]
+    quest = await _recommend_next_quest(db, USER, track)
+    assert quest is not None and home["kind"] == "practice"
+    assert home["quest_id"] == quest["id"]
+
+
+async def test_the_reason_for_a_review_names_no_days(db):
+    await solved_before(db, TWO_SUM, at=datetime.now() - timedelta(days=40))
+    home = (await get_dashboard_summary(db))["next_up"]
+    assert (home["kind"], home["reason"]) == ("review", "Due for review")

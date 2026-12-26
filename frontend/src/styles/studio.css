@@ -335,6 +335,7 @@
   .studio-trace > div:first-child { flex-wrap: wrap; }
 }
 
+.first-idea { font-size: 1.05rem; color: var(--text-secondary); }
 .result-card { position: relative; padding-right: 3rem; }
 .result-card ul { margin-top: .6rem; }
 .result-card li {

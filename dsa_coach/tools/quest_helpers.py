@@ -8,8 +8,6 @@ backward compatibility.
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,9 +33,6 @@ from ..curriculum import (
     get_all_quests_for_pattern as _get_all_quests_for_pattern,
 )
 from ..curriculum import (
-    get_curriculum as _get_curriculum,
-)
-from ..curriculum import (
     get_pattern_concepts as _get_pattern_concepts,
 )
 from ..curriculum import (
@@ -55,7 +50,7 @@ from ..curriculum import (
 from ..curriculum import (
     resolve_canonical_quest_id as _resolve_canonical_quest_id,
 )
-from ..services.dashboard_service import get_pattern_standings
+from ..services.dashboard_service import next_new_problem
 
 if TYPE_CHECKING:
     from ..storage.db import Database
@@ -69,11 +64,9 @@ __all__ = [
     "_find_similar_quests",
     "_get_active_mode",
     "_get_all_quests_for_pattern",
-    "_get_curriculum",
     "_get_pattern_concepts",
     "_get_pattern_from_curriculum",
     "_get_solutions_dir",
-    "_is_pattern_unlocked",
     "_iter_problems",
     "_mode_search_order",
     "_normalize_pattern_id",
@@ -137,72 +130,14 @@ async def _set_active_mode(
     return True
 
 
-def _is_pattern_unlocked(
-    pattern: dict,
-    solved: Mapping[str, int],
-) -> bool:
-    """True if each prerequisite has 2 solved problems, or all if it has fewer."""
-    prerequisites = pattern.get("prerequisites", [])
-    if not prerequisites:
-        return True
-
-    for prereq_id in prerequisites:
-        # A theory-only prerequisite has no problems, so it needs none.
-        if solved.get(prereq_id, 0) < min(
-            2, _count_total_quests_for_pattern(prereq_id)
-        ):
-            return False
-
-    return True
-
-
 async def _recommend_next_quest(
     db: Database,
     user_id: str,
     mode: str = "fast_track",
 ) -> dict | None:
-    """Recommend the next quest using DB-native state."""
-    completed = await db.get_completed_quests(user_id)
-    completed_ids = {c.quest_id for c in completed}
-
-    # Priority 1: due review patterns first.
-    due_reviews = await db.get_due_reviews(user_id)
-    for review in due_reviews:
-        for candidate in _get_all_quests_for_pattern(review.pattern_id, mode):
-            candidate_id = candidate.get("id")
-            if candidate_id and candidate_id not in completed_ids:
-                quest = _find_quest(candidate_id, mode)
-                if quest:
-                    return quest
-
-    # Priority 2: weakest unlocked pattern (favor continuing in-progress patterns).
-    standings = await get_pattern_standings(db, user_id, mode)
-    solved = Counter(c.pattern_id for c in completed if c.success)
-
-    ranked_patterns = []
-    for pattern in _get_curriculum(mode):
-        pattern_id = pattern.get("pattern_id")
-        if not pattern_id:
-            continue
-        if not _is_pattern_unlocked(pattern, solved):
-            continue
-        standing = standings.get(pattern_id)
-        has_started = standing is not None and standing.solved > 0
-        progress_value = standing.score if standing is not None else 0
-        sequence_order = pattern.get("sequence_order", 999)
-        ranked_patterns.append(
-            (0 if has_started else 1, progress_value, sequence_order, pattern_id)
-        )
-
-    for _, _, _, pattern_id in sorted(ranked_patterns):
-        for candidate in _get_all_quests_for_pattern(pattern_id, mode):
-            candidate_id = candidate.get("id")
-            if candidate_id and candidate_id not in completed_ids:
-                quest = _find_quest(candidate_id, mode)
-                if quest:
-                    return quest
-
-    return None
+    """Recommend the same new problem as the home page."""
+    found = next_new_problem(await db.get_completed_quests(user_id), mode)
+    return _find_quest(found["problem_id"], mode) if found else None
 
 
 def _get_solutions_dir() -> Path:

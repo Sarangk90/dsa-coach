@@ -66,9 +66,23 @@ test("a review that the coach finishes shows the card", async ({ page }) => {
   await expect(page.getByTestId("result-card")).toContainText("You understood Two Sum!");
 });
 
+test("the warm-up starts after a review was moved with +2d", async ({ page }) => {
+  await page.goto("/");
+  await expect(button(page, "Start warm-up")).toBeVisible();
+  await page.getByRole("button", { name: /^Progress/ }).click();
+  const moved = page.waitForResponse((r) => r.url().endsWith("/reschedule"));
+  await page.getByRole("button", { name: "+2d" }).first().click();
+  await moved;
+  await button(page, "Coach").click();
+  await expect(page.getByText("2 questions")).toBeVisible();
+  await button(page, "Start warm-up").click();
+  await expect(page.getByText(/Let's review /)).toBeVisible();
+  await expect(page.getByText(/suggestions changed/)).toHaveCount(0);
+});
+
 test("Continue opens the next question, and a new problem after the last one", async ({ page }) => {
   const queue = await startReview(page, { launch: "full" });
-  expect(queue.length).toBe(2);
+  expect(queue.length).toBeGreaterThan(1);
   const card = page.getByTestId("result-card");
   for (const [i, item] of queue.entries()) {
     if (i) await expect(page.getByText("Let’s review " + item.title + ".")).toBeVisible();

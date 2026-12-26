@@ -70,7 +70,6 @@ export interface DashboardSummary {
       rusty: number;
     };
     streak_days: number;
-    days_since_last_practice?: number | null;
     total_solved: number;
     earlier_solves: number;
     coded_count: number;

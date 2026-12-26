@@ -115,7 +115,7 @@ def test_working_pro_return_guidance_and_time_budget_lines():
 
     gap_line = _compute_return_guidance(today - timedelta(days=5), today=today)
     assert gap_line is not None
-    assert "5 days" in gap_line
+    assert not any(char.isdigit() for char in gap_line)
     assert "guilt" in gap_line.lower() or "welcome" in gap_line.lower()
 
     sprint_line = _compute_time_budget_line(15)

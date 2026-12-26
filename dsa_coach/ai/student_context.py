@@ -363,8 +363,9 @@ def _compute_return_guidance(
     if gap_days < 3:
         return None
     return (
-        f"RETURN CALIBRATION: Returning after {gap_days} days away — welcome them back "
-        "warmly with ZERO guilt about overdue reviews; start with one fast confidence-building win."
+        "RETURN CALIBRATION: Back after a break — welcome them back warmly with ZERO "
+        "guilt about overdue reviews; never mention how long they were away; start "
+        "with one fast confidence-building win."
     )
 
 

@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
-from dsa_coach.curriculum import get_curriculum_data, load_all_problems
+from dsa_coach.curriculum import get_curriculum, get_curriculum_data, load_all_problems
 from dsa_coach.domain.credit import TO_DO, ProblemState
 from dsa_coach.domain.mastery import compute_pattern_mastery
 from dsa_coach.domain.memory_decay import (
@@ -28,6 +28,7 @@ from dsa_coach.domain.readiness import (
     compute_decay_readiness,
     review_due_date,
 )
+from dsa_coach.domain.recommender import next_problem
 from dsa_coach.services.mastery_service import get_problem_states, is_mastered
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import (
@@ -327,6 +328,20 @@ def _build_smart_review_plan(
     }
 
 
+def next_new_problem(
+    completions: list[QuestCompletion], source: str | None
+) -> dict[str, Any] | None:
+    """Suggest the next new problem. The home page and the coach both use this."""
+    tracks = [source] if source else ["fast_track", "neetcode_150"]
+    return next_problem(
+        load_all_problems(),
+        [pattern for track in tracks for pattern in get_curriculum(track)],
+        solved={c.quest_id for c in completions if c.success},
+        tried={c.quest_id for c in completions if not c.success},
+        source=source,
+    )
+
+
 async def get_dashboard_summary(
     db: Database,
     user_id: str = "default",
@@ -424,11 +439,6 @@ async def get_dashboard_summary(
         if tracked_reviews
         else None
     )
-    last_active_date = max((e.event_date.date() for e in events), default=None)
-    days_since_last_practice = (
-        (today - last_active_date).days if last_active_date is not None else None
-    )
-
     # Build adaptive smart review plan (blocked by pattern when rusty, interleaved when solid).
     smart_review_plan = _build_smart_review_plan(
         problems=problems,
@@ -450,7 +460,6 @@ async def get_dashboard_summary(
         )
     smart_review_plan["items"] = today_batch
     overflow = [r for r in due_items if r not in today_batch]
-    # Recommend next problem: first due review, else first unsolved Slice 1 problem.
     next_up: dict[str, Any] | None = None
     if today_batch:
         first = today_batch[0]
@@ -460,33 +469,23 @@ async def get_dashboard_summary(
             "title": first["title"],
             "pattern_id": first["pattern_id"],
             "pattern_name": first["pattern_name"],
-            "reason": (
-                f"Overdue by {first['days_overdue']}d"
-                if first["days_overdue"] > 0
-                else "Due for cold recall today"
-            ),
+            "reason": "Due for review",
             "blind_recommended": True,
         }
-    else:
-        unsolved = [p for p in problems if p["problem_id"] not in completions]
-        unsolved.sort(
-            key=lambda p: (p["slice"] if p["slice"] > 0 else 9, p["problem_name"])
-        )
-        if unsolved:
-            nxt = unsolved[0]
-            next_up = {
-                "kind": "practice",
-                "quest_id": nxt["problem_id"],
-                "title": nxt["problem_name"],
-                "pattern_id": nxt["pattern_id"],
-                "pattern_name": nxt["pattern_name"],
-                "reason": (
-                    f"Slice {nxt['slice']} core problem"
-                    if nxt["slice"]
-                    else "Next problem in curriculum"
-                ),
-                "blind_recommended": False,
-            }
+    elif found := next_new_problem(completions_list, norm_source):
+        next_up = {
+            "kind": "practice",
+            "quest_id": found["problem_id"],
+            "title": found["problem_name"],
+            "pattern_id": found["pattern_id"],
+            "pattern_name": found["pattern_name"],
+            "reason": (
+                f"Slice {found['slice']} core problem"
+                if found["slice"]
+                else "Next problem in curriculum"
+            ),
+            "blind_recommended": False,
+        }
 
     ai_ok, ai_msg = check_ai_available()
     return {
@@ -510,7 +509,6 @@ async def get_dashboard_summary(
                 "rusty": rusty_count,
             },
             "streak_days": _compute_streak_days(events, today),
-            "days_since_last_practice": days_since_last_practice,
             "total_solved": await db.get_total_quests_completed(user_id),
             "earlier_solves": sum(1 for s in states.values() if s.earlier_solve),
             "coded_count": coded_count,

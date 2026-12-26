@@ -203,7 +203,6 @@ export function UpNextTab({
             ? "No tracked attempts"
             : dashboard.stats.cold_recall_rate + "%"}
         </p>
-        <p>Days since practice · {dashboard.stats.days_since_last_practice ?? "—"}</p>
         <p>Interview · {dashboard.profile.interview_date || "Not set"}</p>
       </details>
       {dashboard.warmup_closed && dashboard.extra_review && (

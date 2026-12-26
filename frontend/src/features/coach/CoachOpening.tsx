@@ -12,6 +12,7 @@ interface OpeningProps {
   onStartReview: (single: boolean) => void;
   onStartDrill: () => void;
   onStartMock: () => void;
+  onStartPractice: (next: { quest_id: string; pattern_id: string; title: string }) => void;
   onSend: (text: string) => void;
 }
 
@@ -25,6 +26,7 @@ export function CoachOpening({
   onStartReview,
   onStartDrill,
   onStartMock,
+  onStartPractice,
   onSend,
 }: OpeningProps) {
   if (!briefing) {
@@ -125,7 +127,7 @@ export function CoachOpening({
             <div className="studio-choices">
               <button
                 className="studio-primary"
-                onClick={next ? () => onSend("Guide me through " + next.title + ".") : onStartDrill}
+                onClick={next ? () => onStartPractice(next) : onStartDrill}
               >
                 {next ? "Start practice" : "3-min Pattern Drill"}{" "}
                 <ArrowRight size={16} aria-hidden />

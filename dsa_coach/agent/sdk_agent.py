@@ -1255,7 +1255,6 @@ class SDKCoachAgent:
             "mode": "fresh_ahead",
             "items": [],
         }
-        days_away = dash_summary.get("stats", {}).get("days_since_last_practice")
         plan_items: list[dict[str, Any]] = list(review_plan.get("items") or [])
         plan_titles = [str(it["title"]) for it in plan_items if it.get("title")]
 
@@ -1295,14 +1294,9 @@ class SDKCoachAgent:
                 f"starting with **{plan_titles[0]}**, or jump into something else?"
             )
         elif plan_mode == "rusty_pattern" and plan_titles:
-            gap_note = (
-                f"It's been {days_away} days, so a few patterns have gone rusty — completely normal, "
-                "relearning clicks back fast."
-                if isinstance(days_away, int) and days_away >= 7
-                else "A few patterns have gone rusty — totally normal, relearning clicks back fast."
-            )
             opening_message = (
-                f"Welcome back! {gap_note} To reload one mental model cleanly without jumping around, "
+                "Welcome back! A few patterns have gone rusty — totally normal, "
+                "relearning clicks back fast. To reload one mental model cleanly without jumping around, "
                 f"here are {len(plan_titles)} related warm-ups: {self._format_title_list(plan_titles)}. "
                 f"Ready to start with **{plan_titles[0]}**, or want to pick another direction?"
             )

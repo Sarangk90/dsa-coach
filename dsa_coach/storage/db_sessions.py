@@ -96,8 +96,17 @@ class SessionMixin:
         exclude_session_id: str | None = None,
         include_empty: bool = False,
     ) -> list[dict]:
-        """List recent sessions with preview info for /resume picker and browser drawer."""
-        having_clause = "" if include_empty else "HAVING COUNT(m.id) > 0"
+        """List recent sessions with preview info for /resume picker and browser drawer.
+
+        A session is empty if it has no message and no practice work.
+        """
+        having_clause = (
+            ""
+            if include_empty
+            else "HAVING COUNT(m.id) > 0 OR EXISTS (SELECT 1 FROM attempts a "
+            "WHERE a.session_id = s.id AND a.kind = 'practice' "
+            "AND (a.draft_code IS NOT NULL OR a.explanation != '{}'))"
+        )
         query = f"""
             SELECT
                 s.id,

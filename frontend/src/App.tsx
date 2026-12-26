@@ -131,10 +131,13 @@ export function App() {
   const [pendingLaunch, setPendingLaunch] = useState<{
     title: string;
     description: string;
+    silent?: boolean;
     confirmLabel?: string;
     action: () => void;
   } | null>(null);
 
+  // A moved review changes today's suggestions, so the briefing must load again.
+  const [briefingVersion, setBriefingVersion] = useState(0);
   const [toast, setToast] = useState<{
     message: string;
     tone: "info" | "success" | "error";
@@ -329,7 +332,7 @@ export function App() {
       window.removeEventListener("focus", refresh);
       clearInterval(interval);
     };
-  }, [source, activeSession?.id, messages.length, activeSession?.mode]);
+  }, [source, activeSession?.id, messages.length, activeSession?.mode, briefingVersion]);
   const dashboardQuery = useQuery({
     queryKey: ["dashboard", source],
     queryFn: () => api.getDashboard(source),
@@ -861,14 +864,15 @@ export function App() {
     });
     setView("coach");
     if (!blind) {
+      // Practice starts without a model call. The learner writes first.
       openDrawer();
       setDrawerTab("code");
+      return;
     }
-    await sendMessage(
-      blind ? `Let's do a blind review on ${title}.` : `Let's practice ${title}.`,
-      sess,
-      { isKickoff: true, includeOpening: false }
-    );
+    await sendMessage(`Let's do a blind review on ${title}.`, sess, {
+      isKickoff: true,
+      includeOpening: false,
+    });
   };
 
   const handleLearnPattern = async (patternId: string, patternName: string) => {
@@ -902,6 +906,7 @@ export function App() {
         blind ? " (Blind Mode, blank recall slate)" : " with the Python Code Workbench"
       }.`,
       confirmLabel: "Start Session",
+      silent: !blind,
       action: () => void handleStartQuest(questId, patternId, title, blind),
     });
   };
@@ -1088,6 +1093,9 @@ export function App() {
             onStopStreaming={handleStopStreaming}
             onStartSuggestedReview={(single) => void handleStartSuggestedReview(single)}
             onStartMock={() => void handleStartMock()}
+            onStartPractice={(next) =>
+              void handleStartQuest(next.quest_id, next.pattern_id, next.title)
+            }
             onPracticeFromDrill={(qid, pid, title) => confirmStartQuest(qid, pid, title, true)}
             onDrillRecorded={invalidateProgress}
             onFinishSession={() => void handleFinishSession()}
@@ -1192,6 +1200,7 @@ export function App() {
                 days_from_now: days,
               });
               invalidateProgress();
+              setBriefingVersion((n) => n + 1);
               notify(`Rescheduled to ${r.next_review_date}`, "info");
             }}
             onAddTakeaway={async (pid, takeaway, pitfall) => {
@@ -1226,7 +1235,11 @@ export function App() {
         open={pendingLaunch !== null}
         title={pendingLaunch?.title || "Start new Coach session?"}
         description={pendingLaunch?.description || ""}
-        detail="Creates a new Coach thread and invokes the AI Coach."
+        detail={
+          pendingLaunch?.silent
+            ? "Creates a new Coach thread. The coach answers when you write."
+            : "Creates a new Coach thread and invokes the AI Coach."
+        }
         confirmLabel={pendingLaunch?.confirmLabel || "Start Session"}
         onCancel={() => setPendingLaunch(null)}
         onConfirm={() => {

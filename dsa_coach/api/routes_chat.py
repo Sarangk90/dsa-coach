@@ -162,6 +162,17 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
+async def _store_track(st: AppState, session: Session, source: str) -> None:
+    """Give the coach the track that the learner selected on the screen."""
+    track = {
+        "source": source,
+        # The coach has no "all" track. Fast Track comes first in both.
+        "active_curriculum_mode": "fast_track" if source == "all" else source,
+    }
+    session.metadata |= track
+    await st.db.update_session_metadata(session.id, track)
+
+
 async def _load_agent_for_session(st: AppState, session_id: str) -> SDKCoachAgent:
     agent = SDKCoachAgent(
         db=st.db,
@@ -227,6 +238,7 @@ async def create_session_endpoint(
     )
     session = agent.session.session
     assert session is not None
+    await _store_track(st, session, payload.source)
     return _serialize_session(session)
 
 
@@ -460,6 +472,14 @@ async def stream_chat_turn(
                 )
                 return
             item = current(s)
+            # Compare with the last selection, not with the coach's track: a track
+            # that the learner asked the coach for stays until the selector moves.
+            if (
+                not item
+                and "source" in payload.model_fields_set
+                and payload.source != s.metadata.get("source")
+            ):
+                await _store_track(st, s, payload.source)
             tracked = bool(item and not s.metadata.get("mock_started_at"))
             if payload.attempt_key and (not item or item["key"] != payload.attempt_key):
                 yield _format_sse(

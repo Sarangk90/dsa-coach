@@ -285,9 +285,13 @@ async def _mock_stream_ai_response_with_tools(
 
 
 async def _seed_due_reviews(db_path: Path) -> None:
-    """Add two problems that were solved last week and are due today."""
+    """Add three problems that were solved last week and are due today."""
     async with Database(db_path) as db:
-        for quest in ("product_of_array_except_self", "top_k_frequent_elements"):
+        for quest in (
+            "product_of_array_except_self",
+            "top_k_frequent_elements",
+            "subarray_sum_equals_k",
+        ):
             await db.upsert_quest_completion(
                 QuestCompletion(
                     id=f"default_arrays_hashing_{quest}",

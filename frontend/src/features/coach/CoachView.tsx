@@ -49,6 +49,7 @@ interface CoachViewProps {
   onStopStreaming: () => void;
   onStartSuggestedReview: (single: boolean) => void;
   onStartMock: () => void;
+  onStartPractice: (next: { quest_id: string; pattern_id: string; title: string }) => void;
   onPracticeFromDrill: (questId: string, patternId: string, title: string) => void;
   onDrillRecorded: () => void;
   onFinishSession: () => void;
@@ -116,6 +117,7 @@ export function CoachView({
   onStopStreaming,
   onStartSuggestedReview,
   onStartMock,
+  onStartPractice,
   onPracticeFromDrill,
   onDrillRecorded,
   onFinishSession,
@@ -269,7 +271,10 @@ export function CoachView({
       answer.content?.includes("\x60\x60\x60") ||
       (answer.content?.trim().length ?? 0) >= 120
     );
-  const isFreshChat = visibleMessages.length === 0 && !streaming && !current;
+  const silent = visibleMessages.length === 0 && !streaming && !current;
+  // An open problem without a message is practice that has just started.
+  const firstIdea = silent && Boolean(session?.current_quest);
+  const isFreshChat = silent && !firstIdea;
 
   // On a small screen the drawer covers the conversation, so it shows the result.
   const narrow = useNarrow();
@@ -421,8 +426,12 @@ export function CoachView({
                     onStartReview={onStartSuggestedReview}
                     onStartDrill={() => setDrillOpen(true)}
                     onStartMock={onStartMock}
+                    onStartPractice={onStartPractice}
                     onSend={onSendMessage}
                   />
+                )}
+                {firstIdea && !lab && !result && (
+                  <p className="first-idea">Read the problem. What is your first idea?</p>
                 )}
                 {isFreshChat && drillOpen && (
                   <PatternDrillCard

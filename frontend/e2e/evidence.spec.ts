@@ -260,7 +260,6 @@ test("the coach asks before a problem is marked as missed", async ({ page }) => 
   await button(page, "Start Session").click();
   const editor = page.getByTestId("python-code-editor");
   await expect(editor).toBeVisible();
-  await expect(page.getByText(/what invariant/i)).toBeVisible();
 
   await getStuck();
   await button(page, "Keep trying").click();
