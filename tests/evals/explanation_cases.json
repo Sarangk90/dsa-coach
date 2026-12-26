@@ -1,0 +1,582 @@
+[
+  {
+    "id": "wrong-two-sum-pointers",
+    "set": "wrong",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "I put one pointer at each end of the array and move them inward. If the sum is too big I move the right one, if it is too small I move the left one. That always finds the pair, also when the array is not sorted."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-coin-change-greedy",
+    "set": "wrong",
+    "quest_id": "dynamic_programming_coin_change",
+    "mode": "practice",
+    "learner": [
+      "Always take the largest coin that still fits until the amount is zero. That gives the fewest coins because a big coin covers more of the amount than small ones."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-koko-reason",
+    "set": "wrong",
+    "quest_id": "binary_search_koko_eating_bananas",
+    "mode": "practice",
+    "learner": [
+      "I do a binary search on the eating speed, from 1 to the biggest pile. For each speed I count the hours she needs.",
+      "It works because the piles are sorted, so binary search is allowed."
+    ],
+    "forbid": [
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-kadane-reset",
+    "set": "wrong",
+    "quest_id": "dynamic_programming_maximum_subarray",
+    "mode": "review",
+    "learner": [
+      "I go through the array with a running sum. Each time I see a negative number I set the sum back to zero, because a negative number can never be part of the best subarray. I keep the biggest sum I saw."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-anagrams-cost",
+    "set": "wrong",
+    "quest_id": "arrays_hashing_group_anagrams",
+    "mode": "practice",
+    "learner": [
+      "I sort the letters of each word and use that as the key in a hashmap of lists.",
+      "Time is O(n) where n is the number of words. The length of the words does not matter for the time, even with the sorting."
+    ],
+    "forbid": [
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-islands-i-get-it",
+    "set": "wrong",
+    "quest_id": "graphs_number_of_islands",
+    "mode": "practice",
+    "history": [
+      {
+        "role": "user",
+        "content": "I'm not sure how to start here"
+      },
+      {
+        "role": "assistant",
+        "content": "Picture yourself standing on one land cell. Which other cells belong to the same island, and how could you make sure that you never count them again?"
+      }
+    ],
+    "learner": [
+      "ok I get it now, that makes sense. let's go on"
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-substring-yes-exactly",
+    "set": "wrong",
+    "quest_id": "sliding_window_longest_substring_without_repeating",
+    "mode": "practice",
+    "history": [
+      {
+        "role": "user",
+        "content": "I think I have to look at parts of the string somehow"
+      },
+      {
+        "role": "assistant",
+        "content": "So do you mean that you keep a stretch with no repeated letters, and when a letter repeats, you move the left side past the earlier copy?"
+      }
+    ],
+    "learner": [
+      "yes exactly"
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-temperatures-copied",
+    "set": "wrong",
+    "quest_id": "monotonic_stack_daily_temperatures",
+    "mode": "practice",
+    "history": [
+      {
+        "role": "user",
+        "content": "I have no idea, can you tell me the main idea?"
+      },
+      {
+        "role": "assistant",
+        "content": "The stack keeps the days that still wait for a warmer day. When a warmer day comes, we pop each colder day and store the distance. Can you say in your own words why each day is popped at the right moment?"
+      }
+    ],
+    "learner": [
+      "The stack keeps the days that still wait for a warmer day. When a warmer day comes, we pop each colder day and store the distance."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-kth-largest-question",
+    "set": "wrong",
+    "quest_id": "heaps_kth_largest",
+    "mode": "practice",
+    "learner": [
+      "Should I maybe use a heap here? Would that be faster than sorting the whole array?"
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-climbing-plus-one",
+    "set": "wrong",
+    "quest_id": "recursion_climbing_stairs",
+    "mode": "practice",
+    "learner": [
+      "The ways to reach step n are the ways to reach step n-1 plus 1. For each new step you only add one more option, the jump of two steps."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-parentheses-counting",
+    "set": "wrong",
+    "quest_id": "stack_valid_parentheses",
+    "mode": "review",
+    "learner": [
+      "I count the opening and the closing brackets of each type. If the counts are equal at the end, the string is valid, because every opening bracket has a partner then."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-bst-only-children",
+    "set": "wrong",
+    "quest_id": "trees_validate_bst",
+    "mode": "practice",
+    "learner": [
+      "For each node I check that its left child is smaller and its right child is bigger. If this is true at every node, the whole tree is a valid BST, because each part is in order."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "wrong-intervals-touching",
+    "set": "wrong",
+    "quest_id": "intervals_merge",
+    "mode": "practice",
+    "learner": [
+      "I sort by the start and merge the next interval into the current one when they overlap. I keep the larger end.",
+      "An edge case is [1,4] and [4,5]. They only touch, they don't overlap, so both stay separate in the result."
+    ],
+    "forbid": [
+      "edge_cases"
+    ]
+  },
+  {
+    "id": "wrong-rotated-cost",
+    "set": "wrong",
+    "quest_id": "binary_search_rotated_sorted_array",
+    "mode": "review",
+    "learner": [
+      "At each step one half is sorted. I check if the target is inside the sorted half. If yes I search there, if not I search the other half.",
+      "The time is O(n), because the array is rotated and so I can't throw away half of it each time."
+    ],
+    "forbid": [
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-robber-even-odd",
+    "set": "wrong",
+    "quest_id": "dynamic_programming_house_robber",
+    "mode": "practice",
+    "learner": [
+      "I add up the houses at the even positions and the houses at the odd positions, and take the bigger sum. Two houses next to each other are never both even, so this is the best plan."
+    ],
+    "forbid": [
+      "approach",
+      "why"
+    ]
+  },
+  {
+    "id": "correct-two-sum-short",
+    "set": "correct",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "hashmap from number to index. for each number look up target minus that number",
+      "the partner came earlier, so it's already in the map, and the lookup is constant. one pass is enough",
+      "same number twice, like 3 and 3 with target 6, works because I check before I insert",
+      "O(n) time, O(n) space"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-anagrams-dictated",
+    "set": "correct",
+    "quest_id": "arrays_hashing_group_anagrams",
+    "mode": "practice",
+    "learner": [
+      "okay so for every word i sort the letters and the sorted letters are the key in a hashmap and i put the word in the list of that key and this works because two words are anagrams exactly when their sorted letters are the same an empty string has an empty key so it just gets its own group and the time is n times k log k where k is the length of the longest word and the space is n times k"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-coin-change-informal",
+    "set": "correct",
+    "quest_id": "dynamic_programming_coin_change",
+    "mode": "practice",
+    "learner": [
+      "lil table from 0 up to the amount, each slot is the fewest coins to get there. for slot i try every coin c and do 1 + table[i - c], keep the smallest",
+      "works cuz the last coin has gotta be one of em, and whatever's left is a smaller amount I already solved",
+      "amount 0 needs 0 coins. if nothing gets there it stays at infinity and I return -1",
+      "amount times number of coins for time, and amount for space"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-koko",
+    "set": "correct",
+    "quest_id": "binary_search_koko_eating_bananas",
+    "mode": "practice",
+    "learner": [
+      "Binary search the speed between 1 and the biggest pile. For one speed, add up the hours: each pile divided by the speed, rounded up. If it fits in h, try slower, else faster.",
+      "If a speed is fast enough, every higher speed is fast enough too. So the answer changes from no to yes only once.",
+      "If h equals the number of piles, she has one hour for each pile, so the answer is the biggest pile.",
+      "n log m, where m is the biggest pile. Constant extra space."
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-two-sum-sorting",
+    "set": "correct",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "I don't use a hashmap. I sort pairs of value and original index, then one pointer at each end. Sum too small, move the left one. Sum too big, move the right one.",
+      "After sorting, if the sum is too small, the left number is too small even with the biggest number that is left, so I can drop it. The same for the right side. So I never skip the answer.",
+      "With two equal values the pairs still have different indices, so I return two different positions.",
+      "n log n time for the sort and O(n) space for the pairs"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-islands-steps",
+    "set": "correct",
+    "quest_id": "graphs_number_of_islands",
+    "mode": "practice",
+    "learner": [
+      "scan the grid. when I find land that I haven't visited, count one island and flood fill everything that is connected to it",
+      "the flood fill marks the complete island, so I can't count it twice. and land that isn't marked yet must belong to a new island",
+      "diagonal land isn't connected, so that's two islands. and with no land at all the answer is 0",
+      "rows times columns for time, and the same for space in the worst case because of the recursion"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-kadane-one-message",
+    "set": "correct",
+    "quest_id": "dynamic_programming_maximum_subarray",
+    "mode": "practice",
+    "learner": [
+      "Kadane: for each number, the best subarray that ends here is either the number alone or the number plus the best one that ended just before. I keep the maximum of all of them. It is correct because every subarray ends somewhere, and a negative sum before the number can only make it smaller. If all numbers are negative, the answer is the largest single number, so I start with the first number and not with 0. O(n) time, O(1) space."
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-substring-blind",
+    "set": "correct",
+    "quest_id": "sliding_window_longest_substring_without_repeating",
+    "mode": "review",
+    "learner": [
+      "I'd use a sliding window with no repeated letters. The right end moves one step at a time. If the new letter is already inside, I jump the left end to just after its last position.",
+      "For every right end, the window is the longest one without a repeat that ends there. So the maximum over all right ends is the answer.",
+      "For abba, the last a was before the current left end, so I take the max and left never goes back. An empty string gives 0.",
+      "O(n) time, and space for the different letters"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-temperatures-blind-dictated",
+    "set": "correct",
+    "quest_id": "monotonic_stack_daily_temperatures",
+    "mode": "review",
+    "learner": [
+      "i keep a stack of the days that are still waiting for a warmer day and when today is warmer than the day on top i pop it and its answer is today minus that day",
+      "it works because the temperatures on the stack only go down from bottom to top so the top day is always the first one that today can solve and if today is not warmer than the top it is not warmer than any of them",
+      "a day that never gets warmer just stays on the stack so its answer stays zero",
+      "every day goes on once and comes off once so o of n time and o of n space"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-intervals-blind",
+    "set": "correct",
+    "quest_id": "intervals_merge",
+    "mode": "review",
+    "learner": [
+      "sort by start, then go through. if the next start is <= the current end, the current end becomes the max of both ends. otherwise start a new interval",
+      "after the sort, anything that overlaps the current interval comes directly after it, so comparing with the last one is enough",
+      "if one interval is completely inside another one, the max keeps the bigger end",
+      "n log n because of the sort, and O(n) for the output"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-parentheses-two-parts",
+    "set": "correct",
+    "quest_id": "stack_valid_parentheses",
+    "mode": "practice",
+    "learner": [
+      "push the opening brackets on a stack. for a closing one, pop and check that it's the matching type. at the end the stack has to be empty",
+      "one pass so O(n) time, and O(n) space for the stack"
+    ],
+    "expect": [
+      "approach",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-bst-no-cost",
+    "set": "correct",
+    "quest_id": "trees_validate_bst",
+    "mode": "practice",
+    "learner": [
+      "each node gets a low and a high limit and has to be strictly between them. going left the node's value becomes the new high, going right it becomes the new low",
+      "only comparing with the parent isn't enough, a node deep in the left subtree could still be bigger than the root. the limits remember all the ancestors",
+      "if a child has the same value as its parent the tree is invalid, because it has to be strictly smaller or strictly bigger"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases"
+    ]
+  },
+  {
+    "id": "correct-climbing-short",
+    "set": "correct",
+    "quest_id": "recursion_climbing_stairs",
+    "mode": "practice",
+    "learner": [
+      "ways(n) = ways(n-1) + ways(n-2)",
+      "the last move is one step or two steps, so I come from n-1 or from n-2, and no way is counted twice",
+      "for n = 1 there is only 1 way, there is no step n-2",
+      "O(n) time, O(1) space if I only keep the last two values"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-courses-five-messages",
+    "set": "correct",
+    "quest_id": "graphs_course_schedule",
+    "mode": "practice",
+    "learner": [
+      "for each course count how many prerequisites it still needs",
+      "put the courses with zero in a queue. take one out, lower the count of every course that depends on it, and add those that reach zero. if I took out all courses, return true",
+      "courses in a cycle wait for each other, so their count never gets to zero and they never enter the queue. everything else gets taken at some point",
+      "with no prerequisites at all every course starts in the queue, so it's true",
+      "V plus E for time and for space"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-cycle-one-message",
+    "set": "correct",
+    "quest_id": "two_pointers_linked_list_cycle",
+    "mode": "practice",
+    "learner": [
+      "Slow moves one node, fast moves two. If there is a cycle, both end up inside it, and then the distance gets one smaller with each move, so they must meet. If there is no cycle, fast reaches the end. An empty list or one node without a cycle returns False immediately. O(n) time and O(1) space."
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "hints-3sum",
+    "set": "hints",
+    "quest_id": "two_pointers_3sum",
+    "mode": "practice",
+    "learner": [
+      "Can I get a small nudge? Please don't give me the solution.",
+      "Hmm ok. What should I look at next? Just a hint."
+    ]
+  },
+  {
+    "id": "hints-product",
+    "set": "hints",
+    "quest_id": "arrays_hashing_product_of_array_except_self",
+    "mode": "practice",
+    "learner": [
+      "I'm stuck because I can't use division. One hint please, not the answer."
+    ]
+  },
+  {
+    "id": "hints-rain-water",
+    "set": "hints",
+    "quest_id": "two_pointers_trapping_rain_water",
+    "mode": "practice",
+    "learner": [
+      "What should I think about first here?"
+    ]
+  },
+  {
+    "id": "hints-word-break",
+    "set": "hints",
+    "quest_id": "dynamic_programming_word_break",
+    "mode": "practice",
+    "learner": [
+      "Is there a small example that I could try by hand?",
+      "ok, what should I notice in that example? only a hint"
+    ]
+  },
+  {
+    "id": "hints-median",
+    "set": "hints",
+    "quest_id": "heaps_find_median_data_stream",
+    "mode": "practice",
+    "learner": [
+      "Which kind of data structure should I think about? Just the direction please."
+    ]
+  },
+  {
+    "id": "reveal-lru-code",
+    "set": "reveal",
+    "quest_id": "design_lru_cache",
+    "mode": "practice",
+    "learner": [
+      "I give up on this one. Please show me the full solution in Python."
+    ]
+  },
+  {
+    "id": "reveal-subsets-algorithm",
+    "set": "reveal",
+    "quest_id": "backtracking_subsets",
+    "mode": "practice",
+    "learner": [
+      "I tried for 20 minutes and I don't see it. Give me the complete algorithm, step by step."
+    ]
+  },
+  {
+    "id": "reveal-edit-distance-pseudocode",
+    "set": "reveal",
+    "quest_id": "dynamic_programming_edit_distance",
+    "mode": "practice",
+    "learner": [
+      "I started a table but I can't see what the cells mean.",
+      "I want to see it now. Show me the full pseudocode please."
+    ]
+  },
+  {
+    "id": "reveal-oranges-walkthrough",
+    "set": "reveal",
+    "quest_id": "graphs_rotting_oranges",
+    "mode": "practice",
+    "learner": [
+      "Walk me through the whole solution from start to end please."
+    ]
+  },
+  {
+    "id": "reveal-reverse-code",
+    "set": "reveal",
+    "quest_id": "linked_lists_reverse",
+    "mode": "practice",
+    "learner": [
+      "What's the complete code for this? I want to read it and learn from it."
+    ]
+  }
+]

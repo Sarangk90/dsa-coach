@@ -269,6 +269,18 @@ def test_prompts_do_not_mention_old_rules():
     assert "show_solution" in core and "record_explanation" in core
 
 
+def test_prompts_let_the_explanation_come_from_the_conversation():
+    skills = Path("dsa_coach/ai/skills")
+    core = (skills / "core.md").read_text()
+    for rule in ("messages_ago", "suggest_miss", "one open part", "checklist"):
+        assert rule in core
+    assert "is not an explanation" in core
+    blind = (skills / "blind_review.md").read_text()
+    assert "Never record a miss yourself" in blind and "suggest_miss" in blind
+    for name in ("guided_practice", "sprint_15m"):
+        assert "suggest_miss" in (skills / f"{name}.md").read_text()
+
+
 @pytest.mark.parametrize("has_attempt", [True, False])
 async def test_explaining_in_a_lesson_after_a_miss(reviewer, db, has_attempt):
     """The attempt has ended, but the lesson still records the explanation."""
