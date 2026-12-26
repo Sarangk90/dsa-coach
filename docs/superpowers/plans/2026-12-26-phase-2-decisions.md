@@ -32,6 +32,11 @@ Plan: [Coaching experience](2026-12-26-phase-2-coaching-experience.md). These ar
 | 26 | Review | `suggest_miss` may create an empty attempt | An empty attempt is no evidence and the answer needs an ID | Some empty rows in the table |
 | 27 | Review | In the accuracy check a refused or failed wrong decision counts as a failure | It measures the judgement of the coach | The check is stricter than real use |
 | 28 | Review | The reviewer's "declined to judge" items stand (older behaviour, or decided in the plan). The raw tool results in the event stream are not shown on any screen | I read each item, and none changes stored data or misleads the learner | Small, no stored data is affected |
+| 29 | Task 8 | No example conversation was changed. All 3 failures of the first run were mistakes of the coach | In each one, the coach broke the idea in its reply but recorded it | None known |
+| 30 | Task 8 | A loosely worded or short part counts, and the coach then asks about the missing detail | The stricter rule of round 1 refused 2 of 15 correct explanations | Some explanations count a little too early |
+| 31 | Task 8 | In a review, `record_review` without `success` means true, as the tool describes | The coach left it out and could not save a complete review. The server still needs evidence before it saves | None known |
+| 32 | Task 8 | The final run started after 2 correction rounds, not 3 | Round 2 was inside all limits, and more changes would only fit these 40 examples | A third round could have fixed the 2 refused examples |
+| 33 | Task 8 | The instruction changes of Task 8 have tests and the paid check, but no second reviewer | The plan has one reviewer, and that review was before Task 8 | A small mistake in 6 files could be missed |
 
 ## Small problems that are not fixed
 

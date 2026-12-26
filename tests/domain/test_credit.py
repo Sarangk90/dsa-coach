@@ -188,17 +188,17 @@ def test_a_function_body_without_a_def_is_work():
     assert is_changed_code(body, STARTER, set())
 
 
-def test_explained_label_waits_for_release():  # C7
+def test_the_explained_label_is_on_and_can_be_switched_off():  # C7
     a = attempt(points=POINTS, passed=True)
-    assert problem_state([a], [], None).state == "coded"
-    assert problem_state([a], [], None, explained_released=True).state == "verified"
+    assert problem_state([a], [], None).state == "verified"
+    assert problem_state([a], [], None, explained_released=False).state == "coded"
 
 
 def test_unreleased_explanations_stay_out_of_percentages():  # C7
     for a in (attempt(points=POINTS), attempt(assisted_points=POINTS)):
-        hidden = problem_state([a], [], None)
+        hidden = problem_state([a], [], None, explained_released=False)
         assert (hidden.state, EVIDENCE_WEIGHT[hidden.evidence]) == ("learning", 0)
-    shown = problem_state([attempt(points=POINTS)], [], None, explained_released=True)
+    shown = problem_state([attempt(points=POINTS)], [], None)
     assert (shown.state, shown.evidence) == ("explained", "explained")
 
 

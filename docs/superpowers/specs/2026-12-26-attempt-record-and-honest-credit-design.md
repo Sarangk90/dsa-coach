@@ -1,7 +1,7 @@
 # Learning evidence and coaching: design for Phases 1 and 2
 
 Date: 2026-12-26
-Status: revision 3, approved on 2026-12-26. Phases 1 and 2 are built. The Explained label waits for the accuracy check.
+Status: revision 3, approved on 2026-12-26. Phases 1 and 2 are built. The Explained label is on: the accuracy check passed on 2026-12-27.
 Phase 1 plan: [Learning evidence](../plans/2026-12-26-phase-1-learning-evidence.md). It changes some rules (C1 to C7), and it wins where they differ.
 Companion: [Phone learning and visible progress](2026-12-26-phone-learning-and-rewards-design.md), Phases 3 to 5.
 

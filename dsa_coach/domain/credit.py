@@ -23,9 +23,10 @@ POINTS = ("approach", "why", "edge_cases", "complexity")
 SOLUTION_KINDS = ("algorithm", "pseudocode", "code", "saved_solution", "walkthrough")
 INDEPENDENT_CREDITS = frozenset({"explained", "coded", "both"})
 INTERVIEW_READY_MIN_DAYS = 5
-# The Explained label waits for the accuracy check of Phase 2. Until then,
-# explanations move memory and dates, but no state, percentage or milestone.
-EXPLAINED_RELEASED = False
+# The Explained label. gpt-6-sol passed the accuracy check on 2026-12-27. Run
+# scripts/eval_explanations.py again for a new coach model or changed instructions.
+# When it is off, explanations move memory and dates, but no state or percentage.
+EXPLAINED_RELEASED = True
 
 # Best evidence first: on equal weights, the earlier key wins.
 EVIDENCE_WEIGHT: dict[str, float] = {

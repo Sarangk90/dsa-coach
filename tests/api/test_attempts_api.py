@@ -386,6 +386,7 @@ async def test_points_follow_the_released_label(studio, monkeypatch):
     attempt = await _open(c, session_id=sid)
     said = {"message_id": "m1", "said_at": datetime.now()}
     await record_points(db, attempt["id"], ["why", "approach"], **said)
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", False)
     assert (await _current(c, sid))["points"] == []
     monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
     assert (await _current(c, sid))["points"] == ["approach", "why"]

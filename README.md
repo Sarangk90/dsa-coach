@@ -25,10 +25,12 @@ Ask as many questions as you like. Questions and hints never cost anything.
 |---|---|
 | To do | Not started |
 | Learning | You worked on it, with a solution or before the app kept evidence |
+| Explained | You explained the approach, why it works, an edge case and the cost, on your own |
 | Coded | You coded it on your own and all tests passed |
+| Verified | You did both |
 | Interview-ready | You recalled it on your own at least 5 days later |
 
-The server also stores what you explain. The **Explained** and **Verified** states appear after the accuracy check of the coach (`scripts/eval_explanations.py`, a paid run).
+The coach decides if an explanation is correct, and it can be wrong. `gpt-6-sol` passed an accuracy check on 2026-12-27 ([results](docs/superpowers/plans/2026-12-26-phase-2-accuracy-results.md)). If you use another model, run `scripts/eval_explanations.py` first (paid).
 
 - After a session, a card says what you showed and what comes next. It uses only stored evidence.
 - If you are stuck, the coach can ask if you want to revisit the problem tomorrow. Only you decide.
