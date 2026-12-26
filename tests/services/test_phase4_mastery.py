@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -9,10 +10,14 @@ import pytest
 
 from dsa_coach.ai.student_context import _format_current_session, build_student_context
 from dsa_coach.api.app import create_app
+from dsa_coach.services.dashboard_service import (
+    get_dashboard_summary,
+    get_pattern_roadmap,
+)
 from dsa_coach.services.drill_service import generate_pattern_drill
 from dsa_coach.services.takeaway_service import extract_session_takeaways
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import Session
+from dsa_coach.storage.models import QuestCompletion, Session
 
 
 @pytest.mark.asyncio
@@ -156,3 +161,51 @@ async def test_takeaway_extraction_is_idempotent_and_accessible_via_finish_endpo
             )
             assert fin.status_code == 200
             assert "takeaways" in fin.json()
+
+
+async def test_a_miss_today_shows_needs_a_refresh_everywhere(tmp_path: Path):
+    quest, pattern = "arrays_hashing_two_sum", "arrays_hashing"
+    now = datetime.now()
+    async with Database(tmp_path / "miss.db") as db:
+        await db.upsert_quest_completion(
+            QuestCompletion(
+                id="",
+                quest_id=quest,
+                pattern_id=pattern,
+                completed_at=now - timedelta(days=9),
+                last_reviewed=now,
+                stability_days=30,
+            )
+        )
+        await db.add_practice_event(
+            "default", quest, pattern, "solve", event_date=now - timedelta(days=9)
+        )
+        await db.add_practice_event(
+            "default", quest, pattern, "review", success=False, attempt_id="a"
+        )
+        stats = (await get_dashboard_summary(db))["stats"]
+        assert stats["memory_health"] == {"fresh": 0, "fading": 0, "rusty": 1}
+        roadmap = await get_pattern_roadmap(db, "default", pattern)
+        assert roadmap is not None
+        [row] = [p for p in roadmap["problems"] if p["problem_id"] == quest]
+        assert (row["memory_state"], row["retrievability"]) == ("rusty", 0.0)
+        assert roadmap["memory_state"] == "rusty"
+
+
+async def test_a_claim_alone_has_no_memory_state(tmp_path: Path):
+    quest, pattern = "arrays_hashing_two_sum", "arrays_hashing"
+    now = datetime.now()
+    async with Database(tmp_path / "claim.db") as db:
+        await db.upsert_quest_completion(
+            QuestCompletion(id="", quest_id=quest, pattern_id=pattern, completed_at=now)
+        )
+        await db.add_practice_event(
+            "default", quest, pattern, "solve", event_date=now, credit="self_reported"
+        )
+        stats = (await get_dashboard_summary(db))["stats"]
+        assert stats["memory_health"] == {"fresh": 0, "fading": 0, "rusty": 0}
+        assert stats["readiness_score"] == 0
+        roadmap = await get_pattern_roadmap(db, "default", pattern)
+        assert roadmap is not None
+        [row] = [p for p in roadmap["problems"] if p["problem_id"] == quest]
+        assert (row["memory_state"], row["retrievability"]) == ("unseen", None)

@@ -18,7 +18,7 @@ from datetime import date
 from typing import Literal
 
 from ..storage.models import PracticeEvent, QuestCompletion
-from .memory_decay import classify_memory_state, completion_retrievability
+from .memory_decay import classify_memory_state, current_recall
 
 ProblemMasteryState = Literal[
     "not_started", "assisted", "legacy", "cold_verified", "interview_proof"
@@ -69,7 +69,7 @@ def classify_problem_mastery(
     has_clean_tracked_attempt = any(e.success and e.hints_used == 0 for e in tracked)
     if (
         len(ordered) >= 2
-        and classify_memory_state(completion_retrievability(completion, ref_today))
+        and classify_memory_state(current_recall(completion, ordered, ref_today) or 0.0)
         == "fresh"
     ):
         # Walk back through the current clean streak so an extra unaided review

@@ -30,7 +30,7 @@ export interface ReviewItem {
   review_count: number;
   last_failed: boolean;
   mastery_state: MasteryState;
-  retrievability?: number;
+  retrievability?: number | null;
   memory_state?: MemoryState;
   stability_days?: number;
   memory_summary?: string;

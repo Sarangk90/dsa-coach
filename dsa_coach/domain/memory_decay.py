@@ -13,10 +13,12 @@ the number of days until cold recall probability drops to 90%.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from typing import Literal
 
 from ..storage.models import PracticeEvent, QuestCompletion
+from .credit import INDEPENDENT_CREDITS, is_earlier_solve, is_old_event
 
 FSRS_FACTOR: float = 19.0 / 81.0
 FSRS_DECAY: float = -0.5
@@ -118,6 +120,38 @@ def completion_retrievability(
     anchor = (completion.last_reviewed or completion.completed_at).date()
     elapsed = max(0, (ref_today - anchor).days)
     return compute_retrievability(float(elapsed), completion.stability_days)
+
+
+def needs_refresh(events: Sequence[PracticeEvent]) -> bool:
+    """True from a miss until an independent recall on a later calendar day."""
+    missed = max((e.event_date for e in events if not e.success), default=None)
+    if missed is None:
+        return False
+    return not any(
+        e.success
+        and e.event_date.date() > missed.date()
+        and (e.credit in INDEPENDENT_CREDITS or is_old_event(e))
+        for e in events
+    )
+
+
+def current_recall(
+    completion: QuestCompletion,
+    events: Sequence[PracticeEvent],
+    today: date | None = None,
+) -> float | None:
+    """Recall to show and to score. ``None`` if the learner has only claims.
+
+    ``completion_retrievability`` knows only the elapsed time, so it gives 100%
+    right after a miss. Do not pass this value to ``update_stability``: the 0
+    after a miss would make the next recall look like a very hard one.
+    """
+    if needs_refresh(events):
+        return 0.0
+    claims_only = events and all(e.credit == "self_reported" for e in events)
+    if claims_only and not is_earlier_solve(events, completion):
+        return None
+    return completion_retrievability(completion, today)
 
 
 def human_memory_summary(retrievability: float, stability_days: float) -> str:

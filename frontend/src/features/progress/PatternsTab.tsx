@@ -14,7 +14,7 @@ function MemoryStateBadge({ state, summary }: { state?: MemoryState; summary?: s
   const styles: Record<string, { label: string; bg: string; color: string }> = {
     fresh: { label: "Fresh", bg: "var(--status-ok-bg)", color: "var(--status-ok)" },
     fading: { label: "Fading", bg: "var(--status-warn-bg)", color: "var(--status-warn)" },
-    rusty: { label: "Rusty", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
+    rusty: { label: "Needs a refresh", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
   };
   const cfg = styles[state];
   if (!cfg) return null;

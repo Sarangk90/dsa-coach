@@ -41,7 +41,7 @@ function MemoryPill({ state }: { state?: MemoryState }) {
   const styles: Record<string, { label: string; bg: string; color: string }> = {
     fresh: { label: "Fresh", bg: "var(--status-ok-bg)", color: "var(--status-ok)" },
     fading: { label: "Fading", bg: "var(--status-warn-bg)", color: "var(--status-warn)" },
-    rusty: { label: "Rusty", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
+    rusty: { label: "Needs a refresh", bg: "var(--status-danger-bg)", color: "var(--status-danger)" },
   };
   const cfg = styles[state];
   if (!cfg) return null;
@@ -160,7 +160,7 @@ export function UpNextTab({
                   width: `${(mem.rusty / memTotal) * 100}%`,
                   backgroundColor: "var(--status-danger)",
                 }}
-                title={`${mem.rusty} Rusty`}
+                title={`${mem.rusty} Needs a refresh`}
               />
             )}
           </div>
@@ -187,7 +187,7 @@ export function UpNextTab({
                 className="w-2.5 h-2.5 rounded-full"
                 style={{ backgroundColor: "var(--status-danger)" }}
               />
-              <strong>{mem.rusty}</strong> Rusty{" "}
+              <strong>{mem.rusty}</strong> Needs a refresh{" "}
               <span style={{ color: "var(--text-muted)" }}>(revisit the idea)</span>
             </span>
           </div>

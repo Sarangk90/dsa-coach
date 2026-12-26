@@ -21,8 +21,8 @@ from dsa_coach.domain.mastery import (
 )
 from dsa_coach.domain.memory_decay import (
     classify_memory_state,
-    completion_retrievability,
     compute_retrievability,
+    current_recall,
     human_memory_summary,
 )
 from dsa_coach.domain.readiness import (
@@ -53,6 +53,21 @@ def classify_mastery_status(
     ``"assisted"``, ``"legacy"``.
     """
     return classify_problem_mastery(completion, events, today=today)
+
+
+def _memory_fields(recall: float | None, stability_days: float) -> dict[str, Any]:
+    """Return the memory fields of a problem. A claim alone has no memory."""
+    if recall is None:
+        return {
+            "retrievability": None,
+            "memory_state": "unseen",
+            "memory_summary": "Not checked yet",
+        }
+    return {
+        "retrievability": round(recall, 3),
+        "memory_state": classify_memory_state(recall),
+        "memory_summary": human_memory_summary(recall, stability_days),
+    }
 
 
 def _normalize_source(source: str | None) -> str | None:
@@ -132,7 +147,6 @@ def _build_due_review_items(
         q_events = events_by_quest.get(qid, [])
         last_failed = bool(q_events and not q_events[-1].success)
         days_overdue = max(0, (today - due).days)
-        r_val = completion_retrievability(comp, today)
         due_items.append(
             {
                 "quest_id": qid,
@@ -148,10 +162,10 @@ def _build_due_review_items(
                 "review_count": comp.review_count,
                 "last_failed": last_failed,
                 "mastery_state": classify_mastery_status(comp, q_events, today),
-                "retrievability": round(r_val, 3),
-                "memory_state": classify_memory_state(r_val),
                 "stability_days": round(comp.stability_days, 1),
-                "memory_summary": human_memory_summary(r_val, comp.stability_days),
+                **_memory_fields(
+                    current_recall(comp, q_events, today), comp.stability_days
+                ),
                 "deferred": False,
             }
         )
@@ -403,7 +417,9 @@ async def get_dashboard_summary(
         elif state == "legacy":
             legacy_count += 1
 
-        r_val = completion_retrievability(comp, today)
+        r_val = current_recall(comp, events_by_quest.get(qid, []), today)
+        if r_val is None:
+            continue
         retrievabilities.append(r_val)
         stabilities.append(comp.stability_days)
         m_state = classify_memory_state(r_val)
@@ -743,16 +759,17 @@ async def get_pattern_roadmaps(
 
             next_review_date_str: str | None = None
             urgency = "todo"
-            prob_r: float | None = None
-            prob_memory_state: str = "unseen"
-            prob_memory_summary: str | None = None
+            memory: dict[str, Any] = {
+                "retrievability": None,
+                "memory_state": "unseen",
+                "memory_summary": None,
+            }
             if comp:
                 solved_count += 1
-                prob_r = completion_retrievability(comp, today)
-                pattern_retrievabilities.append(prob_r)
+                recall = current_recall(comp, q_events, today)
+                memory = _memory_fields(recall, comp.stability_days)
+                pattern_retrievabilities.append(recall or 0.0)
                 pattern_stabilities.append(comp.stability_days)
-                prob_memory_state = classify_memory_state(prob_r)
-                prob_memory_summary = human_memory_summary(prob_r, comp.stability_days)
                 if mastery_state == "interview_proof":
                     interview_proof_count += 1
                     cold_count += 1
@@ -781,10 +798,8 @@ async def get_pattern_roadmaps(
                     "slice": p["slice"],
                     "leetcode_url": p["leetcode_url"],
                     "mastery_state": mastery_state,
-                    "memory_state": prob_memory_state,
-                    "retrievability": round(prob_r, 3) if prob_r is not None else None,
                     "stability_days": round(comp.stability_days, 1) if comp else None,
-                    "memory_summary": prob_memory_summary,
+                    **memory,
                     "urgency": urgency,
                     "next_review_date": next_review_date_str,
                     "review_count": comp.review_count if comp else 0,

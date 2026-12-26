@@ -200,7 +200,8 @@ def has_partial_work(attempt: Attempt) -> bool:
 # ==================== State of one problem ====================
 
 
-def _is_old(event: PracticeEvent) -> bool:
+def is_old_event(event: PracticeEvent) -> bool:
+    """True for an event from before v11: its evidence is unknown."""
     return event.credit is None and event.attempt_id is None
 
 
@@ -231,21 +232,22 @@ def _recalled_after_a_break(
     return False
 
 
-def _earlier_solve(
+def is_earlier_solve(
     events: Sequence[PracticeEvent], completion: QuestCompletion | None
 ) -> bool:
     """True if the problem was solved before attempts existed."""
     if completion is None or not completion.success:
         return False
-    if any(_is_old(e) and e.success for e in events):
+    first = min((e.event_date for e in events), default=None)
+    if any(is_old_event(e) and e.success for e in events):
         return True
-    return not events or completion.completed_at < events[0].event_date
+    return first is None or completion.completed_at < first
 
 
 def _earlier_evidence(
     events: Sequence[PracticeEvent], completion: QuestCompletion
 ) -> str:
-    tracked = [e for e in events if _is_old(e) and e.assistance_tracked]
+    tracked = [e for e in events if is_old_event(e) and e.assistance_tracked]
     if any(e.success and e.hints_used == 0 for e in tracked):
         return "legacy"
     return "legacy_assisted" if tracked or completion.hints_used else "legacy"
@@ -263,7 +265,7 @@ def problem_state(
     passes = [a.passed_at for a in attempts if a.passed_at and a.passed_independent]
     coded_at = min(passes, default=None)
     explained_at = _explained_at(attempts) if explained_released else None
-    earlier = _earlier_solve(events, completion)
+    earlier = is_earlier_solve(events, completion)
     partial = any(has_partial_work(a) for a in attempts)
 
     found = {"none"}

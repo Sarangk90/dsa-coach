@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,11 +11,14 @@ from dsa_coach.domain.memory_decay import (
     DEFAULT_TARGET_RETENTION,
     INTERVIEW_TARGET_RETENTION,
     classify_memory_state,
+    completion_retrievability,
     compute_retrievability,
+    current_recall,
     days_until_target_retention,
     estimate_stability_from_history,
     human_memory_summary,
     initial_stability_for_solve,
+    needs_refresh,
     update_stability,
 )
 from dsa_coach.domain.readiness import compute_decay_readiness
@@ -344,3 +347,91 @@ async def test_drill_record_api_persists_into_pattern_recognition_mastery(
             sw = next(p for p in pats if p["pattern_id"] == "sliding_window")
             assert sw["recognition_state"] == "fresh"
             assert sw["mastery_breakdown"]["recognition"] > 0
+
+
+# ==================== Current memory after a miss ====================
+
+TODAY = date(2026, 3, 10)
+
+
+def _completion(**changes) -> QuestCompletion:
+    fields = {
+        "id": "c",
+        "quest_id": "q",
+        "pattern_id": "p",
+        "completed_at": datetime(2026, 1, 1),
+    }
+    return QuestCompletion(**{**fields, **changes})
+
+
+def _event(*, days_ago=0, success=True, credit=None, attempt_id=None) -> PracticeEvent:
+    when = datetime.combine(TODAY, time(9)) - timedelta(days=days_ago)
+    return PracticeEvent(
+        id=f"{days_ago}{credit}",
+        quest_id="q",
+        pattern_id="p",
+        event_type="review",
+        event_date=when,
+        success=success,
+        credit=credit,
+        attempt_id=attempt_id,
+    )
+
+
+@pytest.mark.parametrize("stability", [4, 30, 365])
+def test_miss_needs_a_refresh_on_the_same_day(stability):
+    c = _completion(
+        last_reviewed=datetime.combine(TODAY, time(9)), stability_days=stability
+    )
+    events = [_event(days_ago=9), _event(success=False)]
+    assert completion_retrievability(c, TODAY) == 1.0  # the reason for this rule
+    assert current_recall(c, events, TODAY) == 0.0
+    assert classify_memory_state(0.0) == "rusty"
+
+
+@pytest.mark.parametrize(
+    "credit, days_after, still",
+    [
+        ("coded", 1, False),
+        ("explained", 1, False),
+        ("both", 1, False),
+        ("coded", 0, True),  # same day as the miss
+        ("learning", 1, True),
+        ("self_reported", 1, True),
+        (None, 1, False),  # event from before v11
+    ],
+)
+def test_what_ends_needs_a_refresh(credit, days_after, still):
+    miss = _event(days_ago=5, success=False, attempt_id="a")
+    after = _event(days_ago=5 - days_after, credit=credit)
+    after.event_date += timedelta(hours=1)
+    assert needs_refresh([miss, after]) is still
+    assert needs_refresh([after, miss]) is still  # caller order has no effect
+
+
+def test_a_later_miss_needs_a_new_refresh():
+    recall = _event(days_ago=4, credit="coded")
+    assert needs_refresh([_event(days_ago=5, success=False), recall]) is False
+    assert needs_refresh([recall, _event(days_ago=1, success=False)]) is True
+    assert needs_refresh([]) is False
+
+
+def test_claims_alone_have_no_memory():
+    c = _completion(completed_at=datetime.combine(TODAY, time(9)))
+    assert current_recall(c, [_event(credit="self_reported")], TODAY) is None
+    assert current_recall(c, [], TODAY) == 1.0  # solved before events existed
+
+
+def test_a_claim_on_an_earlier_solve_keeps_its_memory():
+    c = _completion(completed_at=datetime.combine(TODAY, time(9)) - timedelta(days=9))
+    assert current_recall(c, [_event(credit="self_reported")], TODAY) == (
+        completion_retrievability(c, TODAY)
+    )
+
+
+def test_next_day_recall_after_a_miss_uses_real_elapsed_time():
+    s, peak = update_stability(30, 30, 0.9, success=False)
+    r = compute_retrievability(1, s)
+    assert update_stability(s, peak, r, success=True)[0] == pytest.approx(
+        19.06, abs=0.01
+    )
