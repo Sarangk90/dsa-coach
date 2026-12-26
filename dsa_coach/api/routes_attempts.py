@@ -88,6 +88,7 @@ async def create_attempt(payload: CreateAttemptRequest, request: Request) -> dic
         session_id=payload.session_id,
         source=payload.source,
         saved_code=path.read_text(encoding="utf-8") if visible else None,
+        saved_at=datetime.fromtimestamp(path.stat().st_mtime),
         blank=not visible,
     )
     return await _view(st, attempt)

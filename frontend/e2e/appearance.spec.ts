@@ -96,7 +96,14 @@ test("a logged review cannot override the learner's chosen next problem", async 
     const events = [
       [
         "state_updated",
-        { rep_logged: { kind: "review", title: "Two Sum", quest_id: "arrays_hashing_two_sum" } },
+        {
+          rep_logged: {
+            kind: "review",
+            title: "Two Sum",
+            quest_id: "arrays_hashing_two_sum",
+            message: "Saved. Next review 2030-01-05.",
+          },
+        },
       ],
       [
         "state_updated",
@@ -119,11 +126,11 @@ test("a logged review cannot override the learner's chosen next problem", async 
   const input = page.getByLabel("Message DSA Coach");
   await input.fill("Mark Two Sum reviewed and move on to LRU Cache");
   await input.press("Enter");
-  await expect(page.getByText("Logged recall: Two Sum")).toBeVisible();
+  await expect(page.getByText("Saved. Next review 2030-01-05.")).toBeVisible();
   await expect(page.getByText("LRU Cache is open in the workbench.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Next.*Remove Nth/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-  await expect(page.getByText("Logged recall: Two Sum")).toHaveCount(0);
+  await expect(page.getByText("Saved. Next review 2030-01-05.")).toHaveCount(0);
   await expect(input).toBeEnabled();
 });
 
@@ -396,7 +403,6 @@ test("relearn without grading, recover hidden reviews and keep talking while pau
   await chat.finished();
   expect(chat.request().postDataJSON()).toMatchObject({
     message: "Help me start from scratch",
-    assistance: false,
   });
   expect(await attempt()).toEqual(before);
   expect(requests).toEqual([]);

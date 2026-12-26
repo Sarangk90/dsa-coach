@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, ChevronUp, ChevronDown, EyeOff, ListChecks, ArrowRight } from "lucide-react";
-import type { Attempt, SessionDetail } from "../../api/types";
+import type { Attempt, FinishOutcome, SessionDetail } from "../../api/types";
 
 const outcomes: Record<string, string> = {
   independent: "Recalled independently",
   assisted: "Solved with help",
   miss: "Needs another review",
   skipped: "Skipped",
+  self_reported: "We'll check it in 2 days",
 };
 export function outcome(a: Attempt, done: boolean, studyDay?: string) {
   const due = a.next_review_date;
@@ -23,6 +24,11 @@ export function outcome(a: Attempt, done: boolean, studyDay?: string) {
     const tomorrow = new Date(study);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const date = new Date(due + "T12:00:00");
+    if (a.status === "self_reported") {
+      const days = Math.round((+date - +study) / 86_400_000);
+      if (days === 2) return label;
+      label = "Not checked yet";
+    }
     label +=
       " · " +
       (study.toDateString() === today.toDateString() &&
@@ -46,7 +52,7 @@ export function ReviewCheckpoint({
   request,
   action,
   send,
-  miss,
+  finish,
   busy,
   working,
 }: {
@@ -55,7 +61,7 @@ export function ReviewCheckpoint({
   request: number;
   action: (a: string) => void;
   send: (text: string) => void;
-  miss: () => void;
+  finish: (outcome: FinishOutcome) => void;
   busy: boolean;
   working: boolean;
 }) {
@@ -277,7 +283,12 @@ export function ReviewCheckpoint({
                   Teach me again
                 </button>
               )}
-              {pending && !done && <button onClick={miss}>Mark as missed</button>}
+              {pending && !done && (
+                <>
+                  <button onClick={() => finish("progressed")}>Finish question</button>
+                  <button onClick={() => finish("missed")}>Miss</button>
+                </>
+              )}
               {!done && (
                 <button
                   className={

@@ -126,6 +126,18 @@ async def test_an_unsolved_draft_or_a_starter_is_not_a_solution(db, solved, code
     assert (await practice(db, saved_code=code)).solutions_shown == []
 
 
+@pytest.mark.parametrize("seen", [False, True])
+async def test_reopening_the_editor_on_own_new_code(db, seen):
+    """A file written during the attempt is own work, unless a solution was shown."""
+    await solved_before(db, TWO_SUM)  # solved earlier, but without a saved file
+    a = await practice(db, saved_code=STARTER)
+    if seen:
+        await record_solution_shown(db, a.id, "algorithm", now=day(1, minute=1))
+    a = await practice(db, now=day(2), saved_code=SOLUTION, saved_at=day(1, minute=30))
+    a = await record_run(db, a.id, SOLUTION, passed=True, started_at=day(2, minute=5))
+    assert bool(a.passed_independent) is not seen
+
+
 async def test_own_code_from_today_is_not_a_shown_solution(learner):
     await learner.run()
     learner.attempt = learner.attempt.model_copy(

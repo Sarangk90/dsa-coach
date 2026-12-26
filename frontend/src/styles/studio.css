@@ -192,7 +192,21 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: -.04em;
 }
+.studio-stats { align-items: flex-end; }
+.studio-stats > :first-child strong { font-size: 2.5rem; line-height: 1.1; }
 .studio-stats > :nth-child(2) strong { color: var(--accent); }
+.studio-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .6rem .9rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: .6rem;
+  background: var(--bg-subtle);
+  font-size: .85rem;
+}
+.studio-note button { font-weight: 600; min-width: 2.75rem; min-height: 2.75rem; cursor: pointer; }
 
 @media (min-width: 90rem) { .studio-intro h1 { font-size: 2.5rem; } }
 @media (min-width: 100rem) and (min-height: 950px) {
@@ -211,7 +225,7 @@
   .studio-intro button:not(.studio-primary) { padding-inline: .42rem; }
   .studio-composer textarea { font-size: 1rem; }
   .studio-stats { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
-  .studio-stats > :nth-child(2) { grid-row: 2; grid-column: span 2; }
+  .studio-stats > :first-child { grid-column: span 2; }
 }
 @media (pointer: coarse) {
   .studio-header button, .studio-intro button, .studio-composer button { min-height: 44px; }

@@ -11,6 +11,8 @@ import {
   Square,
 } from "lucide-react";
 import type {
+  FinishOutcome,
+  FinishResult,
   BriefingResponse,
   ChatMessage,
   CurriculumSource,
@@ -60,7 +62,6 @@ interface CoachViewProps {
   session: SessionDetail | null;
   onAction: (a: string) => void;
   onResume: (id: string) => void;
-  onEdit: () => void;
   onMore: () => void;
   recovered: string;
   clearRecovered: () => void;
@@ -71,7 +72,6 @@ interface CoachViewProps {
   blindMode: boolean;
   onRevealPattern: () => void;
   mode: SessionMode;
-  canPassRecall: boolean;
   theme: "light" | "dark";
   drawerTab: "code" | "trace";
   onOpenEditor: () => void;
@@ -82,13 +82,8 @@ interface CoachViewProps {
   renderTrace?: (trace: VisualTracePayload) => React.ReactNode;
   onReviewCode: (questTitle: string, code: string) => void;
   onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
-  onMarkSolved: (questId: string, hintsUsed: number) => Promise<void>;
-  onRecordReview: (
-    questId: string,
-    success: boolean,
-    hintsUsed: number,
-    days?: number
-  ) => Promise<void>;
+  onFinish: (outcome: FinishOutcome, attemptId?: string) => Promise<FinishResult | null>;
+  onShowSolution: (attemptId: string) => Promise<void>;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
   onRunPassed?: () => void;
 }
@@ -120,7 +115,6 @@ export function CoachView({
   onAction,
   onResume,
   onMore,
-  onEdit,
   recovered,
   clearRecovered,
   retryScore,
@@ -130,7 +124,6 @@ export function CoachView({
   blindMode,
   onRevealPattern,
   mode,
-  canPassRecall,
   theme,
   drawerTab,
   onOpenEditor,
@@ -141,8 +134,8 @@ export function CoachView({
   renderTrace,
   onReviewCode,
   onDebugWithCoach,
-  onMarkSolved,
-  onRecordReview,
+  onFinish,
+  onShowSolution,
   onNotify,
   onRunPassed,
 }: CoachViewProps) {
@@ -560,7 +553,7 @@ export function CoachView({
                   working={drawerOpen || lab}
                   action={onAction}
                   send={onSendMessage}
-                  miss={() => void onRecordReview(current.key, false, current.hints)}
+                  finish={(outcome) => void onFinish(outcome)}
                 />
               )}
               {!lab && current && !streaming && meta?.mock_started_at && (
@@ -751,15 +744,14 @@ export function CoachView({
           onConsumed={() => setSnippet(null)}
           sessionId={session?.id}
           attempt={!!current}
-          onEdit={onEdit}
-          resolved={done || paused || teaching || (!!current && current.status !== "pending")}
+          source={source}
+          resolved={done || paused || (!!current && current.status !== "pending")}
           open={drawerOpen}
           onClose={onCloseDrawer}
           questId={activeQuestId}
           blindMode={blindMode}
           onRevealPattern={onRevealPattern}
           mode={mode}
-          canPassRecall={canPassRecall && !current?.hints}
           theme={theme}
           activeTab={drawerTab}
           onChangeTab={onChangeDrawerTab}
@@ -767,8 +759,8 @@ export function CoachView({
           renderTrace={renderTrace}
           onReviewCode={onReviewCode}
           onDebugWithCoach={onDebugWithCoach}
-          onMarkSolved={onMarkSolved}
-          onRecordReview={onRecordReview}
+          onFinish={onFinish}
+          onShowSolution={onShowSolution}
           onFinishMock={onFinishMock}
           onNotify={onNotify}
           onRunPassed={onRunPassed}

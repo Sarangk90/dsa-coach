@@ -1,4 +1,7 @@
 import type {
+  AttemptView,
+  FinishOutcome,
+  FinishResult,
   BootstrapResponse,
   BriefingResponse,
   ChatMessage,
@@ -198,51 +201,23 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
-  recordSolve: (
-    payload: {
-      quest_id: string;
-      success?: boolean;
-      time_minutes?: number | null;
-      hints_used?: number;
-      source?: string;
-    },
-    idempotencyKey?: string
-  ) =>
-    apiFetch<{
-      quest_id: string;
-      title: string;
-      pattern_id: string;
-      pattern_progress: number;
-      already_completed: boolean;
-      total_quests_completed: number;
-    }>("/api/progress/solve", {
+  openAttempt: (payload: {
+    quest_id: string;
+    session_id?: string;
+    source?: CurriculumSource;
+    saved_solution_visible?: boolean;
+  }) =>
+    apiFetch<AttemptView>("/api/attempts", { method: "POST", body: JSON.stringify(payload) }),
+
+  showSolution: (attemptId: string) =>
+    apiFetch<AttemptView>(`/api/attempts/${encodeURIComponent(attemptId)}/solution`, {
       method: "POST",
-      body: JSON.stringify(payload),
-      idempotencyKey,
     }),
 
-  recordReview: (
-    payload: {
-      quest_id: string;
-      success: boolean;
-      hints_used?: number;
-      session_id?: string;
-      next_review_in_days?: number | null;
-    },
-    idempotencyKey?: string
-  ) =>
-    apiFetch<{
-      quest_id: string;
-      pattern_id: string;
-      review_count: number;
-      next_review_in_days: number;
-      next_review_date: string;
-      stability_days?: number;
-      memory_summary?: string;
-    }>("/api/progress/review", {
+  finishAttempt: (attemptId: string, outcome: FinishOutcome) =>
+    apiFetch<FinishResult>(`/api/attempts/${encodeURIComponent(attemptId)}/finish`, {
       method: "POST",
-      body: JSON.stringify(payload),
-      idempotencyKey,
+      body: JSON.stringify({ outcome }),
     }),
 
   rescheduleReview: (payload: { quest_id: string; days_from_now: number }) =>
@@ -304,11 +279,12 @@ export const api = {
     code: string,
     session_id?: string,
     trace = false,
-    scratch = false
+    scratch = false,
+    attempt_id?: string
   ) =>
     apiFetch<RunSolutionResponse>(`/api/solutions/${encodeURIComponent(questId)}/run`, {
       method: "POST",
-      body: JSON.stringify({ code, session_id, trace, scratch }),
+      body: JSON.stringify({ code, session_id, trace, scratch, attempt_id }),
     }),
 
   completeCode: (code: string, line: number, column: number, session_id?: string) =>
@@ -346,7 +322,6 @@ export async function streamChatTurn(
   options: {
     turnId?: string;
     source?: CurriculumSource;
-    assistance?: boolean;
     attemptKey?: string | null;
     signal?: AbortSignal;
     onEvent: (ev: SSEEvent) => void;
@@ -367,7 +342,6 @@ export async function streamChatTurn(
       message,
       turn_id: options.turnId,
       source: options.source,
-      assistance: options.assistance,
       attempt_key: options.attemptKey,
     }),
     signal: options.signal,

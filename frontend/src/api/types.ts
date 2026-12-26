@@ -2,7 +2,8 @@ export type SurfaceView = "coach" | "progress";
 export type ProgressSubTab = "up_next" | "patterns" | "matrix";
 export type SessionMode = "greeting" | "learning" | "practicing" | "reviewing" | "simulating";
 export type MasteryState =
-  "interview_proof" | "cold_verified" | "assisted" | "legacy" | "not_started";
+  "to_do" | "learning" | "explained" | "coded" | "verified" | "interview_ready";
+export type FinishOutcome = "progressed" | "shaky" | "missed" | "self_reported";
 export type MemoryState = "fresh" | "fading" | "rusty" | "unseen";
 export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
 
@@ -30,6 +31,7 @@ export interface ReviewItem {
   review_count: number;
   last_failed: boolean;
   mastery_state: MasteryState;
+  earlier_solve?: boolean;
   retrievability?: number | null;
   memory_state?: MemoryState;
   stability_days?: number;
@@ -69,10 +71,11 @@ export interface DashboardSummary {
     };
     streak_days: number;
     days_since_last_practice?: number | null;
-    interview_proof_count?: number;
-    cold_verified_count: number;
-    assisted_count: number;
-    legacy_count: number;
+    total_solved: number;
+    earlier_solves: number;
+    coded_count: number;
+    verified_count: number;
+    interview_ready_count: number;
     due_reviews_count: number;
     overdue_count: number;
   };
@@ -111,14 +114,6 @@ export interface ScheduleResponse {
   }[];
 }
 
-export interface LadderStage {
-  stage: number;
-  key: string;
-  label: string;
-  detail: string;
-  completed: boolean;
-}
-
 export interface PatternTakeaway {
   id: string;
   takeaway: string;
@@ -133,6 +128,8 @@ export interface PatternProblem {
   difficulty: string;
   slice: number;
   leetcode_url: string;
+  solved: boolean;
+  earlier_solve: boolean;
   mastery_state: MasteryState;
   memory_state?: MemoryState;
   retrievability?: number | null;
@@ -147,7 +144,7 @@ export interface PatternProblem {
 
 export interface MasteryBreakdown {
   overall: number;
-  tier: "unseen" | "starting" | "building" | "strong" | "interview_proof";
+  tier: "unseen" | "starting" | "building" | "strong" | "interview_ready";
   coverage: number;
   retention: number;
   recognition: number;
@@ -161,10 +158,8 @@ export interface PatternRoadmap {
   progress: number;
   solved: number;
   total: number;
-  interview_proof?: number;
-  cold_verified: number;
-  assisted: number;
-  legacy: number;
+  coded: number;
+  interview_ready: number;
   overdue_count: number;
   due_today_count: number;
   mastered: boolean;
@@ -174,10 +169,6 @@ export interface PatternRoadmap {
   memory_summary?: string;
   recognition_state?: MemoryState | "untested";
   mastery_breakdown?: MasteryBreakdown;
-  ladder: {
-    current_stage: number;
-    stages: LadderStage[];
-  };
   concepts: { concept: string; understood: boolean; notes: string }[];
   mistakes: {
     id: string;
@@ -195,8 +186,6 @@ export interface MatrixCellEvent {
   event_type: string;
   success: boolean;
   time_minutes: number | null;
-  hints_used: number;
-  assistance_tracked?: boolean;
 }
 
 export interface MatrixResponse {
@@ -215,6 +204,8 @@ export interface MatrixResponse {
       slice: number;
       status: string;
       mastery_state: MasteryState;
+      solved: boolean;
+      earlier_solve: boolean;
       first_solved: string | null;
       next_review_date: string | null;
       leetcode_url: string;
@@ -255,6 +246,26 @@ export interface Attempt {
   status: string;
   next_review_date?: string;
   memory_summary?: string;
+}
+/** What the server knows about the attempt behind the editor. */
+export interface AttemptView {
+  id: string;
+  kind: "practice" | "review" | "mock";
+  status: string;
+  has_tests: boolean;
+  coded: boolean;
+  solution_shown_today: boolean;
+  draft_code: string | null;
+  state: MasteryState;
+}
+export interface FinishResult {
+  attempt_id: string;
+  status: "recorded" | "saved" | "nothing";
+  credit: string | null;
+  state: MasteryState;
+  next_review_date: string | null;
+  message: string;
+  memory_summary: string;
 }
 export interface SessionDetail {
   display_title?: string;
@@ -371,6 +382,7 @@ export interface TestCaseResult {
 }
 
 export interface RunSolutionResponse {
+  evidence?: "saved" | "ignored" | "none";
   trace?: VisualTracePayload | null;
   quest_id: string;
   mode: "curated_suite" | "script_only";

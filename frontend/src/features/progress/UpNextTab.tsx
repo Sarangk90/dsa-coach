@@ -285,7 +285,7 @@ export function UpNextTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-[0.9rem]">{item.title}</span>
                     <MemoryPill state={item.memory_state} />
-                    <MasteryBadge state={item.mastery_state} />
+                    <MasteryBadge state={item.mastery_state} earlierSolve={item.earlier_solve} />
                   </div>
                   <div className="text-[0.78rem] mt-0.5" style={{ color: "var(--text-muted)" }}>
                     {item.pattern_name} · {item.difficulty}

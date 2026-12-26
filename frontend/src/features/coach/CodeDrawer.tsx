@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { api, ConflictError } from "../../api/client";
 import type {
+  AttemptView,
+  CurriculumSource,
+  FinishOutcome,
+  FinishResult,
   RunSolutionResponse,
   SessionMode,
   SolutionResponse,
@@ -33,7 +37,7 @@ interface CodeDrawerProps {
   blindMode: boolean;
   onRevealPattern: () => void;
   mode: SessionMode;
-  canPassRecall: boolean;
+  source: CurriculumSource;
   theme: "light" | "dark";
   activeTab: "code" | "trace";
   onChangeTab: (tab: "code" | "trace") => void;
@@ -41,19 +45,13 @@ interface CodeDrawerProps {
   renderTrace?: (trace: VisualTracePayload) => React.ReactNode;
   onReviewCode: (questTitle: string, code: string) => void;
   onDebugWithCoach: (questTitle: string, code: string, run: RunSolutionResponse) => void;
-  onMarkSolved: (questId: string, hintsUsed: number) => Promise<void>;
-  onRecordReview: (
-    questId: string,
-    success: boolean,
-    hintsUsed: number,
-    days?: number
-  ) => Promise<void>;
+  onFinish: (outcome: FinishOutcome, attemptId?: string) => Promise<FinishResult | null>;
+  onShowSolution: (attemptId: string) => Promise<void>;
   onFinishMock?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
   sessionId?: string;
   attempt: boolean;
   resolved: boolean;
-  onEdit: () => void;
   onRunPassed?: () => void;
 }
 
@@ -86,7 +84,7 @@ export function CodeDrawer({
   blindMode,
   onRevealPattern,
   mode,
-  canPassRecall,
+  source,
   theme,
   activeTab,
   onChangeTab,
@@ -94,14 +92,13 @@ export function CodeDrawer({
   renderTrace,
   onReviewCode,
   onDebugWithCoach,
-  onMarkSolved,
-  onRecordReview,
+  onFinish,
+  onShowSolution,
   onFinishMock,
   onNotify,
   sessionId,
   attempt,
   resolved,
-  onEdit,
   onRunPassed,
 }: CodeDrawerProps) {
   const questId = activeId || "scratch";
@@ -125,7 +122,7 @@ export function CodeDrawer({
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<RunSolutionResponse | null>(null);
-  const [hintsUsed, setHintsUsed] = useState(0);
+  const [finishMessage, setFinishMessage] = useState("");
   const [statementOpen, setStatementOpen] = useState(true);
   const [coldSlate, setColdSlate] = useState(false);
   const [savedDiskCode, setSavedDiskCode] = useState("");
@@ -140,6 +137,22 @@ export function CodeDrawer({
   const savingRef = useRef(false);
   const pendingCodeRef = useRef<string | null>(null);
   const dirtyCodeRef = useRef<string | null>(null);
+
+  // The server keeps one open attempt per problem. Runs and Finish belong to it.
+  const attemptRef = useRef<Promise<AttemptView | null> | null>(null);
+  const openAttempt = (savedVisible: boolean) => {
+    const opened = api
+      .openAttempt({
+        quest_id: questId,
+        session_id: sessionId,
+        source,
+        saved_solution_visible: savedVisible,
+      })
+      .catch(() => null);
+    attemptRef.current = opened;
+    return opened;
+  };
+  const currentAttempt = async () => (await attemptRef.current) ?? (await openAttempt(!coldSlate));
 
   const editorText = inScratch ? (scratch?.id === questId ? scratch.text : "") : code;
   const resetResult = () => {
@@ -282,8 +295,9 @@ export function CodeDrawer({
           if (cancelled) return;
         }
         if (prevQuestId !== questId) {
-          setHintsUsed(0);
+          setFinishMessage("");
           revision.current++;
+          attemptRef.current = null;
           setSolution(null);
           setRunResult(null);
         }
@@ -301,14 +315,20 @@ export function CodeDrawer({
             Boolean(res.starter_code));
         const switchedQuest = prevQuestId !== questId;
         const enteredRecallMode = prevMode !== mode && startBlankForRecall;
-        if (attempt || switchedQuest || enteredRecallMode) {
+        const reload = attempt || switchedQuest || enteredRecallMode;
+        const opened = resolved
+          ? null
+          : await openAttempt(!(reload ? startBlankForRecall : coldSlate));
+        if (cancelled) return;
+        const unfinished = opened && !opened.coded ? opened.draft_code : null;
+        if (reload) {
           setColdSlate(startBlankForRecall);
           if (!attempt || switchedQuest)
             setCode(
               attempt
                 ? (draft() ?? res.content)
                 : startBlankForRecall && res.starter_code
-                  ? res.starter_code
+                  ? (unfinished ?? res.starter_code)
                   : res.content
             );
         } else {
@@ -355,8 +375,8 @@ export function CodeDrawer({
 
   const handleCodeChange = (nextCode: string) => {
     revision.current++;
-    onEdit();
     setRunResult(null);
+    setFinishMessage("");
     setCode(nextCode);
     if (attempt) {
       try {
@@ -385,7 +405,20 @@ export function CodeDrawer({
     setRunning(true);
     try {
       const snapshot = revision.current;
-      const res = await api.runSolution(questId, editorText, sessionId, trace, inScratch);
+      const saving = !inScratch && !resolved;
+      const opened = saving ? await currentAttempt() : null;
+      const res = await api.runSolution(
+        questId,
+        editorText,
+        sessionId,
+        trace,
+        inScratch,
+        opened?.id
+      );
+      if (saving && (!opened || res.evidence === "ignored")) {
+        attemptRef.current = null;
+        onNotify("This run was not saved. Run again to save it.", "error");
+      }
       if (snapshot !== revision.current || questId !== questIdRef.current) return;
       setRunResult(res);
       setReplay(Boolean(res.trace));
@@ -402,6 +435,22 @@ export function CodeDrawer({
     } finally {
       setRunning(false);
     }
+  };
+
+  const finish = async (outcome: FinishOutcome) => {
+    const opened = await currentAttempt();
+    const res = await onFinish(outcome, opened?.id);
+    if (!res || questId !== questIdRef.current) return;
+    setFinishMessage(res.message);
+    // Open the next attempt now: from here, changes to the file are new work.
+    if (res.status === "recorded" && !attempt) void openAttempt(!coldSlate);
+  };
+  const showSolution = async () => {
+    const opened = await currentAttempt();
+    if (!opened) return onNotify("Could not reach the server. Try again.", "error");
+    // On a small screen the drawer covers the coach's answer.
+    if (window.matchMedia("(max-width: 63.99rem)").matches) onClose();
+    await onShowSolution(opened.id);
   };
 
   if (!open) return null;
@@ -639,13 +688,10 @@ export function CodeDrawer({
                     {attempt && (
                       <button
                         className="text-xs"
-                        title="Recoverable in this tab only. Your saved solution is unchanged."
+                        title="Your last run is saved. Your saved solution is unchanged."
                         onClick={() => {
-                          if (window.confirm("Discard this tab’s practice draft?")) {
+                          if (window.confirm("Discard this draft?")) {
                             handleCodeChange(solution?.starter_code || "");
-                            try {
-                              sessionStorage.removeItem(draftKey);
-                            } catch {}
                           }
                         }}
                       >
@@ -696,6 +742,7 @@ export function CodeDrawer({
                               onClick={() => {
                                 setColdSlate(false);
                                 setCode(savedDiskCode);
+                                void openAttempt(true);
                               }}
                               className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
                               style={{
@@ -725,6 +772,7 @@ export function CodeDrawer({
                               setColdSlate(true);
                               setCode(solution.starter_code || "");
                               setRunResult(null);
+                              void openAttempt(false);
                             }}
                             className="inline-flex items-center gap-1 text-[0.72rem] font-medium px-2 py-0.5 rounded border cursor-pointer"
                             style={{
@@ -1012,6 +1060,20 @@ export function CodeDrawer({
               )}
             </div>
           )}
+          {/* On a small screen the drawer covers the coach's banner. */}
+          {finishMessage && (
+            <p
+              role="status"
+              className="lg:hidden px-4 py-2 border-t text-[0.8rem] font-medium shrink-0"
+              style={{
+                backgroundColor: "var(--status-ok-bg)",
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {finishMessage}
+            </p>
+          )}
           {/* Action Footer */}
           <div
             className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
@@ -1073,6 +1135,11 @@ export function CodeDrawer({
               >
                 Review Code
               </button>
+              {!inScratch && solution && !solution.has_curated_tests && (
+                <span className="text-[0.74rem]" style={{ color: "var(--text-muted)" }}>
+                  Implement: no tests yet
+                </span>
+              )}
             </div>
 
             {resolved || inScratch ? null : mode === "simulating" ? (
@@ -1088,27 +1155,22 @@ export function CodeDrawer({
                 Finish Mock & Debrief
               </button>
             ) : mode === "reviewing" ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={!canPassRecall}
-                  title={
-                    canPassRecall
-                      ? "Record clean cold recall"
-                      : "Explain your approach in chat or pass local tests first to unlock Pass"
-                  }
-                  onClick={() => void onRecordReview(questId, true, hintsUsed)}
-                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  title="Save what you explained or coded"
+                  onClick={() => void finish("progressed")}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
                   style={{
                     backgroundColor: "var(--status-ok-bg)",
                     color: "var(--status-ok)",
                   }}
                 >
-                  Pass
+                  Finish
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onRecordReview(questId, true, Math.max(1, hintsUsed), 2)}
+                  onClick={() => void finish("shaky")}
                   className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
                   style={{
                     backgroundColor: "var(--status-warn-bg)",
@@ -1119,7 +1181,16 @@ export function CodeDrawer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onRecordReview(questId, false, Math.max(1, hintsUsed), 1)}
+                  title="Plan a check in 2 days"
+                  onClick={() => void finish("self_reported")}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)" }}
+                >
+                  I know this
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void finish("missed")}
                   className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
                   style={{
                     backgroundColor: "var(--status-danger-bg)",
@@ -1130,39 +1201,35 @@ export function CodeDrawer({
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <label
-                  className="flex items-center gap-1 text-[0.74rem]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Hints
-                  <select
-                    aria-label="Hints used"
-                    value={hintsUsed}
-                    onChange={(e) => setHintsUsed(Number(e.target.value))}
-                    className="rounded border px-1.5 py-0.5 text-[0.74rem] tabular-nums"
-                    style={{
-                      backgroundColor: "var(--bg-subtle)",
-                      borderColor: "var(--border-hairline)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <option value={0}>0 (Cold)</option>
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                    <option value={3}>3+</option>
-                  </select>
-                </label>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void onMarkSolved(questId, hintsUsed)}
-                  className="px-2.5 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                  onClick={() => void showSolution()}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)" }}
+                >
+                  Show me the solution
+                </button>
+                <button
+                  type="button"
+                  title="Plan a check in 2 days"
+                  onClick={() => void finish("self_reported")}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-subtle)", color: "var(--text-primary)" }}
+                >
+                  I solved it somewhere else
+                </button>
+                <button
+                  type="button"
+                  title="Save what you explained or coded"
+                  onClick={() => void finish("progressed")}
+                  className="px-2.5 py-1.5 rounded-md text-[0.76rem] font-medium cursor-pointer"
                   style={{
                     backgroundColor: "var(--status-ok-bg)",
                     color: "var(--status-ok)",
                   }}
                 >
-                  Mark Solved
+                  Finish
                 </button>
               </div>
             )}

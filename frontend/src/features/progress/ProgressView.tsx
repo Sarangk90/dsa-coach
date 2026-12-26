@@ -13,6 +13,8 @@ import { MatrixTab } from "./MatrixTab";
 import { PatternsTab } from "./PatternsTab";
 import { UpNextTab } from "./UpNextTab";
 
+const NOTE_KEY = "earlier-solves-note";
+
 interface ProgressViewProps {
   subTab: ProgressSubTab;
   onChangeSubTab: (tab: ProgressSubTab) => void;
@@ -55,6 +57,20 @@ export function ProgressView({
   const [editingDate, setEditingDate] = useState(false);
   const [dateDraft, setDateDraft] = useState(dashboard?.profile.interview_date || "");
 
+  const [noteRead, setNoteRead] = useState(() => {
+    try {
+      return localStorage.getItem(NOTE_KEY) === "read";
+    } catch {
+      return false;
+    }
+  });
+  const dismissNote = () => {
+    setNoteRead(true);
+    try {
+      localStorage.setItem(NOTE_KEY, "read");
+    } catch {}
+  };
+
   const days = dashboard?.profile.days_to_interview;
   const dateLabel =
     days == null
@@ -96,10 +112,12 @@ export function ProgressView({
           </div>
           <div className="studio-stats">
             <div data-testid="ever-learned-stat">
-              <strong>
-                {dashboard ? dashboard.stats.completed + "/" + dashboard.stats.total_problems : "—"}
-              </strong>
-              Problems learned
+              <strong>{dashboard?.stats.total_solved ?? "—"}</strong>
+              Problems solved
+            </div>
+            <div>
+              <strong>{dashboard?.stats.coded_count ?? "—"}</strong>
+              Coded on your own
             </div>
             <div data-testid="fresh-today-stat">
               <strong>
@@ -107,13 +125,26 @@ export function ProgressView({
                   ? dashboard.stats.readiness_score + "%"
                   : "—"}
               </strong>
-              <span>Estimated recall</span> across this track
-            </div>
-            <div>
-              <strong>{dashboard?.stats.memory_health?.fresh ?? "—"}</strong>
-              Fresh problems
+              Estimated recall
             </div>
           </div>
+          {dashboard && (
+            <p data-testid="track-stat" className="text-sm text-[var(--text-secondary)]">
+              {dashboard.stats.completed} of {dashboard.stats.total_problems} in{" "}
+              {source === "all" ? "all tracks" : "this track"}
+            </p>
+          )}
+          {!!dashboard?.stats.earlier_solves && !noteRead && (
+            <p className="studio-note">
+              <span>
+                Your {dashboard.stats.earlier_solves} earlier solves are kept. Each one moves up
+                when you code it again on your own.
+              </span>
+              <button type="button" onClick={dismissNote}>
+                OK
+              </button>
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-[var(--text-secondary)]">
             {!!dashboard?.stats.avg_stability_days && (
               <span>

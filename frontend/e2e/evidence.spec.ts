@@ -1,0 +1,179 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const GROUP_ANAGRAMS = [
+  "def group_anagrams(strs):",
+  "    groups = {}",
+  "    for s in strs:",
+  "        groups.setdefault(''.join(sorted(s)), []).append(s)",
+  "    return list(groups.values())",
+].join("\n");
+const PRODUCTS = [
+  "def product_except_self(nums):",
+  "    out = [1] * len(nums)",
+  "    left = right = 1",
+  "    for i in range(len(nums)):",
+  "        out[i] *= left",
+  "        left *= nums[i]",
+  "        out[-1 - i] *= right",
+  "        right *= nums[-1 - i]",
+  "    return out",
+].join("\n");
+
+/** Call the API like the app does, to prepare a test. */
+async function call(page: Page, path: string, body: unknown) {
+  return page.evaluate(
+    async ([path, body]) => {
+      const { csrf_token } = await (await fetch("/api/bootstrap")).json();
+      const res = await fetch(path as string, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Coach-Token": csrf_token },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(path + " " + res.status + " " + (await res.text()));
+      return res.json();
+    },
+    [path, body] as const
+  );
+}
+
+async function solve(page: Page, quest_id: string, code: string) {
+  const attempt = await call(page, "/api/attempts", { quest_id });
+  await call(page, "/api/solutions/" + quest_id + "/run", { code, attempt_id: attempt.id });
+  const res = await call(page, "/api/attempts/" + attempt.id + "/finish", {
+    outcome: "progressed",
+  });
+  expect(res.credit).toBe("coded");
+}
+
+async function startReview(page: Page, quest_id: string) {
+  const session = await call(page, "/api/sessions", {
+    mode: "reviewing",
+    quest_id,
+    blind_mode: true,
+  });
+  await page.goto("/?view=coach&session=" + session.id);
+  await page.getByRole("button", { name: "Workbench", exact: true }).click();
+  await expect(page.getByTestId("python-code-editor")).toBeVisible();
+}
+
+async function type(page: Page, code: string) {
+  await page.getByTestId("python-code-editor").locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(code);
+}
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+async function openPatterns(page: Page) {
+  await button(page, "Progress").click();
+  await page.getByRole("tab", { name: "Patterns" }).click();
+}
+
+const row = (page: Page, title: string) => page.getByTestId("problem-row").filter({ hasText: title });
+
+test("Finish asks for work first, then saves a passing run as Coded", async ({ page }) => {
+  await page.goto("/");
+  await openPatterns(page);
+  await button(page, "Practice Group Anagrams").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def group_anagrams");
+  await expect(page.getByLabel("Hints used")).toHaveCount(0);
+  await expect(button(page, "Show me the solution")).toBeVisible();
+  await expect(button(page, "I solved it somewhere else")).toBeVisible();
+
+  const banner = page.getByTestId("rep-closure-banner");
+  await button(page, "Finish").click();
+  await expect(banner).toContainText("Nothing to save yet");
+
+  await type(page, GROUP_ANAGRAMS);
+  await button(page, "Run").click();
+  await expect(page.getByText(/\d+\/\d+ tests passed/)).toBeVisible();
+  await button(page, "Finish").click();
+  await expect(banner).toContainText("Saved. Next review");
+  await expect(banner).toContainText("Coded");
+
+  await openPatterns(page);
+  await expect(row(page, "Group Anagrams")).toContainText("Coded");
+});
+
+test("Show me the solution records it first, then asks the coach", async ({ page }) => {
+  await page.goto("/");
+  await openPatterns(page);
+  await button(page, "Practice Rotate Image").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def rotate");
+  const recorded = page.waitForResponse((r) => /attempts\/[^/]+\/solution$/.test(r.url()));
+  await button(page, "Show me the solution").click();
+  expect((await (await recorded).json()).solution_shown_today).toBe(true);
+  await expect(page.getByText("Show me the solution.", { exact: true })).toBeVisible();
+  // Exposure alone earns nothing.
+  await expect(page.getByText(/what invariant/i).last()).toBeVisible();
+  await button(page, "Finish").click();
+  await expect(page.getByTestId("rep-closure-banner")).toContainText("Nothing to save yet");
+});
+
+test("a blind review hides the pattern, keeps the last run, and a miss shows the same day", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await solve(page, "arrays_hashing_product_of_array_except_self", PRODUCTS);
+  await startReview(page, "arrays_hashing_product_of_array_except_self");
+  for (const name of ["Finish", "Shaky (+2d)", "I know this", "Miss"])
+    await expect(button(page, name)).toBeEnabled();
+  await type(page, PRODUCTS + "\n# my last run");
+  await button(page, "Run").click();
+  await expect(page.getByText(/\d+\/\d+ tests passed/)).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/Arrays (& )?Hashing|arrays_hashing/i);
+
+  const tab = await context.newPage();
+  await tab.goto(page.url());
+  if (!(await tab.getByTestId("python-code-editor").isVisible()))
+    await button(tab, "Workbench").click();
+  await expect(tab.getByTestId("python-code-editor")).toContainText("# my last run");
+  await tab.close();
+
+  await button(page, "Miss").click();
+  await expect(page.getByTestId("rep-closure-banner")).toContainText("worth practising");
+  await openPatterns(page);
+  const problem = row(page, "Product of Array Except Self");
+  await expect(problem).toContainText("Needs a refresh");
+  await expect(problem).toContainText("Coded");
+});
+
+test("I know this plans a check and claims nothing", async ({ page }) => {
+  await page.goto("/");
+  await startReview(page, "arrays_hashing_subarray_sum_equals_k");
+  await button(page, "I know this").click();
+  await expect(page.getByTestId("rep-closure-banner")).toContainText("Noted.");
+  await page.getByRole("button", { name: /Review details/ }).click();
+  await expect(page.getByRole("dialog", { name: "Review details" })).toContainText(
+    "We'll check it in 2 days"
+  );
+});
+
+test("the header counts every solve, whatever track is selected", async ({ page }) => {
+  await page.route("**/api/dashboard?*", async (route) => {
+    const data = await (await route.fetch()).json();
+    data.stats.total_solved = 117;
+    data.stats.earlier_solves = 117;
+    data.stats.completed = data.source === "neetcode_150" ? 26 : 91;
+    await route.fulfill({ json: data });
+  });
+  await page.goto("/?view=progress");
+  const total = page.getByTestId("ever-learned-stat");
+  const track = page.getByTestId("track-stat");
+  await expect(total).toContainText("117");
+  await expect(track).toContainText("91 of");
+  await page.getByLabel("Curriculum track").selectOption("neetcode_150");
+  await expect(track).toContainText("26 of");
+  await expect(total).toContainText("117");
+
+  const note = page.getByText(/Your 117 earlier solves are kept/);
+  await expect(note).toBeVisible();
+  await button(page, "OK").click();
+  await expect(note).toHaveCount(0);
+  await page.reload();
+  await expect(total).toContainText("117");
+  await expect(note).toHaveCount(0);
+});

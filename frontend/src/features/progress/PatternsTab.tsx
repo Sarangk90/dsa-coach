@@ -237,16 +237,17 @@ export function PatternsTab({
                     {pat.problems.map((prob) => (
                       <div
                         key={prob.problem_id}
+                        data-testid="problem-row"
                         className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[0.84rem]"
                         style={{ borderColor: "var(--border-hairline)" }}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-medium truncate">{prob.title}</span>
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="font-medium">{prob.title}</span>
                           <MemoryStateBadge
                             state={prob.memory_state}
                             summary={prob.memory_summary}
                           />
-                          <MasteryBadge state={prob.mastery_state} />
+                          <MasteryBadge state={prob.mastery_state} earlierSolve={prob.earlier_solve} />
                           <span
                             className="text-[0.72rem] uppercase"
                             style={{ color: "var(--text-muted)" }}
@@ -289,14 +290,14 @@ export function PatternsTab({
                           <button
                             type="button"
                             aria-label={`${
-                              prob.mastery_state === "not_started" ? "Practice" : "Review"
+                              prob.solved ? "Review" : "Practice"
                             } ${prob.title}`}
                             onClick={() =>
                               onPracticeProblem(
                                 prob.problem_id,
                                 pat.pattern_id,
                                 prob.title,
-                                prob.mastery_state !== "not_started"
+                                prob.solved
                               )
                             }
                             className="px-2.5 py-1 rounded-md border text-[0.76rem] font-medium cursor-pointer"
@@ -305,7 +306,7 @@ export function PatternsTab({
                               color: "var(--text-primary)",
                             }}
                           >
-                            {prob.mastery_state === "not_started" ? "Practice" : "Review"}
+                            {prob.solved ? "Review" : "Practice"}
                           </button>
                         </div>
                       </div>

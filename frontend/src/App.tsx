@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, AttemptConflictError, streamChatTurn } from "./api/client";
 import type {
+  FinishOutcome,
   BriefingResponse,
   ChatMessage,
   CurriculumSource,
@@ -18,6 +19,7 @@ import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { CoachView, type RepClosureBanner } from "./features/coach/CoachView";
+import { stateLabel } from "./features/progress/MasteryBadge";
 import type { QnaSubmissionMeta } from "./features/coach/MessageVisualizations";
 import { VisualTraceDrawer } from "./features/coach/VisualTraceDrawer";
 import { ProgressView } from "./features/progress/ProgressView";
@@ -112,8 +114,6 @@ export function App() {
   const [streamingThinking, setStreamingThinking] = useState("");
   const [streamingTools, setStreamingTools] = useState<string[]>([]);
   const [finishing, setFinishing] = useState(false);
-  const [runPassedForQuest, setRunPassedForQuest] = useState<string | null>(null);
-  const [evidence, setEvidence] = useState<string | null>(null);
   const [failedScore, setFailedScore] = useState<null | (() => void)>(null);
   const [recovered, setRecovered] = useState("");
   const requestSeq = useRef(0);
@@ -214,8 +214,6 @@ export function App() {
       setVisualTrace(null);
       setTurnTraces({});
       setDrawerTab("code");
-      setRunPassedForQuest(null);
-      setEvidence(null);
       setRepClosure(null);
       setDrawerOpen(false);
       setSessionStartedAt(clockStart(created));
@@ -242,8 +240,6 @@ export function App() {
         activeSessionIdRef.current = res.session.id;
         setActiveSession(res.session);
         setMessages(res.messages);
-        setEvidence(null);
-        setRunPassedForQuest(null);
         setRepClosure(null);
         setSessionStartedAt(clockStart(res.session));
         const history = groupTraces(res.visual_traces);
@@ -381,18 +377,6 @@ export function App() {
       turnSeqRef.current += 1;
       setRepClosure(null);
       setRecovered("");
-      const help =
-        !options?.preference &&
-        /review my current Python|failed local tests|give me a hint|help me/i.test(text);
-      if (
-        !options?.isKickoff &&
-        !options?.preference &&
-        !help &&
-        !/^(skip|next|start|let.s|can you|please|i don.t know)/i.test(text) &&
-        text.trim().split(/\s+/).length >= 8 &&
-        /because|invariant|maintain|store|track|iterate|return|update|compare|O\(/i.test(text)
-      )
-        setEvidence(targetSession.current_quest);
 
       const optimisticUser: ChatMessage = {
         id: `local-${Date.now()}`,
@@ -436,7 +420,6 @@ export function App() {
         await streamChatTurn(targetSessionId, text, {
           turnId,
           source: sourceRef.current,
-          assistance: help,
           attemptKey: targetSession.metadata.review_queue ? targetSession.current_quest : undefined,
           signal: controller.signal,
           onEvent: (ev) => {
@@ -532,21 +515,13 @@ export function App() {
                     quest_id?: string;
                     title?: string;
                     next_review_date?: string | null;
-                    memory_summary?: string;
-                    pattern_progress?: number | null;
+                    message?: string;
                   }
                 | undefined;
               if (repLogged && repLogged.quest_id && !targetSession.metadata.review_queue) {
-                const detailParts = [
-                  repLogged.memory_summary,
-                  repLogged.next_review_date ? `Next due ${repLogged.next_review_date}` : null,
-                ].filter(Boolean);
                 setRepClosure({
-                  headline:
-                    repLogged.kind === "review"
-                      ? `Logged recall: ${repLogged.title || repLogged.quest_id}`
-                      : `Logged solve: ${repLogged.title || repLogged.quest_id}`,
-                  detail: detailParts.join(" · ") || "Progress updated",
+                  headline: repLogged.message || "Progress updated.",
+                  detail: repLogged.title || "",
                 });
               }
               invalidateProgress();
@@ -747,8 +722,6 @@ export function App() {
         setVisualTrace(null);
         setDrawerOpen(false);
         setDrawerTab("code");
-        setRunPassedForQuest(null);
-        setEvidence(null);
         await sendMessage("Let’s review " + updated.display_title + ".", updated, {
           isKickoff: true,
           includeOpening: false,
@@ -938,54 +911,37 @@ export function App() {
     );
   };
 
-  const handleMarkSolved = async (questId: string, hintsUsed: number) => {
-    const res = await api.recordSolve(
-      { quest_id: questId, success: true, hints_used: hintsUsed, source },
-      `solve-${activeSession?.id}-${questId}`
-    );
-    invalidateProgress();
-    const label = hintsUsed === 0 ? "No hints reported" : `${hintsUsed} hints`;
-    setRepClosure({
-      headline: res.already_completed
-        ? `${res.title} already logged`
-        : `Logged "${res.title}" (${label})`,
-      detail: `Pattern mastery ${res.pattern_progress}%`,
-    });
-  };
-
-  const handleRecordReview = async (
-    questId: string,
-    success: boolean,
-    hintsUsed: number,
-    days?: number
-  ) => {
-    if (!activeSession || pending.current) return;
+  /** The learner says the attempt is over. The server decides what it is worth. */
+  const handleFinish = async (outcome: FinishOutcome, attemptId?: string) => {
+    if (!activeSession?.current_quest || pending.current) return null;
     pending.current = true;
-    const id = activeSession.id;
+    const { id, current_quest } = activeSession;
     try {
-      const res = await api.recordReview(
-        {
-          quest_id: questId,
-          session_id: id,
-          success,
-          hints_used: hintsUsed,
-          next_review_in_days: days ?? null,
-        },
-        activeSession.metadata.review_queue ? questId : id + "." + questId
-      );
+      const attempt =
+        attemptId ??
+        (await api.openAttempt({ quest_id: current_quest, session_id: id, source })).id;
+      const res = await api.finishAttempt(attempt, outcome);
       invalidateProgress();
       const saved = await api.getSessionMessages(id);
-      if (activeSessionIdRef.current !== id) return;
+      if (activeSessionIdRef.current !== id) return res;
       setActiveSession(saved.session);
-      if (!saved.session.metadata.review_queue)
-        setRepClosure({
-          headline: "Review recorded",
-          detail: res.memory_summary || "Next due " + res.next_review_date,
-        });
+      const proven = res.credit && res.credit !== "self_reported";
+      setRepClosure({ headline: res.message, detail: proven ? stateLabel(res.state) : "" });
+      return res;
     } catch (err) {
       notify((err as Error).message, "error");
+      return null;
     } finally {
       pending.current = false;
+    }
+  };
+
+  const handleShowSolution = async (attemptId: string) => {
+    try {
+      await api.showSolution(attemptId);
+      await sendMessage("Show me the solution.");
+    } catch (err) {
+      notify((err as Error).message, "error");
     }
   };
 
@@ -1007,10 +963,6 @@ export function App() {
       setFinishing(false);
     }
   };
-
-  const canPassRecall =
-    Boolean(evidence && evidence === activeSession?.current_quest) ||
-    (activeSession?.current_quest !== null && runPassedForQuest === activeSession?.current_quest);
 
   return (
     <div className="h-full flex flex-col">
@@ -1063,7 +1015,6 @@ export function App() {
             retryScore={failedScore}
             onMore={() => void handleStartSuggestedReview(true, false, true)}
             onResume={(id) => void loadSession(id)}
-            onEdit={() => setRunPassedForQuest(null)}
             messages={messages}
             briefing={briefing}
             dashboard={dashboardQuery.data}
@@ -1100,7 +1051,6 @@ export function App() {
             blindMode={Boolean(activeSession?.blind_mode)}
             onRevealPattern={() => void handleToggleBlindMode()}
             mode={activeSession?.mode || "greeting"}
-            canPassRecall={canPassRecall}
             theme={theme}
             drawerTab={drawerTab}
             onOpenEditor={() => {
@@ -1121,11 +1071,10 @@ export function App() {
             renderTrace={(trace) => <VisualTraceDrawer trace={trace} />}
             onReviewCode={handleReviewCode}
             onDebugWithCoach={handleDebugWithCoach}
-            onMarkSolved={handleMarkSolved}
-            onRecordReview={handleRecordReview}
+            onFinish={handleFinish}
+            onShowSolution={handleShowSolution}
             onNotify={notify}
             onRunPassed={() => {
-              setRunPassedForQuest(activeSession?.current_quest ?? null);
               if (activeSession?.metadata.review_queue)
                 setActiveSession((prev) =>
                   prev?.id === activeSession.id

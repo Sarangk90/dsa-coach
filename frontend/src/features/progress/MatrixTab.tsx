@@ -21,7 +21,6 @@ export function MatrixTab({ matrix, onPracticeProblem }: MatrixTabProps) {
     name: string;
     day: string;
     marker: string;
-    hints?: number;
     time?: number | null;
   } | null>(null);
 
@@ -69,9 +68,9 @@ export function MatrixTab({ matrix, onPracticeProblem }: MatrixTabProps) {
             <span className="tabular-nums">{selected.day}</span>
             <span className="mx-2" style={{ color: "var(--text-muted)" }}>·</span>
             <span>{CELL_STYLES[selected.marker]?.label || selected.marker}</span>
-            {selected.hints !== undefined && (
+            {!!selected.time && (
               <span className="ml-2 tabular-nums" style={{ color: "var(--text-muted)" }}>
-                ({selected.hints} hints{selected.time ? `, ${selected.time}m` : ""})
+                ({selected.time}m)
               </span>
             )}
           </div>
@@ -173,7 +172,6 @@ function FragmentPatternRows({
     name: string;
     day: string;
     marker: string;
-    hints?: number;
     time?: number | null;
   }) => void;
   onPracticeProblem: (questId: string, patternId: string, title: string, blind?: boolean) => void;
@@ -215,7 +213,7 @@ function FragmentPatternRows({
                   prob.problem_id,
                   pattern.pattern_id,
                   prob.name,
-                  prob.status !== "todo"
+                  prob.solved
                 )
               }
               className="text-left font-medium hover:underline cursor-pointer truncate max-w-[210px] block"
@@ -224,7 +222,7 @@ function FragmentPatternRows({
             </button>
           </td>
           <td className="px-2 py-1.5">
-            <MasteryBadge state={prob.mastery_state} />
+            <MasteryBadge state={prob.mastery_state} earlierSolve={prob.earlier_solve} />
           </td>
           {days.map((d) => {
             const marker = prob.cells[d];
@@ -251,7 +249,6 @@ function FragmentPatternRows({
                         name: prob.name,
                         day: d,
                         marker,
-                        hints: ev?.hints_used,
                         time: ev?.time_minutes,
                       })
                     }

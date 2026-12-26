@@ -108,12 +108,14 @@ async def open_practice(
     session_id: str | None,
     source: str,
     saved_code: str | None = None,
+    saved_at: datetime | None = None,
     blank: bool = False,
     now: datetime | None = None,
 ) -> Attempt:
     """Open or continue the practice attempt of a problem.
 
-    ``saved_code`` is the solution file that the learner sees now. ``blank``
+    ``saved_code`` is the solution file that the learner sees now. A file that
+    changed (``saved_at``) during an attempt without help is own work. ``blank``
     means they chose an empty editor: what they write next is their own work,
     also if it is equal to the saved solution. The exposure stays recorded.
     """
@@ -142,9 +144,15 @@ async def open_practice(
                 s["digest"] == digest and _shown_at(s).date() == now.date()
                 for s in attempt.solutions_shown
             )
+            own_file = (
+                saved_at is not None
+                and saved_at > attempt.started_at
+                and not attempt.solutions_shown
+            )
             if (
                 completion is not None
                 and completion.success
+                and not own_file
                 and digest is not None
                 and not known_today
                 and not _is_own_work_today(attempts, digest, now)

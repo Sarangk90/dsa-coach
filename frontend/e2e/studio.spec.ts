@@ -73,7 +73,7 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await expect(traceDrawer.getByText(/Shrink left pointer past A/i)).toBeVisible();
   });
 
-  test("Progress Overview, Pattern Drill persistence, Takeaways, Local Python Runner, Blind Mode, and Cold Verified solve", async ({
+  test("Progress Overview, Pattern Drill persistence, Takeaways, Local Python Runner, Blind Mode, and a coded solve", async ({
     page,
   }) => {
     await page.goto("/");
@@ -174,16 +174,16 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     await expect(page.getByText("solutions/two_sum.py")).toBeVisible();
     await expect(editor).toContainText("# kept across blind toggle");
 
-    // 7. Mark Solved (0 hints = Cold Verified) -> Progress shows Memory Health bar & Fresh Today!
-    await page.getByRole("button", { name: "Mark Solved" }).click();
+    // 7. Finish -> the run decides the credit, and Progress shows it
+    await page.getByRole("button", { name: "Finish", exact: true }).click();
     const closure = page.getByTestId("rep-closure-banner");
     await expect(closure).toBeVisible();
-    await expect(closure).toContainText(/No hints reported/i);
+    await expect(closure).toContainText(/Saved\..*Coded/);
 
     await page.getByRole("button", { name: "Progress" }).click();
     await page.getByRole("tab", { name: "Overview" }).click();
     await expect(page.getByTestId("memory-health-bar")).toBeVisible();
-    await expect(page.getByTestId("ever-learned-stat")).toContainText("1/");
+    await expect(page.getByTestId("ever-learned-stat")).toContainText(/[1-9]\d*\s*Problems solved/);
 
     // 8. Matrix sub-tab renders cleanly with active cell
     await page.getByRole("tab", { name: "Matrix" }).click();
@@ -211,7 +211,7 @@ test.describe("DSA Coach Unified Socratic Studio", () => {
     // Because Two Sum was already solved and has saved code, it enters Reviewing mode on Blank Slate!
     await expect(page.getByTestId("cold-slate-badge")).toBeVisible();
     await expect(page.getByTestId("python-code-editor")).toContainText("raise NotImplementedError");
-    await expect(page.getByRole("button", { name: "Pass", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "I know this", exact: true })).toBeVisible();
 
     // Clicking "View Saved" reveals the preserved file on disk without overwriting it!
     await page.getByRole("button", { name: /View Saved/i }).click();
