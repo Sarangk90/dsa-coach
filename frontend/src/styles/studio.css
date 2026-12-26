@@ -371,6 +371,8 @@
 }
 .result-note strong { font-weight: 600; color: var(--text-primary); }
 .result-note button { min-height: 44px; padding-inline: .6rem; cursor: pointer; }
+.result-note { flex-wrap: wrap; }
+.result-note .result-choice { font-weight: 600; color: var(--accent); }
 .explanation-ticks, .explanation-ticks ul {
   display: flex;
   flex-wrap: wrap;

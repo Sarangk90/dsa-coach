@@ -12,9 +12,12 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..domain.credit import POINTS, is_independent, known_points
+from ..domain.result_card import LABELS
 from ..services.attempts import (
     FinishResult,
     answer_message,
+    finished_today,
+    peek_attempt,
     record_points,
     record_solution_shown,
     session_attempt,
@@ -30,12 +33,18 @@ SolutionKind = Literal[
 ]
 Point = Literal["approach", "why", "edge_cases", "complexity"]
 
+MissReason = Literal["approach", "why", "edge_cases", "complexity", "code"]
+
 _NO_PROBLEM = "No problem is open. Call start_quest first."
 _NOT_AN_ANSWER = "That message is not an answer to this question."
 
 
 class ShowSolutionInput(BaseModel):
     kind: SolutionKind = Field(description="What you are about to show")
+
+
+class SuggestMissInput(BaseModel):
+    reason: MissReason = Field(description="The part where the student is stuck")
 
 
 class RecordExplanationInput(BaseModel):
@@ -164,3 +173,33 @@ async def record_explanation(
     else:
         message = "All four points are accepted. The student can finish now."
     return ToolResult(success=True, data=data, message=message)
+
+
+@tool(
+    name="suggest_miss",
+    description=(
+        "Ask the student on the screen if they want to stop and revisit the open "
+        "problem tomorrow. Call it after two different nudges did not help, or when "
+        "the student wants to stop. It records nothing: only the student can decide. "
+        "Never say that a miss is recorded."
+    ),
+    category="consolidated",
+    args_schema=SuggestMissInput,
+)
+async def suggest_miss(
+    db: Database, reason: MissReason, session_id: str | None = None
+) -> ToolResult:
+    """Offer a miss to the learner. Change nothing."""
+    session = await db.get_session(session_id) if session_id else None
+    attempt = await peek_attempt(db, session) if session else None
+    if attempt is None:
+        return ToolResult(success=False, error=_NO_PROBLEM)
+    if await finished_today(db, attempt):
+        return ToolResult(
+            success=False, error="The student already finished this problem today."
+        )
+    return ToolResult(
+        success=True,
+        data={"reason": reason, "label": LABELS[reason], "attempt_id": attempt.id},
+        message="The student sees the question now. Nothing is recorded.",
+    )

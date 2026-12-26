@@ -5,11 +5,11 @@ Workflow-level tools are defined in their category modules:
 - pattern_learning.py: list_patterns, get_pattern_details, diagnose_understanding, record_learning, get_teaching_context
 - progress_review.py: get_progress_summary, record_review, reschedule_review, manage_solution, review_code
 - curriculum_overview.py: get_curriculum_overview
-- evidence.py: show_solution, record_explanation
+- evidence.py: show_solution, record_explanation, suggest_miss
 """
 
 from .curriculum_overview import get_curriculum_overview
-from .evidence import record_explanation, show_solution
+from .evidence import record_explanation, show_solution, suggest_miss
 from .pattern_learning import (
     diagnose_understanding,
     get_pattern_details,
@@ -53,4 +53,5 @@ __all__ = [
     "show_visual_trace",
     "show_solution",
     "record_explanation",
+    "suggest_miss",
 ]

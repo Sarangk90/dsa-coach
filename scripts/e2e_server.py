@@ -32,6 +32,7 @@ from dsa_coach.storage.models import QuestCompletion  # noqa: E402
 # A learner message that starts with the key makes the coach call these tools.
 _SCRIPTED_TOOLS: dict[str, list[tuple[str, dict]]] = {
     "My idea:": [("record_explanation", {"points": ["approach", "why"]})],
+    "I am stuck": [("suggest_miss", {"reason": "edge_cases"})],
     "Also:": [("record_explanation", {"points": ["edge_cases", "complexity"]})],
 }
 
@@ -52,6 +53,13 @@ async def _mock_stream_ai_response_with_tools(
         tool_result_text = " ".join(
             str(b.get("content", "")) for b in raw_content if isinstance(b, dict)
         )
+        if '"reason"' in tool_result_text:
+            reply_text = "Shall we come back to it tomorrow?"
+            yield StreamChunk(type="text_delta", text=reply_text)
+            yield StreamChunk(
+                type="response_complete", response=LLMResponse(content=reply_text)
+            )
+            return
         if '"accepted"' in tool_result_text or '"card"' in tool_result_text:
             reply_text = "Yes. You said that in your own words."
             yield StreamChunk(type="text_delta", text=reply_text)

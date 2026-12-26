@@ -18,6 +18,7 @@ import type {
   ExplanationPoint,
   DashboardSummary,
   SessionDetail,
+  SessionResult,
   RunSolutionResponse,
   SessionMode,
   VisualTracePayload,
@@ -55,7 +56,10 @@ interface CoachViewProps {
   finishing: boolean;
   /** The card of the last result, if one should show. */
   result: ReactNode;
+  finished: SessionResult | null;
   points: ExplanationPoint[];
+  /** The question from the coach: revisit this tomorrow? */
+  missPrompt: ReactNode;
   session: SessionDetail | null;
   onAction: (a: string) => void;
   onResume: (id: string) => void;
@@ -118,7 +122,9 @@ export function CoachView({
   onFinishMock,
   finishing,
   result,
+  finished,
   points,
+  missPrompt,
   session,
   onAction,
   onResume,
@@ -521,6 +527,7 @@ export function CoachView({
           {/* Quiet Bottom Composer */}
           <div className="px-4 sm:px-6 pb-4 pt-2 shrink-0">
             <div className="mx-auto w-full max-w-[636px] space-y-2">
+              {!lab && !streaming && missPrompt}
               {!lab && <ExplanationTicks points={points} />}
               {retryScore && <button onClick={retryScore}>Score wasn’t saved · Retry score</button>}
               {current && session && !meta?.mock_started_at && (
@@ -740,6 +747,7 @@ export function CoachView({
           onDebugWithCoach={onDebugWithCoach}
           onFinish={onFinish}
           result={inDrawer ? card : null}
+          finished={finished}
           onShowSolution={onShowSolution}
           onFinishMock={onFinishMock}
           onNotify={onNotify}

@@ -243,3 +243,45 @@ test("on a small screen the card shows inside the editor", async ({ page }) => {
   for (const each of await card.getByRole("button").all())
     expect((await each.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
+
+test("the coach asks before a problem is marked as missed", async ({ page }) => {
+  const title = "Rotate Image";
+  const composer = page.getByLabel("Message DSA Coach");
+  const prompt = page.getByTestId("miss-suggestion");
+  const getStuck = async () => {
+    await composer.fill("I am stuck");
+    await composer.press("Enter");
+    await expect(prompt).toContainText("Revisit this tomorrow? You were stuck on the edge cases.");
+  };
+  await page.goto("/");
+  await openPatterns(page);
+  const before = await row(page, title).textContent();
+  await button(page, "Practice " + title).click();
+  await button(page, "Start Session").click();
+  const editor = page.getByTestId("python-code-editor");
+  await expect(editor).toBeVisible();
+  await expect(page.getByText(/what invariant/i)).toBeVisible();
+
+  await getStuck();
+  await button(page, "Keep trying").click();
+  await expect(prompt).toHaveCount(0);
+  await openPatterns(page);
+  expect(await row(page, title).textContent()).toBe(before);
+  await button(page, "Coach").click();
+
+  await getStuck();
+  await button(page, "Yes, tomorrow").click();
+  await expect(page.getByTestId("result-card")).toContainText(
+    "You found something worth practising."
+  );
+  await expect(prompt).toHaveCount(0);
+
+  // The next run belongs to a new attempt.
+  await type(page, "def rotate(matrix):\n    return 0");
+  const ran = page.waitForResponse((r) => r.url().endsWith("/run"));
+  await button(page, "Run").click();
+  expect((await (await ran).json()).evidence).toBe("saved");
+  await expect(page.getByText("This run was not saved")).toHaveCount(0);
+  await openPatterns(page);
+  await expect(row(page, title)).toContainText("Needs a refresh");
+});

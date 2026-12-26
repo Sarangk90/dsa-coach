@@ -9,6 +9,7 @@ import type {
   ProgressSubTab,
   ReviewItem,
   RunSolutionResponse,
+  MissSuggested,
   ResultCardData,
   SessionDetail,
   SessionResult,
@@ -21,6 +22,7 @@ import { SessionsDrawer } from "./components/SessionsDrawer";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { CoachView } from "./features/coach/CoachView";
+import { MissSuggestion } from "./features/coach/MissSuggestion";
 import { ResultCard } from "./features/coach/ResultCard";
 import { stateLabel } from "./features/progress/MasteryBadge";
 import type { QnaSubmissionMeta } from "./features/coach/MessageVisualizations";
@@ -125,6 +127,7 @@ export function App() {
   const pending = useRef(false);
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(null);
   const [result, setResult] = useState<SessionResult | null>(null);
+  const [missSuggested, setMissSuggested] = useState<MissSuggested | null>(null);
   const [pendingLaunch, setPendingLaunch] = useState<{
     title: string;
     description: string;
@@ -530,6 +533,8 @@ export function App() {
                     card?: ResultCardData | null;
                   }
                 | undefined;
+              if (ev.data.miss_suggested)
+                setMissSuggested(ev.data.miss_suggested as MissSuggested);
               if (repLogged?.quest_id) {
                 setResult({
                   questId: repLogged.quest_id,
@@ -976,6 +981,14 @@ export function App() {
     };
   };
 
+  // The question is about one problem, so a result or another problem closes it.
+  useEffect(() => {
+    setMissSuggested(null);
+  }, [activeSession?.id, activeSession?.current_quest]);
+  useEffect(() => {
+    if (result?.status === "recorded") setMissSuggested(null);
+  }, [result]);
+
   const handleShowSolution = async (attemptId: string) => {
     try {
       await api.showSolution(attemptId);
@@ -1087,6 +1100,16 @@ export function App() {
                   onward={onward()}
                   onDone={() => void startFreshSession({ mode: "greeting" })}
                   onDismiss={() => setResult(null)}
+                />
+              )
+            }
+            finished={result}
+            missPrompt={
+              missSuggested && (
+                <MissSuggestion
+                  label={missSuggested.label}
+                  onKeepTrying={() => setMissSuggested(null)}
+                  onMiss={() => void handleFinish("missed", missSuggested.attempt_id)}
                 />
               )
             }

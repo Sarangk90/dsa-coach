@@ -49,5 +49,5 @@ make check                           # lint + format + typecheck + test
 - **`dsa_coach/domain/`**: Pure zero-I/O domain logic (`credit.py` evidence rules and problem states, `mastery.py` pattern score, `memory_decay.py`, `readiness.py`, `review_scheduling.py`).
 - **`dsa_coach/services/`**: `attempts.py` (open an attempt, record runs, explanations and shown solutions, finish), `progress_recorder.py` (the only writer of memory, dates and events), `mastery_service.py` (one source of problem states for every reader), `dashboard_service.py` (async dashboard/schedule/matrix/roadmaps), `drill_service.py` (curriculum-backed leak-proof Pattern Drill), `takeaway_service.py` (idempotent session distillation).
 - **`dsa_coach/runner/`**: Hardened Python 3 subprocess runner (`executor.py`), Jedi autocomplete (`completer.py`), and curated `problem_specs/`.
-- **`dsa_coach/tools/`**: 19 async agent tools (`registry.py`, `evidence.py`, `session_quest.py`, `pattern_learning.py`, `progress_review.py`, `curriculum_overview.py`, `visual_trace.py`).
+- **`dsa_coach/tools/`**: 20 async agent tools (`registry.py`, `evidence.py`, `session_quest.py`, `pattern_learning.py`, `progress_review.py`, `curriculum_overview.py`, `visual_trace.py`).
 - **`frontend/`**: React 19 + TypeScript + Tailwind v4 + CodeMirror 6 + TanStack Query + Mermaid/dsviz visualizations.

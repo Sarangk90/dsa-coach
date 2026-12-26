@@ -401,7 +401,7 @@ class SDKCoachAgent:
             return "code_review" in self.get_active_skills()
         if name == "show_visual_trace":
             return not self._is_blind_mode()
-        if name == "record_review":
+        if name in {"record_review", "suggest_miss"}:
             return (
                 not teaching
                 and item["status"] == "pending"
@@ -794,6 +794,7 @@ class SDKCoachAgent:
                     curriculum_mode = None
                     rep_logged: dict[str, Any] | None = None
                     open_workbench = False
+                    miss_suggested: dict[str, str] | None = None
                     for tc, raw_res in zip(
                         response.tool_calls, raw_results, strict=False
                     ):
@@ -814,6 +815,10 @@ class SDKCoachAgent:
                             and raw_res.success
                         ):
                             open_workbench = True
+                        if tc.name == "suggest_miss" and raw_res.success:
+                            miss_suggested = {
+                                k: raw_res.data[k] for k in ("label", "attempt_id")
+                            }
                         if (
                             tc.name == "show_visual_trace"
                             and raw_res.success
@@ -868,6 +873,8 @@ class SDKCoachAgent:
                         state_payload["open_workbench"] = True
                     if rep_logged is not None:
                         state_payload["rep_logged"] = rep_logged
+                    if miss_suggested:
+                        state_payload["miss_suggested"] = miss_suggested
                     yield AgentStreamEvent(type="state_updated", data=state_payload)
 
                     assistant_content: list[dict[str, Any]] = []

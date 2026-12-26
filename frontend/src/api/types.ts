@@ -267,6 +267,11 @@ export interface ResultCardData {
   note: string;
   next_step: string;
 }
+/** The coach thinks that the learner is stuck. Nothing is recorded yet. */
+export interface MissSuggested {
+  label: string;
+  attempt_id: string;
+}
 /** What the last finished attempt showed, from a button or from the coach. */
 export interface SessionResult {
   questId: string;

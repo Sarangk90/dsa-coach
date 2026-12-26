@@ -443,3 +443,85 @@ async def test_the_coach_result_carries_the_card(coach, reviewer, db, monkeypatc
         if e.type == "state_updated" and "rep_logged" in e.data
     ]
     assert rep["card"]["headline"] == "You solved Two Sum on your own!"
+
+
+# ==================== The coach suggests a miss ====================
+
+
+def stuck_on(reason: str):
+    return ("suggest_miss", {"reason": reason})
+
+
+async def _everything(db) -> tuple:
+    return (
+        await db.get_attempts("default", TWO_SUM),
+        await db.get_practice_events("default"),
+        await db.get_completed_quests("default"),
+    )
+
+
+@pytest.mark.parametrize("who", ["coach", "reviewer"])
+async def test_a_suggested_miss_changes_nothing(who, coach, reviewer, db, monkeypatch):
+    scripted = {"coach": coach, "reviewer": reviewer}[who]
+    fixture = Coach(db, scripted.agent, monkeypatch)
+    attempt = await fixture.attempt()
+    before = await _everything(db)
+    calls = [
+        ToolCall(id=f"t{i}", name="suggest_miss", arguments={"reason": reason})
+        for i, reason in enumerate(("why", "edge_cases"))
+    ]
+    fixture.script = [
+        LLMResponse(content="", tool_calls=calls),
+        LLMResponse(content="Shall we come back to it tomorrow?"),
+    ]
+    events = [e async for e in fixture.agent.run_stream("I am stuck")]
+    [prompt] = [
+        e.data["miss_suggested"]
+        for e in events
+        if e.type == "state_updated" and "miss_suggested" in e.data
+    ]
+    assert prompt == {"label": "the edge cases", "attempt_id": attempt.id}
+    assert await _everything(db) == before
+
+
+async def test_only_practice_and_reviews_can_suggest_a_miss(coach, db):
+    allowed = set()
+    for mode in SessionMode:
+        if mode != SessionMode.SIMULATING:
+            await coach.agent.set_mode(mode, quest_id=TWO_SUM)
+            if "suggest_miss" in {t["name"] for t in coach.agent.get_tools_for_llm()}:
+                allowed.add(mode)
+    assert allowed == {SessionMode.PRACTICING, SessionMode.REVIEWING}
+    coach.agent.session.session.metadata["mock_started_at"] = "2026-03-01T09:00:00"
+    assert coach.agent.get_tools_for_llm() == []
+
+
+async def test_a_lesson_cannot_suggest_a_miss(reviewer):
+    reviewer.agent.workflow.state.mode = SessionMode.REVIEWING
+    await reviewer.turn("Hello")
+    assert "suggest_miss" in reviewer.offered
+    await reviewer.turn("Teach me", tools=[("start_relearning", {})])
+    assert "suggest_miss" not in reviewer.offered
+
+
+async def test_a_suggested_miss_needs_a_known_reason_and_open_work(coach, db):
+    session_id = coach.agent.session.session.id
+
+    async def suggest(reason: str):
+        return await ToolRegistry().execute(
+            "suggest_miss",
+            db=db,
+            user_id="default",
+            session_id=session_id,
+            reason=reason,
+        )
+
+    result = await suggest("why")
+    assert result.success is False and "No problem is open" in str(result.error)
+    await prove(db, session_id=session_id)
+    assert (await suggest("laziness")).success is False
+    assert (await suggest("why")).success is True
+    await coach.finish()
+    await coach.attempt()  # the editor opens the next attempt
+    result = await suggest("why")
+    assert result.success is False and "already finished" in str(result.error)

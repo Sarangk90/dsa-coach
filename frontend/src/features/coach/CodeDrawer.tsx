@@ -21,6 +21,7 @@ import type {
   CurriculumSource,
   FinishOutcome,
   FinishResult,
+  SessionResult,
   RunSolutionResponse,
   SessionMode,
   SolutionResponse,
@@ -48,6 +49,7 @@ interface CodeDrawerProps {
   onFinish: (outcome: FinishOutcome, attemptId?: string) => Promise<FinishResult | null>;
   /** The result, when this drawer covers the conversation. */
   result: React.ReactNode;
+  finished: SessionResult | null;
   onShowSolution: (attemptId: string) => Promise<void>;
   onFinishMock?: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
@@ -96,6 +98,7 @@ export function CodeDrawer({
   onDebugWithCoach,
   onFinish,
   result,
+  finished,
   onShowSolution,
   onFinishMock,
   onNotify,
@@ -466,14 +469,17 @@ export function CodeDrawer({
 
   const finish = async (outcome: FinishOutcome) => {
     const opened = await currentAttempt();
-    const res = await onFinish(outcome, opened?.id);
-    if (!res || questId !== questIdRef.current) return;
-    // Open the next attempt now: from here, changes to the file are new work.
-    if (res.status === "recorded" && !attempt) {
-      rememberBlank(false);
-      void openAttempt(!coldSlate);
-    }
+    await onFinish(outcome, opened?.id);
   };
+  // The buttons here, the coach and "Yes, tomorrow" can all finish the attempt. Open
+  // the next one now: from here, changes to the file are new work.
+  useEffect(() => {
+    if (finished?.status !== "recorded" || attempt || !attemptRef.current) return;
+    // The coach can finish one problem and open another in the same step.
+    if (loadedQuestIdRef.current !== questId) return;
+    rememberBlank(false);
+    void openAttempt(!coldSlate);
+  }, [finished]);
   const showSolution = async () => {
     const opened = await currentAttempt();
     if (!opened) return onNotify("Could not reach the server. Try again.", "error");
