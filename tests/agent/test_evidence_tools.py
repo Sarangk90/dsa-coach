@@ -10,8 +10,12 @@ from dsa_coach.agent.sdk_agent import SDKCoachAgent
 from dsa_coach.agent.workflows import SessionMode
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.domain.credit import POINTS
-from dsa_coach.services.attempts import finish_attempt, session_attempt
-from dsa_coach.services.practice import practice_activity
+from dsa_coach.services.attempts import (
+    finish_attempt,
+    peek_attempt,
+    session_attempt,
+)
+from dsa_coach.services.practice import practice_activity, slot
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import manage_solution
 from dsa_coach.tools.registry import ToolRegistry
@@ -96,8 +100,9 @@ async def reviewer(db, tmp_path, monkeypatch):
     return Coach(db, agent, monkeypatch)
 
 
-def explain(*points: str):
-    return ("record_explanation", {"points": list(points or POINTS)})
+def explain(*points: str, ago: int = 0):
+    args: dict = {"points": list(points or POINTS)}
+    return ("record_explanation", args | ({"messages_ago": ago} if ago else {}))
 
 
 async def test_questions_and_hints_leave_full_credit(coach):  # scenarios 1, 2
@@ -296,3 +301,123 @@ async def test_done_after_the_finish_button_returns_the_saved_result(coach, db):
     assert result["success"] and result["data"]["message"] == saved.message
     assert "Not finished yet" not in str(result)
     assert len(await db.get_practice_events("default")) == 1
+
+
+# ==================== Points from earlier messages ====================
+
+GROUP_ANAGRAMS = "arrays_hashing_group_anagrams"
+
+
+def switch_to(quest_id: str):
+    return ("start_quest", {"quest_id": quest_id})
+
+
+async def _said(coach, text: str):
+    messages = await coach.db.get_messages(coach.agent.session.session.id)
+    return next(m for m in messages if m.role == "user" and m.content == text)
+
+
+async def test_point_from_an_earlier_message(coach):
+    await coach.turn("I keep the numbers I saw in a hashmap")
+    [result] = await coach.turn("What next?", tools=[explain("approach", ago=1)])
+    assert result["success"], result
+    message = await _said(coach, "I keep the numbers I saw in a hashmap")
+    point = (await coach.attempt()).explanation["approach"]
+    assert point["message_id"] == message.turn_id
+    assert point["at"] == message.created_at.isoformat()
+
+
+@pytest.mark.parametrize(("ago", "independent"), [(1, True), (0, False)])
+async def test_earlier_message_counts_before_a_solution(coach, ago, independent):
+    await coach.turn(FULL_EXPLANATION)
+    shown = ("show_solution", {"kind": "code"})
+    if ago:
+        [_, result] = await coach.turn("Show me", tools=[shown, explain(ago=1)])
+    else:
+        await coach.turn("Show me", tools=[shown])
+        [result] = await coach.turn(FULL_EXPLANATION, tools=[explain()])
+    assert result["data"]["independent"] is independent
+
+
+async def test_only_learner_messages_of_this_question(coach, reviewer, db, monkeypatch):
+    coach = Coach(db, coach.agent, monkeypatch)
+    [result] = await coach.turn("Hello", tools=[explain("approach", ago=5)])
+    assert result["success"] is False
+    assert (await coach.attempt()).explanation == {}
+
+    agent = reviewer.agent
+    session = agent.session.session
+    second = slot(GROUP_ANAGRAMS, "Question 2")
+    queue = [*session.metadata["review_queue"], second]
+    session.metadata["review_queue"] = queue
+    await db.update_session_metadata(session.id, {"review_queue": queue})
+    reviewer = Coach(db, agent, monkeypatch)
+    await reviewer.turn(FULL_EXPLANATION)
+    await db.update_session_focus(session.id, current_quest=GROUP_ANAGRAMS)
+    await agent.resume_session(session.id)
+    [result] = await reviewer.turn("Next one", tools=[explain(ago=1)])
+    assert result["success"] is False
+    assert (await reviewer.attempt()).explanation == {}
+
+
+async def test_message_about_another_problem_is_refused(coach):
+    await coach.turn("two sum uses a hashmap")
+    await coach.turn("group anagrams please", tools=[switch_to(GROUP_ANAGRAMS)])
+    await coach.turn("the cost is n k log k")
+    await coach.turn("back to two sum", tools=[switch_to(TWO_SUM)])
+    [refused] = await coach.turn("ok", tools=[explain("complexity", ago=2)])
+    assert refused["success"] is False
+    assert "not an answer to this question" in refused["error"]
+    [accepted] = await coach.turn("go on", tools=[explain("approach", ago=5)])
+    assert accepted["success"], accepted
+    assert list((await coach.attempt()).explanation) == ["approach"]
+
+
+async def test_message_from_before_the_last_finish_is_refused(coach):
+    await coach.turn(FULL_EXPLANATION, tools=[explain()])
+    assert (await coach.finish()).credit == "explained"
+    [result] = await coach.turn("Again", tools=[explain(ago=1)])
+    assert result["success"] is False
+    assert (await coach.attempt()).explanation == {}
+
+
+async def test_first_message_counts_before_the_attempt_exists(coach, db):
+    await coach.turn("I use a hashmap")
+    assert await db.get_attempts("default", TWO_SUM) == []
+    [result] = await coach.turn("Hm", tools=[explain("approach", ago=1)])
+    assert result["success"], result
+
+
+async def test_refused_message_writes_nothing(coach, reviewer, db, monkeypatch):
+    coach = Coach(db, coach.agent, monkeypatch)
+    [result] = await coach.turn("Hello", tools=[explain("approach", ago=4)])
+    assert result["success"] is False
+    assert await db.get_attempts("default", TWO_SUM) == []
+
+    reviewer = Coach(db, reviewer.agent, monkeypatch)
+    await reviewer.turn("Teach me", tools=[("start_relearning", {})])
+    session_id = reviewer.agent.session.session.id
+    [before] = (await db.get_session(session_id)).metadata["review_queue"]
+    [result] = await reviewer.turn("Ok", tools=[explain("approach", ago=5)])
+    assert result["success"] is False
+    [after] = (await db.get_session(session_id)).metadata["review_queue"]
+    assert after == before and "explained" not in after
+
+
+async def test_peek_never_creates_an_attempt(coach, reviewer, db):
+    for one in (coach, reviewer):
+        session = await db.get_session(one.agent.session.session.id)
+        assert await peek_attempt(db, session) is None
+        assert await db.get_attempts("default", TWO_SUM) == []
+    attempt = await coach.attempt()
+    session = await db.get_session(coach.agent.session.session.id)
+    assert (await peek_attempt(db, session)).id == attempt.id
+
+
+async def test_only_the_newest_messages_stay_bound(coach, db):
+    for i in range(25):
+        await coach.agent.session.add_user_message(f"m{i}", turn_id=f"turn-{i}")
+    session = await db.get_session(coach.agent.session.session.id)
+    turns = session.metadata["practice_turns"]
+    assert list(turns) == [f"turn-{i}" for i in range(5, 25)]
+    assert turns["turn-24"] == {"key": TWO_SUM}

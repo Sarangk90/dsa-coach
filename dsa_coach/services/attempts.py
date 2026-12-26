@@ -34,7 +34,7 @@ from ..domain.memory_decay import completion_retrievability, human_memory_summar
 from ..domain.readiness import review_due_date
 from ..runner import get_problem_spec
 from ..storage.db import Database
-from ..storage.models import Attempt, QuestCompletion, Session
+from ..storage.models import Attempt, Message, QuestCompletion, Session
 from .mastery_service import get_problem_states, is_mastered
 from .practice import AttemptConflictError, current, once
 from .progress_recorder import CLAIM_REVIEW_DAYS, record_result
@@ -214,6 +214,56 @@ async def session_attempt(
             attempt = _with_solution(attempt, "walkthrough", None, now)
         await db.insert_attempt(attempt)
         return attempt
+
+
+async def peek_attempt(db: Database, session: Session) -> Attempt | None:
+    """Return the open attempt of the current question. Never create one."""
+    if not session.current_quest:
+        return None
+    item = current(session)
+    attempt = (
+        await db.get_attempt(item["key"])
+        if item
+        else await db.get_open_practice(
+            session.user_id, resolve_canonical_quest_id(session.current_quest)
+        )
+    )
+    return attempt if attempt and attempt.status == "open" else None
+
+
+async def answer_message(
+    db: Database, session: Session, messages_ago: int
+) -> Message | None:
+    """Return an earlier learner message, if it is about the current question.
+
+    A message is bound to its question when it is sent. Time alone is not
+    enough: the learner can go to another problem and come back.
+    """
+    if not session.current_quest:
+        return None
+    item = current(session)
+    quest_id = resolve_canonical_quest_id(session.current_quest)
+    key = item["key"] if item else quest_id
+    turns = session.metadata.get("practice_turns", {})
+
+    def bound(message: Message) -> bool:
+        return turns.get(message.turn_id, {}).get("key") == key
+
+    messages = [
+        m for m in reversed(await db.get_messages(session.id)) if m.role == "user"
+    ]
+    if item:
+        # In a review, the coach sees only the messages of this question.
+        messages = [m for m in messages if bound(m)]
+    if messages_ago >= len(messages) or not bound(messages[messages_ago]):
+        return None
+    message = messages[messages_ago]
+    ended = [
+        a.finished_at
+        for a in await db.get_attempts(session.user_id, quest_id)
+        if a.finished_at
+    ]
+    return message if all(message.created_at > at for at in ended) else None
 
 
 async def record_solution_shown(

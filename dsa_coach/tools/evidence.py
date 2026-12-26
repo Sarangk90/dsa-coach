@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..domain.credit import POINTS, is_independent, known_points
 from ..services.attempts import (
     FinishResult,
+    answer_message,
     record_points,
     record_solution_shown,
     session_attempt,
@@ -30,6 +31,7 @@ SolutionKind = Literal[
 Point = Literal["approach", "why", "edge_cases", "complexity"]
 
 _NO_PROBLEM = "No problem is open. Call start_quest first."
+_NOT_AN_ANSWER = "That message is not an answer to this question."
 
 
 class ShowSolutionInput(BaseModel):
@@ -39,7 +41,16 @@ class ShowSolutionInput(BaseModel):
 class RecordExplanationInput(BaseModel):
     points: list[Point] = Field(
         min_length=1,
-        description="Only the points that the student's current message shows",
+        description="Only the points that this one student message shows",
+    )
+    messages_ago: int = Field(
+        default=0,
+        ge=0,
+        le=5,
+        description=(
+            "Which student message shows the points. 0 is the current message, "
+            "1 is the student message before it."
+        ),
     )
 
 
@@ -99,8 +110,9 @@ async def show_solution(
 @tool(
     name="record_explanation",
     description=(
-        "Record which parts of the open problem the student's current message "
-        "explains correctly. Call it in the same turn, each time a part is correct. "
+        "Record which parts of the open problem the student's messages explain "
+        "correctly. Call it in the same turn, each time a part is correct. If an "
+        "earlier message already showed a part, pass messages_ago. "
         "approach: the idea that solves it. why: why that idea is correct. "
         "edge_cases: at least one edge case and what happens. complexity: time and "
         "space. Judge the meaning only: short, dictated, informal or unpunctuated "
@@ -113,12 +125,19 @@ async def show_solution(
 async def record_explanation(
     db: Database,
     points: list[Point],
+    messages_ago: int = 0,
     session_id: str | None = None,
     turn_id: str | None = None,
     turn_started_at: datetime | None = None,
 ) -> ToolResult:
     """Record explanation points at the time when the learner sent the message."""
     session = await db.get_session(session_id or "")
+    said_at = turn_started_at or datetime.now()
+    if messages_ago and session and session.current_quest:
+        earlier = await answer_message(db, session, messages_ago)
+        if earlier is None:
+            return ToolResult(success=False, error=_NOT_AN_ANSWER)
+        turn_id, said_at = earlier.turn_id, earlier.created_at
     item = current(session) if session else None
     lesson = bool(item and item.get("activity") == "relearning")
     if lesson and item:
@@ -132,7 +151,6 @@ async def record_explanation(
         )
     if attempt is None:
         return ToolResult(success=False, error=_NO_PROBLEM)
-    said_at = turn_started_at or datetime.now()
     attempt = await record_points(
         db, attempt.id, list(points), message_id=turn_id or "", said_at=said_at
     )

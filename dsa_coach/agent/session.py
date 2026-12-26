@@ -6,9 +6,13 @@ Handles session persistence, message history, and resumption.
 from __future__ import annotations
 
 from ..ai.client import THINKING_BUDGET
+from ..curriculum import resolve_canonical_quest_id
 from ..services.practice import current
 from ..storage.db import Database
 from ..storage.models import Message, Session
+
+# Practice messages that stay bound to their problem. The coach can look back 5.
+MAX_PRACTICE_TURNS = 20
 
 
 class SessionManager:
@@ -131,6 +135,21 @@ class SessionManager:
                     session.metadata = updated.metadata
             elif turns[turn_id].get("key") != item["key"]:
                 raise ValueError("This turn belongs to a different attempt.")
+        elif (
+            turn_id
+            and session.current_quest
+            and not session.metadata.get("mock_started_at")
+        ):
+            turns = {
+                **session.metadata.get("practice_turns", {}),
+                turn_id: {"key": resolve_canonical_quest_id(session.current_quest)},
+            }
+            newest = dict(list(turns.items())[-MAX_PRACTICE_TURNS:])
+            updated = await self.db.update_session_metadata(
+                session.id, {"practice_turns": newest}
+            )
+            if updated is not None:
+                session.metadata = updated.metadata
 
         message = await self.db.add_message(
             session_id=session.id,
