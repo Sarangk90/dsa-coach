@@ -15,7 +15,8 @@ from typing import Any
 
 from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
 from dsa_coach.curriculum import get_curriculum, get_curriculum_data, load_all_problems
-from dsa_coach.domain.credit import TO_DO, ProblemState
+from dsa_coach.domain import credit
+from dsa_coach.domain.credit import TO_DO, ProblemState, is_alone_after_help
 from dsa_coach.domain.mastery import compute_pattern_mastery
 from dsa_coach.domain.memory_decay import (
     classify_memory_state,
@@ -23,15 +24,22 @@ from dsa_coach.domain.memory_decay import (
     current_recall,
     human_memory_summary,
 )
+from dsa_coach.domain.practice_focus import PracticeResult, practise_next
 from dsa_coach.domain.readiness import (
     classify_review_urgency,
     compute_decay_readiness,
     review_due_date,
 )
 from dsa_coach.domain.recommender import next_problem
-from dsa_coach.services.mastery_service import get_problem_states, is_mastered
+from dsa_coach.runner import get_problem_spec
+from dsa_coach.services.mastery_service import (
+    get_problem_states,
+    is_mastered,
+    practice_results,
+)
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import (
+    Attempt,
     ConceptUnderstanding,
     PatternTakeaway,
     PracticeEvent,
@@ -43,6 +51,7 @@ _MAX_CONCEPT_NOTES = 6
 
 
 PROVEN_IN_CODE = ("coded", "verified", "interview_ready")
+EXPLAINED_STATES = ("explained", "verified", "interview_ready")
 
 
 @dataclass(frozen=True)
@@ -366,12 +375,18 @@ async def get_dashboard_summary(
         if ev.quest_id in visible_ids:
             events_by_quest[ev.quest_id].append(ev)
 
+    released = credit.EXPLAINED_RELEASED
+    attempts_by_quest: dict[str, list[Attempt]] = defaultdict(list)
+    for attempt in await db.get_attempts(user_id):
+        attempts_by_quest[attempt.quest_id].append(attempt)
+
     today = date.today()
     due_items = _build_due_review_items(
         problems, completions, events_by_quest, states, today
     )
 
     coded_count = 0
+    explained_count = 0
     verified_count = 0
     interview_ready_count = 0
     fresh_count = 0
@@ -380,10 +395,13 @@ async def get_dashboard_summary(
     retrievabilities: list[float] = []
     stabilities: list[float] = []
 
+    for qid, state in states.items():
+        if qid in visible_ids:
+            coded_count += state.state in PROVEN_IN_CODE
+            explained_count += state.state in EXPLAINED_STATES
     for qid, comp in completions.items():
         state = states[qid]
         r_val = current_recall(comp, events_by_quest.get(qid, []), today)
-        coded_count += state.state in PROVEN_IN_CODE
         verified_count += state.state in ("verified", "interview_ready")
         interview_ready_count += _is_ready_now(state, r_val)
 
@@ -512,6 +530,12 @@ async def get_dashboard_summary(
             "total_solved": await db.get_total_quests_completed(user_id),
             "earlier_solves": sum(1 for s in states.values() if s.earlier_solve),
             "coded_count": coded_count,
+            # None while the Explained label is off.
+            "explained_count": explained_count if released else None,
+            "alone_after_help": sum(
+                is_alone_after_help(rows, explained_released=released)
+                for rows in attempts_by_quest.values()
+            ),
             "verified_count": verified_count,
             "interview_ready_count": interview_ready_count,
             "due_reviews_count": len(due_items),
@@ -627,6 +651,24 @@ async def get_upcoming_schedule(
     }
 
 
+def _practise_next(
+    results: dict[str, list[PracticeResult]],
+    problems: list[dict[str, Any]],
+    mistakes: list[dict[str, Any]],
+    *,
+    has_unsolved: bool,
+) -> str | None:
+    """Say what to practise next. ``None`` until the Explained label is on."""
+    if not credit.EXPLAINED_RELEASED:
+        return None
+    rows = [r for p in problems for r in results.get(p["problem_id"], [])]
+    return practise_next(
+        sorted(rows, key=lambda r: r.at, reverse=True),
+        max(mistakes, key=lambda m: m["logged_at"], default=None),
+        has_unsolved=has_unsolved,
+    )
+
+
 async def get_pattern_roadmaps(
     db: Database,
     user_id: str = "default",
@@ -641,6 +683,7 @@ async def get_pattern_roadmaps(
     events = await db.get_practice_events(user_id)
     states = await get_problem_states(db, user_id)
     all_mistakes = await db.get_all_mistakes(user_id)
+    results = practice_results(await db.get_attempts(user_id))
     all_concepts = await db.get_all_concepts(user_id)
     all_takeaways = await db.get_pattern_takeaways(user_id)
     recognition_stats = await db.get_pattern_recognition_stats(user_id)
@@ -678,6 +721,8 @@ async def get_pattern_roadmaps(
 
         solved_count = 0
         coded_count = 0
+        explored_count = 0
+        explained_count = 0
         interview_ready_count = 0
         overdue_count = 0
         due_today_count = 0
@@ -699,6 +744,9 @@ async def get_pattern_roadmaps(
             q_events = events_by_quest.get(qid, [])
             state = states.get(qid, TO_DO)
             evidence.append(state.evidence)
+            explored_count += state.state != "to_do"
+            explained_count += state.state in EXPLAINED_STATES
+            coded_count += state.state in PROVEN_IN_CODE
 
             for ev in q_events:
                 if _is_blind_test(ev) and not ev.recognition_recorded:
@@ -720,7 +768,6 @@ async def get_pattern_roadmaps(
                 if recall is not None:
                     recalls.append(recall)
                     pattern_stabilities.append(comp.stability_days)
-                coded_count += state.state in PROVEN_IN_CODE
                 interview_ready_count += _is_ready_now(state, recall)
 
                 due = review_due_date(
@@ -805,7 +852,18 @@ async def get_pattern_roadmaps(
                 "progress": mastery_breakdown.overall,
                 "solved": solved_count,
                 "total": total,
+                "explored": explored_count,
+                "explained": explained_count,
                 "coded": coded_count,
+                "testable": sum(
+                    get_problem_spec(p["problem_id"]) is not None for p in p_rows
+                ),
+                "practise_next": _practise_next(
+                    results,
+                    p_rows,
+                    mistakes_by_pattern.get(pid, []),
+                    has_unsolved=solved_count < len(p_rows),
+                ),
                 "interview_ready": interview_ready_count,
                 "overdue_count": overdue_count,
                 "due_today_count": due_today_count,

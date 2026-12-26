@@ -23,6 +23,7 @@ from ..domain.credit import (
     SOLUTION_KINDS,
     accept_points,
     accept_run,
+    as_of,
     attempt_credit,
     code_digest,
     has_implementation,
@@ -493,19 +494,6 @@ async def _question(db: Database, attempt: Attempt) -> tuple[dict, dict]:
     return meta, next((i for i in queue if i["key"] == attempt.id), {})
 
 
-def _until(attempt: Attempt, at: datetime) -> Attempt:
-    """Return an attempt as it was at a time. Later proofs do not count."""
-    explanation = {
-        p: e
-        for p, e in attempt.explanation.items()
-        if datetime.fromisoformat(e["at"]) <= at
-    }
-    update: dict[str, object] = {"explanation": explanation}
-    if attempt.passed_at and attempt.passed_at > at:
-        update |= {"passed_at": None, "passed_independent": None}
-    return attempt.model_copy(update=update)
-
-
 async def _with_card(
     db: Database,
     attempt: Attempt,
@@ -515,7 +503,7 @@ async def _with_card(
 ) -> FinishResult:
     """Add the card. Only older results count, so a repeat gives the same card."""
     at = attempt.finished_at or now
-    others = [_until(a, at) for a in attempts if a.id != attempt.id]
+    others = [as_of(a, at) for a in attempts if a.id != attempt.id]
     results = sorted(
         (
             e

@@ -95,3 +95,33 @@ test("Continue opens the next question, and a new problem after the last one", a
   await expect(page.getByTestId("python-code-editor")).toBeVisible();
   await expect(page.getByText(/has ended|unavailable|Reload/)).toHaveCount(0);
 });
+
+test("Progress offers the explanation and names what to practise next", async ({ page }) => {
+  await page.route("**/api/dashboard?*", async (route) => {
+    const data = await (await route.fetch()).json();
+    data.stats.earlier_solves = 117;
+    data.stats.alone_after_help = 3;
+    await route.fulfill({ json: data });
+  });
+  await page.route("**/api/patterns?*", async (route) => {
+    const data = await (await route.fetch()).json();
+    Object.assign(data.patterns[0], {
+      explained: 2,
+      practise_next: "You often leave out the edge cases. Practise that next.",
+    });
+    await route.fulfill({ json: data });
+  });
+  await page.goto("/?view=progress&tab=patterns");
+  await expect(page.getByTestId("explained-stat")).toHaveText(/^\d+\s*Explained$/);
+  await expect(page.getByText("Each one moves up when you explain it or code it again on your own.")).toBeVisible();
+  await expect(page.getByTestId("alone-after-help")).toHaveText(
+    "3 problems that you learned with the coach, you now do alone."
+  );
+  await expect(page.getByTestId("pattern-counts").first()).toContainText("2 explained");
+  await expect(page.getByTestId("practise-next")).toHaveText(
+    "You often leave out the edge cases. Practise that next."
+  );
+  await expect(
+    page.getByTitle("Your earlier solve is kept. Explain it or code it again to move it up.").first()
+  ).toBeVisible();
+});

@@ -173,7 +173,7 @@ def accept_run(
     return attempt.model_copy(update=update)
 
 
-def _independent_points(attempt: Attempt) -> set[str]:
+def independent_points(attempt: Attempt) -> set[str]:
     return {p for p, e in attempt.explanation.items() if e["independent"]}
 
 
@@ -185,19 +185,32 @@ def known_points(attempt: Attempt, others: Sequence[Attempt]) -> set[str]:
     """
     known = set(attempt.explanation)
     if attempt.kind == "practice":
-        earlier = {p for other in others for p in _independent_points(other)}
+        earlier = {p for other in others for p in independent_points(other)}
         if not earlier >= set(POINTS):
             known |= earlier
     return known
 
 
+def as_of(attempt: Attempt, at: datetime) -> Attempt:
+    """Return an attempt as it was at a time. Later proofs do not count."""
+    explanation = {
+        p: e
+        for p, e in attempt.explanation.items()
+        if datetime.fromisoformat(e["at"]) <= at
+    }
+    update: dict[str, object] = {"explanation": explanation}
+    if attempt.passed_at and attempt.passed_at > at:
+        update |= {"passed_at": None, "passed_independent": None}
+    return attempt.model_copy(update=update)
+
+
 def attempt_credit(attempt: Attempt, others: Sequence[Attempt]) -> str | None:
     """Return the credit that this attempt earns, or ``None``."""
     required = set(POINTS)
-    own = _independent_points(attempt)
+    own = independent_points(attempt)
     explained = own >= required
     if attempt.kind == "practice" and not explained:
-        earlier = {p for other in others for p in _independent_points(other)}
+        earlier = {p for other in others for p in independent_points(other)}
         explained = not earlier >= required and own | earlier >= required
     coded = bool(attempt.passed_independent)
     if explained and coded:
@@ -228,10 +241,30 @@ def _explained_at(attempts: Sequence[Attempt]) -> datetime | None:
     """Return when the last missing point was shown independently."""
     first: dict[str, datetime] = {}
     for attempt in attempts:
-        for point in _independent_points(attempt):
+        for point in independent_points(attempt):
             at = datetime.fromisoformat(attempt.explanation[point]["at"])
             first[point] = min(at, first.get(point, at))
     return max(first.values()) if first.keys() >= set(POINTS) else None
+
+
+def is_alone_after_help(
+    attempts: Sequence[Attempt], *, explained_released: bool
+) -> bool:
+    """True if a proof came on a later day than a solution that was shown."""
+    helped = [
+        datetime.fromisoformat(s["at"]).date()
+        for a in attempts
+        for s in a.solutions_shown
+        if s["kind"] != "saved_solution"
+    ]
+    if not helped:
+        return False
+    proofs = [a.passed_at for a in attempts if a.passed_at and a.passed_independent]
+    if explained_released:
+        # Together, and each attempt alone: a repeat after the help also counts.
+        complete = [_explained_at(attempts), *(_explained_at([a]) for a in attempts)]
+        proofs += [at for at in complete if at]
+    return any(at.date() > min(helped) for at in proofs)
 
 
 def _recalled_after_a_break(
@@ -311,7 +344,7 @@ def problem_state(
     if state not in ("to_do", "learning"):
         found.add(state)
 
-    shown = {p for a in attempts for p in _independent_points(a)}
+    shown = {p for a in attempts for p in independent_points(a)}
     return ProblemState(
         state=state,
         evidence=next(key for key in EVIDENCE_WEIGHT if key in found),

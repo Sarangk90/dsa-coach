@@ -1,4 +1,8 @@
+import { createContext, useContext } from "react";
 import type { MasteryState } from "../../api/types";
+
+/** True when the Explained label is on, so the texts may offer it. */
+export const ExplainedLabel = createContext(false);
 
 const CONFIG: Record<MasteryState, { label: string; bg: string; color: string; title: string }> = {
   to_do: {
@@ -49,10 +53,11 @@ export function MasteryBadge({
   earlierSolve?: boolean;
 }) {
   const cfg = CONFIG[state];
+  const how = useContext(ExplainedLabel) ? "Explain it or code it again" : "Code it again";
   const earlier = earlierSolve && state === "learning";
   return (
     <span
-      title={earlier ? "Your earlier solve is kept. Code it again to move it up." : cfg.title}
+      title={earlier ? `Your earlier solve is kept. ${how} to move it up.` : cfg.title}
       className="inline-flex items-center px-2 py-0.5 rounded text-[0.71rem] font-medium whitespace-nowrap"
       style={{
         backgroundColor: cfg.bg,

@@ -284,3 +284,22 @@ test("the coach asks before a problem is marked as missed", async ({ page }) => 
   await openPatterns(page);
   await expect(row(page, title)).toContainText("Needs a refresh");
 });
+
+test("a pattern row shows counts, and the percentage only when it is open", async ({ page }) => {
+  await page.goto("/?view=progress&tab=patterns");
+  const pattern = (name: string) =>
+    page.locator("section").filter({ has: page.getByRole("button", { name: new RegExp("^" + name) }) });
+  const graphs = pattern("Graphs").last();
+  await expect(graphs.getByTestId("pattern-counts")).toHaveText(
+    /^\d+ of \d+ explored · \d+ of \d+ implemented$/
+  );
+  await expect(graphs).not.toContainText("%");
+  await graphs.getByRole("button", { name: /^Graphs/ }).click();
+  await expect(graphs.getByTestId("pattern-score")).toContainText("%");
+  await expect(page.getByTestId("explained-stat")).toHaveCount(0);
+
+  await page.getByLabel("Curriculum track").selectOption("neetcode_150");
+  await expect(pattern("Greedy").last().getByTestId("pattern-counts")).toHaveText(
+    /^\d+ of \d+ explored$/
+  );
+});

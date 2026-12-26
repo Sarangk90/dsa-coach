@@ -29,6 +29,18 @@ function MemoryStateBadge({ state, summary }: { state?: MemoryState; summary?: s
   );
 }
 
+/** What the learner has shown in this pattern. A zero is left out. */
+function counts(pat: PatternRoadmap): string {
+  return [
+    `${pat.explored} of ${pat.total} explored`,
+    pat.explained > 0 && `${pat.explained} explained`,
+    pat.testable > 0 && `${pat.coded} of ${pat.testable} implemented`,
+    pat.interview_ready > 0 && `${pat.interview_ready} interview-ready`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 interface PatternsTabProps {
   patterns: PatternRoadmap[];
   onLearnPattern: (patternId: string, patternName: string) => void;
@@ -92,12 +104,6 @@ export function PatternsTab({
                   <span className="font-semibold text-[0.94rem] truncate">
                     {pat.pattern_name}
                   </span>
-                  <span
-                    className="text-[0.75rem] tabular-nums"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {pat.solved}/{pat.total}
-                  </span>
                   <MemoryStateBadge state={pat.memory_state} summary={pat.memory_summary} />
                   {pat.memory_summary && pat.solved > 0 && (
                     <span
@@ -108,23 +114,21 @@ export function PatternsTab({
                     </span>
                   )}
                 </div>
-                <div className="mt-2 h-1.5 w-full max-w-md rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-subtle)" }}>
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${Math.min(100, pat.progress)}%`,
-                      backgroundColor: pat.mastered
-                        ? "var(--status-ok)"
-                        : "var(--accent)",
-                    }}
-                  />
-                </div>
+                <p
+                  data-testid="pattern-counts"
+                  className="mt-1 text-[0.78rem] tabular-nums"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {counts(pat)}
+                </p>
+                {pat.practise_next && (
+                  <p data-testid="practise-next" className="mt-1 text-[0.82rem]">
+                    {pat.practise_next}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <span className="text-[0.82rem] font-semibold tabular-nums" style={{ color: "var(--text-secondary)" }}>
-                  {pat.progress}%
-                </span>
                 <ChevronDown
                   className={`w-4 h-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
                   style={{ color: "var(--text-muted)" }}
@@ -159,6 +163,23 @@ export function PatternsTab({
                     <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     Learn Pattern with Coach
                   </button>
+                </div>
+
+                <div className="flex items-center gap-3" data-testid="pattern-score">
+                  <span className="text-[0.82rem] font-semibold tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                    {pat.progress}%
+                  </span>
+                  <div className="h-1.5 w-full max-w-md rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-subtle)" }}>
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min(100, pat.progress)}%`,
+                      backgroundColor: pat.mastered
+                        ? "var(--status-ok)"
+                        : "var(--accent)",
+                    }}
+                  />
+                </div>
                 </div>
 
                 {/* Unified 4-Dimension Mastery Breakdown (replaces redundant 8-card stack) */}

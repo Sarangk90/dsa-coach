@@ -73,6 +73,10 @@ export interface DashboardSummary {
     total_solved: number;
     earlier_solves: number;
     coded_count: number;
+    /** null while the Explained label is off */
+    explained_count: number | null;
+    /** Problems that needed a shown solution once and were later done alone */
+    alone_after_help: number;
     verified_count: number;
     interview_ready_count: number;
     due_reviews_count: number;
@@ -157,7 +161,12 @@ export interface PatternRoadmap {
   progress: number;
   solved: number;
   total: number;
+  explored: number;
+  explained: number;
   coded: number;
+  /** Problems that have tests. Only these can be implemented here. */
+  testable: number;
+  practise_next: string | null;
   interview_ready: number;
   overdue_count: number;
   due_today_count: number;

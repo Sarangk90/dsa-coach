@@ -15,10 +15,12 @@ from dsa_coach.services.attempts import (
     record_miss,
     record_points,
     record_self_report,
+    record_solution_shown,
 )
 from dsa_coach.services.dashboard_service import (
     get_dashboard_summary,
     get_pattern_roadmap,
+    get_pattern_roadmaps,
     get_pattern_standings,
     get_practice_matrix_async,
     get_upcoming_schedule,
@@ -328,3 +330,83 @@ async def test_the_reason_for_a_review_names_no_days(db):
     await solved_before(db, TWO_SUM, at=datetime.now() - timedelta(days=40))
     home = (await get_dashboard_summary(db))["next_up"]
     assert (home["kind"], home["reason"]) == ("review", "Due for review")
+
+
+async def finish_with(db, quest_id, points, outcome="missed"):
+    """Finish a practice attempt that has these explanation points."""
+    attempt = await open_practice(
+        db, USER, quest_id, session_id=None, source="fast_track"
+    )
+    if points:
+        await record_points(
+            db, attempt.id, points, message_id="m", said_at=datetime.now()
+        )
+    await finish_attempt(db, USER, attempt.id, outcome)
+
+
+@pytest.mark.parametrize("released", [True, False])
+async def test_pattern_row_counts(db, monkeypatch, released):
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", released)
+    arrays = [q for q in FAST_TRACK_IDS if q.startswith("arrays_hashing_")]
+    await solved_before(db, arrays[1])
+    await explain_it(db, arrays[2])
+    await code_it(db)
+    # A passing run counts before Finish, like the badge of the problem.
+    await prove(db, "arrays_hashing_group_anagrams")
+    row = await arrays_roadmap(db)
+    states = [p["mastery_state"] for p in row["problems"]]
+    assert row["explored"] == sum(s != "to_do" for s in states) >= 3
+    assert row["coded"] == sum(s in ("coded", "verified") for s in states) == 2
+    assert row["explained"] == (1 if released else 0)
+    assert row["testable"] == len(arrays)
+    s = await stats(db)
+    assert (s["coded_count"], s["explained_count"]) == (2, 1 if released else None)
+
+
+async def test_neetcode_only_patterns_have_no_tests(db):
+    rows = await get_pattern_roadmaps(db, USER, "neetcode_150")
+    greedy = next(r for r in rows if r["pattern_id"] == "greedy")
+    assert greedy["testable"] == 0
+    assert greedy["total"] > 0
+
+
+async def test_practise_next_reads_the_finished_attempts(db, monkeypatch):
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
+    arrays = [q for q in FAST_TRACK_IDS if q.startswith("arrays_hashing_")]
+
+    async def text():
+        return (await arrays_roadmap(db))["practise_next"]
+
+    await code_it(db, arrays[0])  # a pass with code only does not count
+    await finish_with(db, arrays[1], ["approach", "why", "complexity"])
+    await finish_with(db, arrays[2], ["approach"], "self_reported")
+    assert await text() is None
+    await finish_with(db, arrays[3], ["approach", "why", "complexity"])
+    assert await text() == "You often leave out the edge cases. Practise that next."
+    await db.add_mistake(USER, arrays[3], "arrays_hashing", "edge", "Empty list.")
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", False)
+    assert await text() is None
+
+
+async def test_a_point_from_an_earlier_attempt_is_not_missing(db, monkeypatch):
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", True)
+    await finish_with(db, TWO_SUM, ["approach", "why"])
+    for _ in range(4):  # each later attempt continues the explanation
+        await finish_with(db, TWO_SUM, ["edge_cases", "complexity"], "shaky")
+    row = await arrays_roadmap(db)
+    # Only the first attempt had missing points.
+    assert row["practise_next"] is None
+
+
+async def test_problems_that_are_now_done_alone(db, monkeypatch):
+    now = datetime.now()
+    attempt = await open_practice(
+        db, USER, TWO_SUM, session_id=None, source="fast_track"
+    )
+    await record_solution_shown(
+        db, attempt.id, "algorithm", now=now - timedelta(days=3)
+    )
+    assert (await stats(db))["alone_after_help"] == 0
+    await prove(db)
+    assert (await stats(db))["alone_after_help"] == 1
+    assert (await stats(db, "neetcode_150"))["alone_after_help"] == 1

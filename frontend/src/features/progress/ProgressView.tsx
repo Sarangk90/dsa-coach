@@ -9,6 +9,7 @@ import type {
   ReviewItem,
   ScheduleResponse,
 } from "../../api/types";
+import { ExplainedLabel } from "./MasteryBadge";
 import { MatrixTab } from "./MatrixTab";
 import { PatternsTab } from "./PatternsTab";
 import { UpNextTab } from "./UpNextTab";
@@ -71,6 +72,9 @@ export function ProgressView({
     } catch {}
   };
 
+  const explained = dashboard?.stats.explained_count ?? null;
+  const alone = dashboard?.stats.alone_after_help ?? 0;
+
   const days = dashboard?.profile.days_to_interview;
   const dateLabel =
     days == null
@@ -119,6 +123,12 @@ export function ProgressView({
               <strong>{dashboard?.stats.coded_count ?? "—"}</strong>
               Coded on your own
             </div>
+            {explained != null && (
+              <div data-testid="explained-stat">
+                <strong>{explained}</strong>
+                Explained
+              </div>
+            )}
             <div data-testid="fresh-today-stat">
               <strong>
                 {dashboard?.stats.readiness_score != null
@@ -134,11 +144,18 @@ export function ProgressView({
               {source === "all" ? "all tracks" : "this track"}
             </p>
           )}
+          {alone > 0 && (
+            <p data-testid="alone-after-help" className="text-sm">
+              {alone === 1
+                ? "1 problem that you learned with the coach, you now do alone."
+                : `${alone} problems that you learned with the coach, you now do alone.`}
+            </p>
+          )}
           {!!dashboard?.stats.earlier_solves && !noteRead && (
             <p className="studio-note">
               <span>
                 Your {dashboard.stats.earlier_solves} earlier solves are kept. Each one moves up
-                when you code it again on your own.
+                when you {explained != null ? "explain it or code it" : "code it"} again on your own.
               </span>
               <button type="button" onClick={dismissNote}>
                 OK
@@ -242,6 +259,7 @@ export function ProgressView({
         </div>
 
         {/* Active Sub-Tab Body */}
+        <ExplainedLabel.Provider value={explained != null}>
         {subTab === "up_next" && dashboard && (
           <UpNextTab
             dashboard={dashboard}
@@ -266,6 +284,7 @@ export function ProgressView({
         )}
 
         {subTab === "matrix" && <MatrixTab matrix={matrix} onPracticeProblem={onStartQuest} />}
+        </ExplainedLabel.Provider>
       </div>
     </div>
   );

@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 
-from ..domain.credit import TO_DO, ProblemState, problem_state
+from ..domain.credit import (
+    TO_DO,
+    ProblemState,
+    as_of,
+    independent_points,
+    problem_state,
+)
+from ..domain.practice_focus import PracticeResult
 from ..runner import get_problem_spec
 from ..storage.db import Database
 from ..storage.models import Attempt, PracticeEvent
@@ -24,6 +31,33 @@ async def get_problem_states(db: Database, user_id: str) -> dict[str, ProblemSta
         q: problem_state(attempts.get(q, []), events.get(q, []), completions.get(q))
         for q in attempts.keys() | events.keys() | completions.keys()
     }
+
+
+def practice_results(attempts: Iterable[Attempt]) -> dict[str, list[PracticeResult]]:
+    """Return per problem what was known at the end of each attempt.
+
+    An attempt counts if it has an explanation point or if it was a miss. A pass
+    with code only says nothing about the explanation.
+    """
+    by_quest: dict[str, list[Attempt]] = defaultdict(list)
+    for attempt in attempts:
+        by_quest[attempt.quest_id].append(attempt)
+    results: dict[str, list[PracticeResult]] = defaultdict(list)
+    for quest_id, rows in by_quest.items():
+        for attempt in rows:
+            at = attempt.finished_at
+            if at is None or attempt.outcome == "self_reported":
+                continue
+            if not attempt.explanation and attempt.outcome != "missed":
+                continue
+            known = set(attempt.explanation)
+            if attempt.kind == "practice":
+                # A point that was explained before is not missing. A review or a
+                # mock tests recall, so it starts from zero.
+                for other in rows:
+                    known |= independent_points(as_of(other, at))
+            results[quest_id].append(PracticeResult(at=at, known=frozenset(known)))
+    return results
 
 
 def is_mastered(quest_ids: Iterable[str], states: Mapping[str, ProblemState]) -> bool:
