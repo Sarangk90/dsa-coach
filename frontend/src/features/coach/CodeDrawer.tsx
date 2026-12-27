@@ -170,11 +170,22 @@ export function CodeDrawer({
   };
   // Blank Slate in practice survives a reload until the learner views or saves the file.
   const blankKey = "blank-slate." + questId;
-  const rememberBlank = (on: boolean) => {
+  // Text that was changed after the last saved run. The server has the run itself.
+  const blankTextKey = "blank-text." + questId;
+  const rememberBlank = (on: boolean, text: string | null = null) => {
     try {
       if (on) localStorage.setItem(blankKey, "1");
       else localStorage.removeItem(blankKey);
+      if (on && text !== null) localStorage.setItem(blankTextKey, text);
+      else localStorage.removeItem(blankTextKey);
     } catch {}
+  };
+  const blankText = () => {
+    try {
+      return localStorage.getItem(blankTextKey);
+    } catch {
+      return null;
+    }
   };
   const wasBlank = () => {
     try {
@@ -350,7 +361,8 @@ export function CodeDrawer({
           ? null
           : await openAttempt(!(reload ? startBlankForRecall : coldSlate));
         if (cancelled) return;
-        const unfinished = opened && (resumeBlank || !opened.coded) ? opened.draft_code : null;
+        const lastRun = opened && (resumeBlank || !opened.coded) ? opened.draft_code : null;
+        const unfinished = (resumeBlank ? blankText() : null) ?? lastRun;
         if (reload) {
           setColdSlate(startBlankForRecall);
           if (!attempt || switchedQuest)
@@ -417,7 +429,8 @@ export function CodeDrawer({
     }
     reopenOnNewDay();
     if (coldSlate) {
-      // Cold Recall Slate stays in-memory so you never overwrite your saved reference file accidentally.
+      // Cold Recall Slate stays in this browser so you never overwrite your saved reference file accidentally.
+      if (mode !== "reviewing" && mode !== "simulating") rememberBlank(true, nextCode);
       return;
     }
     dirtyCodeRef.current = nextCode;
@@ -450,6 +463,7 @@ export function CodeDrawer({
         onNotify("This run was not saved. Run again to save it.", "error");
       }
       if (snapshot !== revision.current || questId !== questIdRef.current) return;
+      if (coldSlate && res.evidence === "saved" && wasBlank()) rememberBlank(true);
       setRunResult(res);
       setReplay(Boolean(res.trace));
       if (trace && !res.trace && !res.stderr)
@@ -477,7 +491,7 @@ export function CodeDrawer({
     if (finished?.status !== "recorded" || attempt || !attemptRef.current) return;
     // The coach can finish one problem and open another in the same step.
     if (loadedQuestIdRef.current !== questId) return;
-    rememberBlank(false);
+    if (blankText() === null) rememberBlank(false);
     void openAttempt(!coldSlate);
   }, [finished]);
   const showSolution = async () => {
@@ -846,7 +860,7 @@ export function CodeDrawer({
                 {solution?.problem_summary && (
                   <div
                     data-testid="problem-statement-panel"
-                    className="rounded-lg border px-3 py-2"
+                    className="problem-statement rounded-lg border px-3 py-2"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-hairline)",
@@ -973,7 +987,7 @@ export function CodeDrawer({
           {/* Test Run Output Tray */}
           {runResult && (
             <div
-              className="studio-feedback max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
+              className="studio-feedback run-output max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
               style={{
                 backgroundColor: "var(--bg-subtle)",
                 borderColor: "var(--border-hairline)",

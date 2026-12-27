@@ -57,6 +57,7 @@ async function startReview(page: Page, quest_id: string) {
     blind_mode: true,
   });
   await page.goto("/?view=coach&session=" + session.id);
+  await expect(page.getByRole("button", { name: /Review details/ })).toBeVisible();
   await page.getByRole("button", { name: "Workbench", exact: true }).click();
   await expect(page.getByTestId("python-code-editor")).toBeVisible();
 }
@@ -151,8 +152,8 @@ test("a blind review hides the pattern, keeps the last run, and a miss shows the
 
   const tab = await context.newPage();
   await tab.goto(page.url());
-  if (!(await tab.getByTestId("python-code-editor").isVisible()))
-    await button(tab, "Workbench").click();
+  await expect(tab.getByRole("button", { name: /Review details/ })).toBeVisible();
+  await button(tab, "Workbench").click();
   await expect(tab.getByTestId("python-code-editor")).toContainText("# my last run");
   await tab.close();
 
@@ -240,6 +241,16 @@ test("Blank Slate work in practice comes back after a reload", async ({ page }) 
   expect((await (await ran).json()).evidence).toBe("saved");
   await page.reload();
   await expect(editor).toContainText("# from memory");
+
+  // Changes after the last run stay too: after Finish, and after "Done for today".
+  await type(page, "def top_k_frequent(nums, k):\n    return nums[k:]  # not run yet");
+  await button(page, "Finish").click();
+  await button(page, "Done for today").click();
+  await expect(page.getByTestId("proactive-opening")).toBeVisible();
+  await openPatterns(page);
+  await button(page, "Practice Top K Frequent Elements").click();
+  await button(page, "Start Session").click();
+  await expect(editor).toContainText("# not run yet");
   await button(page, "View Saved").click();
   await expect(editor).toContainText("# my saved file");
 });
@@ -337,4 +348,19 @@ test("a passing run closes the question about a miss", async ({ page }) => {
   await button(page, "Run").click();
   await expect(page.getByText(/(\d+)\/\1 tests passed/)).toBeVisible();
   await expect(prompt).toHaveCount(0);
+});
+
+test("on a very small phone the card leaves Run and Finish on the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/?view=progress&tab=patterns");
+  await button(page, "Practice Top K Frequent Elements").click();
+  await button(page, "Start Session").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def top_k_frequent");
+  await type(page, "def top_k_frequent(nums, k):\n    return [0]");
+  await button(page, "Run").click();
+  await expect(page.getByText(/\d+\/\d+ passed/)).toBeVisible();
+  await button(page, "Finish").click();
+  await expect(page.getByTestId("result-card")).toBeInViewport();
+  for (const name of ["Run", "Finish"])
+    await expect(button(page, name)).toBeInViewport({ ratio: 1 });
 });

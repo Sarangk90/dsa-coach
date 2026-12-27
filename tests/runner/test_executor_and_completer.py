@@ -185,6 +185,18 @@ async def test_runner_wrong_answer_and_syntax_error():
     assert "SyntaxError" in syntax.stderr
 
 
+def _is_running(pid: int) -> bool:
+    """False for a killed process, also if a container never cleans it up."""
+    try:
+        os.kill(pid, 0)
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+    except ProcessLookupError:
+        return False
+    except FileNotFoundError:  # macOS has no /proc
+        return True
+    return state != "Z"
+
+
 @pytest.mark.asyncio
 async def test_runner_timeout_kills_spawned_child_process_group():
     """Infinite loop + spawned child process are both terminated cleanly via process-group kill."""
@@ -205,8 +217,7 @@ while True:
         if line.startswith("CHILD_PID="):
             pid = int(line.split("=", 1)[1].strip())
     assert pid is not None
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert not _is_running(pid)
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,6 @@ from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools import progress_review as progress_review_mod
 from dsa_coach.tools import session_quest as session_quest_mod
 from dsa_coach.tools.consolidated import (
-    get_hint,
     get_teaching_context,
     manage_solution,
     record_learning,
@@ -99,66 +98,6 @@ async def test_start_quest_pattern_mode_reports_all_completed(test_db: Database)
     assert result.success
     assert result.data is None
     assert "All quests for pattern 'arrays_hashing' are completed" in result.message
-
-
-@pytest.mark.asyncio
-async def test_get_hint_auto_uses_progress_and_missing_level_falls_back(
-    test_db: Database,
-    monkeypatch,
-):
-    user_id = "test_user"
-    await test_db.create_session(
-        user_id=user_id,
-        session_type="practice",
-        current_quest="mock_quest_with_hints",
-        current_pattern="arrays_hashing",
-    )
-
-    # Use deterministic hint payload independent of curriculum content.
-    monkeypatch_quest = {
-        "id": "mock_quest_with_hints",
-        "pattern": "arrays_hashing",
-        "hints": {
-            "low": "Start with brute force.",
-            "medium": "Try a hash map.",
-            "high": "Use one-pass hash map.",
-        },
-    }
-
-    def fake_find_quest(_quest_id: str, _mode: str = "fast_track") -> dict | None:
-        return monkeypatch_quest
-
-    monkeypatch.setattr(session_quest_mod, "_find_quest", fake_find_quest)
-
-    async def score(*_args) -> int:
-        return 80
-
-    monkeypatch.setattr(session_quest_mod, "_pattern_score", score)
-
-    auto = await get_hint(db=test_db, level="auto", user_id=user_id)
-    assert auto.success
-    assert auto.data["level"] == "high"
-
-    fallback = await get_hint(db=test_db, level="definitely_missing", user_id=user_id)
-    assert fallback.success
-    assert fallback.data["level"] in fallback.data["available_levels"]
-    assert fallback.data["level"] != "definitely_missing"
-
-
-@pytest.mark.asyncio
-async def test_get_hint_returns_clear_error_when_no_hints_available(test_db: Database):
-    user_id = "test_user"
-    start = await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_two_sum",
-        open_browser=False,
-        user_id=user_id,
-    )
-    assert start.success
-
-    result = await get_hint(db=test_db, level="auto", user_id=user_id)
-    assert result.success is False
-    assert result.error == "No hints available for this quest"
 
 
 @pytest.mark.asyncio

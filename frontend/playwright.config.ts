@@ -13,7 +13,13 @@ const server = (port: string, env: Record<string, string> = {}) => ({
   },
 });
 
-const explainedPort = process.env.E2E_EXPLAINED_PORT || "8766";
+// Each file has its own app and database, so the order of the files does not matter.
+const FILES = ["appearance", "evidence", "home", "studio", "explained"];
+const REAL_DATA = process.env.E2E_REAL_DATA === "1";
+const suites = (REAL_DATA ? ["real_data_smoke"] : FILES).map((name, i) => ({
+  name,
+  port: String(Number(process.env.E2E_PORT || "8765") + i),
+}));
 
 export default defineConfig({
   testDir: "./e2e",
@@ -21,30 +27,21 @@ export default defineConfig({
   retries: 0,
   timeout: 45_000,
   use: {
-    baseURL:
-      process.env.E2E_BASE_URL ||
-      `http://127.0.0.1:${process.env.E2E_PORT || "8765"}`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
   webServer: [
-    server(process.env.E2E_PORT || "8765"),
-    // The same app with the Explained label on, for the explained project.
-    server(explainedPort, { E2E_EXPLAINED: "1" }),
+    // The explained suite uses the same app with the Explained label on.
+    ...suites.map(({ name, port }) =>
+      server(port, name === "explained" ? { E2E_EXPLAINED: "1" } : {})
+    ),
   ],
-  projects: [
-    {
-      name: "chromium",
-      testIgnore: "explained.spec.ts",
-      use: { ...devices["Desktop Chrome"] },
+  projects: suites.map(({ name, port }) => ({
+    name,
+    testMatch: `${name}.spec.ts`,
+    use: {
+      ...devices["Desktop Chrome"],
+      baseURL: process.env.E2E_BASE_URL || `http://127.0.0.1:${port}`,
     },
-    {
-      name: "explained",
-      testMatch: "explained.spec.ts",
-      use: {
-        ...devices["Desktop Chrome"],
-        baseURL: `http://127.0.0.1:${explainedPort}`,
-      },
-    },
-  ],
+  })),
 });

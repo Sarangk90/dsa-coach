@@ -1,4 +1,4 @@
-"""Session & Quest tools (4): get_dashboard, start_quest, complete_quest, get_hint."""
+"""Session & Quest tools (4): get_dashboard, start_quest, complete_quest, set_curriculum_mode."""
 
 from __future__ import annotations
 
@@ -302,7 +302,6 @@ async def start_quest(
                 f"solutions/{blind_slug}.py" if effective_blind else str(solution_file)
             ),
             "workbench_opened": True,
-            "hints_available": list(quest.get("hints", {}).keys()),
         },
         message=(
             f"Opened '{title}' in the user's built-in Python 3 Code Workbench "
@@ -384,75 +383,6 @@ async def complete_quest(
             }
     log.success(f"quest={attempt.quest_id} credit={result.credit}")
     return response
-
-
-@tool(
-    name="get_hint",
-    description="Get adaptive hint for current quest based on progress level.",
-    category="consolidated",
-)
-async def get_hint(
-    db: Database,
-    level: str = "auto",
-    user_id: str = "default",
-    session_id: str | None = None,
-) -> ToolResult:
-    """
-    Get a hint for the current quest.
-
-    :param level: Hint level - 'low', 'medium', 'high', or 'auto' (based on progress)
-    :return: Hint text and metadata
-    """
-    # Get current quest
-    session = await _resolve_session(db, user_id, session_id)
-    if not session or not session.current_quest:
-        return ToolResult(
-            success=False,
-            error="No quest currently assigned",
-        )
-
-    quest = _find_quest(session.current_quest)
-    if not quest:
-        return ToolResult(
-            success=False,
-            error=f"Quest '{session.current_quest}' not found",
-        )
-
-    hints = quest.get("hints", {})
-    if not hints:
-        return ToolResult(
-            success=False,
-            error="No hints available for this quest",
-        )
-
-    # Determine hint level
-    if level == "auto":
-        pattern_id = quest.get("pattern", "unknown")
-        current_progress = await _pattern_score(db, user_id, pattern_id, session.id)
-
-        if current_progress >= NOTE_SUGGESTION_THRESHOLD:
-            level = "high"
-        elif current_progress >= 40:
-            level = "medium"
-        else:
-            level = "low"
-
-    hint_text = hints.get(level)
-    if not hint_text:
-        # Fall back to any available hint
-        level = list(hints.keys())[0]
-        hint_text = hints[level]
-
-    return ToolResult(
-        success=True,
-        data={
-            "quest_id": session.current_quest,
-            "level": level,
-            "hint": hint_text,
-            "available_levels": list(hints.keys()),
-        },
-        message=f"Hint ({level}): {hint_text[:50]}...",
-    )
 
 
 @tool(

@@ -239,7 +239,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     assert 'skill name="guided_practice"' not in prompts[1]
     assert "Teach visually." not in prompts[1]
     assert "BLIND MODE ACTIVE" not in prompts[1]
-    assert calls[1].isdisjoint({"get_hint", "review_code", "record_learning"})
+    assert calls[1].isdisjoint({"review_code", "record_learning"})
     from dsa_coach.ai.client import teaching_config
 
     assert configs[1] == teaching_config(configs[0])

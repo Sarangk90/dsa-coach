@@ -40,8 +40,11 @@ Plan: [Coaching experience](2026-12-26-phase-2-coaching-experience.md). These ar
 | 34 | After the merge | The label is on only for a model in `CHECKED_COACHES`. The user chose this after a review of the last two commits | The default coach, `claude-sonnet-5`, was never checked | Evidence has no model name: after a change to a checked model, older explanations count too |
 | 35 | After the merge | A brute force does not earn Explained, and all four parts must be about one solution. The user chose the first rule. An approach need not be the fastest one | Interviews test an efficient solution. The old rule accepted any correct idea | "Efficient" is a judgement of the coach. Older points for a brute force stay accepted |
 | 36 | After the merge | 8 new example conversations (48 in total): 5 wrong, 3 correct | No conversation tested a brute force or parts of two solutions | The paid check costs about 20% more |
+| 37 | After the merge | The `get_hint` tool is removed. The coach writes its own hints | No problem has stored hints, so each call failed | Stored hints would need the tool again |
+| 38 | After the merge | Blank Slate text that was not run stays in this browser until it is run, saved or replaced by the saved file | "Done for today" lost it | It is not on other devices |
+| 39 | After the merge | On a small and short screen, an open result card hides the problem text and the run output | Run and Finish were off the screen | The learner closes the card to see them again |
+| 40 | After the merge | Each browser test file has its own app and database (ports 8765 to 8769) | Four tests passed or failed with the order of the files | Five small servers during a test run |
 
 ## Small problems that are not fixed
 
-- "Done for today" loses Blank Slate changes that were made after the last run. This is older behaviour, but the new card makes it easier to reach.
-- On a very small phone (375 x 667), the card pushes Finish off the screen until the card is closed.
+None are known. Both earlier ones (Blank Slate changes, the card on a very small phone) are fixed in 38 and 39.

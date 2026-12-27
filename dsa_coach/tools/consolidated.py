@@ -1,7 +1,7 @@
 """Consolidated tools — backward-compatible re-export facade.
 
 Workflow-level tools are defined in their category modules:
-- session_quest.py: get_dashboard, start_quest, complete_quest, get_hint, set_curriculum_mode
+- session_quest.py: get_dashboard, start_quest, complete_quest, set_curriculum_mode
 - pattern_learning.py: list_patterns, get_pattern_details, diagnose_understanding, record_learning, get_teaching_context
 - progress_review.py: get_progress_summary, record_review, reschedule_review, manage_solution, review_code
 - curriculum_overview.py: get_curriculum_overview
@@ -27,7 +27,6 @@ from .progress_review import (
 from .session_quest import (
     complete_quest,
     get_dashboard,
-    get_hint,
     set_curriculum_mode,
     start_quest,
 )
@@ -37,7 +36,6 @@ __all__ = [
     "get_dashboard",
     "start_quest",
     "complete_quest",
-    "get_hint",
     "set_curriculum_mode",
     "list_patterns",
     "get_pattern_details",

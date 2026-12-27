@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from dsa_coach.agent.sdk_agent import SDKCoachAgent
-from dsa_coach.agent.workflows import SessionMode
+from dsa_coach.agent.workflows import TOOL_AVAILABILITY, SessionMode
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.domain.credit import POINTS
 from dsa_coach.services.attempts import (
@@ -108,7 +108,6 @@ def explain(*points: str, ago: int = 0):
 async def test_questions_and_hints_leave_full_credit(coach):  # scenarios 1, 2
     for text in ["Can the array be empty?", "Is O(n^2) too slow?", "I need a hint"]:
         await coach.turn(text, reply="Think about what a hashmap lets you look up.")
-    await coach.turn("Another hint", tools=[("get_hint", {"level": "low"})])
     [result] = await coach.turn(FULL_EXPLANATION, tools=[explain()])
     assert result["success"], result
     assert (await coach.finish()).credit == "explained"
@@ -614,3 +613,9 @@ def test_prompts_ask_for_one_efficient_solution():
         assert "need not be the fastest" in text  # O(n log n) is enough
         assert "all subsets" in text  # exhaustive search can be the best answer
         assert "also in a later message" in text
+
+
+def test_the_coach_has_no_hint_tool():
+    """No problem has stored hints, so the tool always failed."""
+    assert ToolRegistry().get_tool("get_hint") is None
+    assert not any("get_hint" in names for names in TOOL_AVAILABILITY.values())

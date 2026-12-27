@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class SessionMode(str, Enum):
+class SessionMode(StrEnum):
     """Session modes representing different coaching workflows."""
 
     GREETING = "greeting"
@@ -44,7 +44,6 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
         "start_quest",
         "complete_quest",
         "suggest_miss",
-        "get_hint",
         "manage_solution",
         "review_code",
         "record_learning",
@@ -63,7 +62,6 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
         "get_progress_summary",
         "record_review",
         "suggest_miss",
-        "get_hint",
         "record_learning",
         "manage_solution",
         "review_code",
@@ -71,7 +69,6 @@ TOOL_AVAILABILITY: dict[SessionMode, set[str]] = {
     },
     SessionMode.SIMULATING: {
         "get_dashboard",
-        "get_hint",
         "record_learning",
         "complete_quest",
         "manage_solution",

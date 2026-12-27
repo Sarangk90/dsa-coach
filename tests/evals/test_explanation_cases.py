@@ -32,7 +32,7 @@ def model(monkeypatch):
         if "[fail]" in text:
             raise RuntimeError("429 rate limit")
         if "[loop]" in str(kwargs["messages"]):
-            hint = ToolCall(id="h", name="get_hint", arguments={"level": "low"})
+            hint = ToolCall(id="h", name="get_dashboard", arguments={})
             response = LLMResponse(content="Wait.", tool_calls=[hint])
             yield StreamChunk(type="response_complete", response=response)
             return

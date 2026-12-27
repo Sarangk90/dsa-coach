@@ -395,8 +395,6 @@ class SDKCoachAgent:
             "set_curriculum_mode",
         }:
             return False
-        if teaching and name == "get_hint":
-            return False
         if teaching and name == "review_code":
             return "code_review" in self.get_active_skills()
         if name == "show_visual_trace":

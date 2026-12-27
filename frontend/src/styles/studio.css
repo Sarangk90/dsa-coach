@@ -358,6 +358,10 @@
 }
 .studio-drawer .result-card, .studio-drawer .result-note { margin: 0; border-radius: 0; flex: none; }
 .studio-drawer .result-card { max-height: 38dvh; overflow-y: auto; }
+/* On a short screen, the open card takes the place of the problem and the run output. */
+@media (max-width: 63.99rem) and (max-height: 51rem) {
+  .studio-drawer:has(.result-card) :is(.problem-statement, .run-output) { display: none; }
+}
 .result-note {
   display: flex;
   align-items: center;
