@@ -52,7 +52,6 @@ async def test_start_quest_canonicalizes_alias_id(test_db: Database):
     result = await start_quest(
         db=test_db,
         quest_id="course_schedule",
-        open_browser=False,
         user_id=user_id,
     )
     assert result.success
@@ -70,7 +69,6 @@ async def test_complete_quest_records_canonical_id_from_alias_start(test_db: Dat
     await start_quest(
         db=test_db,
         quest_id="course_schedule",
-        open_browser=False,
         user_id=user_id,
     )
 

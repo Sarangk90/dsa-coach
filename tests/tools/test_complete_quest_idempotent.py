@@ -34,7 +34,6 @@ async def test_complete_quest_only_counts_once(test_db: Database):
     start_result = await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id=user_id,
     )
     assert start_result.success
@@ -57,7 +56,6 @@ async def test_complete_quest_only_counts_once(test_db: Database):
     await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id=user_id,
     )
 
@@ -112,7 +110,6 @@ async def test_quest_completion_records_are_unique(test_db: Database):
         await start_quest(
             db=test_db,
             quest_id="arrays_hashing_two_sum",
-            open_browser=False,
             user_id=user_id,
         )
         await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
@@ -146,7 +143,6 @@ async def test_derived_stats_match_actual_records(test_db: Database):
         await start_quest(
             db=test_db,
             quest_id=quest_id,
-            open_browser=False,
             user_id=user_id,
         )
         await prove(test_db, quest_id, user_id=user_id)
@@ -194,7 +190,6 @@ async def test_total_quests_completed_matches_records(test_db: Database):
         await start_quest(
             db=test_db,
             quest_id=quest_id,
-            open_browser=False,
             user_id=user_id,
         )
         await prove(test_db, quest_id, user_id=user_id)
@@ -222,7 +217,6 @@ async def test_progress_with_hints_calculates_correctly(test_db: Database):
     await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id=user_id,
     )
     await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
@@ -274,7 +268,6 @@ async def test_progress_scales_with_pattern_size(test_db: Database):
         quest_id="test_quest_1",
         pattern_id=pattern_id,
         completed_at=datetime.now(),
-        time_minutes=30,
         hints_used=0,
         success=True,
     )
@@ -313,7 +306,6 @@ async def test_progress_caps_at_100_percent(test_db: Database):
             quest_id=f"overflow_quest_{i}",
             pattern_id=pattern_id,
             completed_at=datetime.now(),
-            time_minutes=30,
             hints_used=0,
             success=True,
         )

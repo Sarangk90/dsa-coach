@@ -39,7 +39,7 @@ interface CoachViewProps {
   briefing: BriefingResponse | null;
   dashboard?: DashboardSummary;
   source: CurriculumSource;
-  aiStatus: { available: boolean; provider: string; message: string } | null;
+  aiStatus: { available: boolean; provider: string | null; message: string } | null;
   streaming: boolean;
   streamingText: string;
   streamingThinking: string;

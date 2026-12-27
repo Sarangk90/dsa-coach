@@ -177,7 +177,6 @@ async def _load_agent_for_session(st: AppState, session_id: str) -> SDKCoachAgen
     agent = SDKCoachAgent(
         db=st.db,
         user_id=st.user_id,
-        allow_browser=False,
         solutions_dir=st.solutions_dir,
     )
     resumed = await agent.resume_session(session_id)
@@ -217,7 +216,6 @@ async def create_session_endpoint(
     agent = SDKCoachAgent(
         db=st.db,
         user_id=st.user_id,
-        allow_browser=False,
         solutions_dir=st.solutions_dir,
     )
     await agent.initialize()
@@ -330,7 +328,6 @@ async def get_session_briefing(
     agent = SDKCoachAgent(
         db=st.db,
         user_id=st.user_id,
-        allow_browser=False,
         solutions_dir=st.solutions_dir,
     )
     if not await agent.session.resume_by_id(session_id):
@@ -633,7 +630,7 @@ async def stream_chat_turn(
                                     },
                                     "weak_patterns": [],
                                 },
-                                "review_code": {"pattern": None, "hints": {}},
+                                "review_code": {"pattern": None},
                             }
                             if ev.data["name"] in safe:
                                 yield _format_sse(

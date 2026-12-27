@@ -150,10 +150,6 @@ class WorkflowManager:
         mode_tools = TOOL_AVAILABILITY.get(self.state.mode, set())
         return mode_tools | UNIVERSAL_TOOLS
 
-    def is_tool_available(self, tool_name: str) -> bool:
-        """Check if a tool is available in current mode."""
-        return tool_name in self.get_available_tools()
-
     def transition_to(self, new_mode: SessionMode) -> None:
         """Transition to a new session mode."""
         self.state.mode = new_mode
@@ -191,83 +187,7 @@ class WorkflowManager:
         """Start spaced repetition review."""
         self.state.mode = SessionMode.REVIEWING
 
-    def start_mock_interview(self) -> None:
-        """Start mock interview simulation."""
-        self.state.mode = SessionMode.SIMULATING
-
     def increment_message_count(self) -> int:
         """Increment and return message count."""
         self.state.message_count += 1
         return self.state.message_count
-
-    def get_progress_gain(self, current_progress: int) -> int:
-        """Calculate progress gain since session start."""
-        return current_progress - self.state.start_progress
-
-    def should_suggest_note_creation(
-        self,
-        current_progress: int,
-        min_progress_gain: int = 20,
-        min_messages: int = 15,
-    ) -> tuple[bool, str]:
-        """Check if note creation should be suggested.
-
-        Returns:
-            Tuple of (should_create, reason)
-        """
-        progress_gain = self.get_progress_gain(current_progress)
-
-        if progress_gain >= min_progress_gain:
-            return True, f"Progress gained {progress_gain}% this session"
-
-        if self.state.message_count >= min_messages:
-            return (
-                True,
-                f"Significant learning session ({self.state.message_count} messages)",
-            )
-
-        return False, "Note creation criteria not met"
-
-
-# Workflow transition rules
-VALID_TRANSITIONS: dict[SessionMode, set[SessionMode]] = {
-    SessionMode.GREETING: {
-        SessionMode.PRACTICING,
-        SessionMode.LEARNING,
-        SessionMode.REVIEWING,
-        SessionMode.SIMULATING,
-    },
-    SessionMode.PRACTICING: {
-        SessionMode.GREETING,
-        SessionMode.LEARNING,  # If stuck, can switch to learning
-    },
-    SessionMode.LEARNING: {
-        SessionMode.GREETING,
-        SessionMode.PRACTICING,  # Transition to practice after learning
-    },
-    SessionMode.REVIEWING: {
-        SessionMode.GREETING,
-        SessionMode.PRACTICING,  # If review reveals need for practice
-    },
-    SessionMode.SIMULATING: {
-        SessionMode.GREETING,
-    },
-}
-
-
-def is_valid_transition(from_mode: SessionMode, to_mode: SessionMode) -> bool:
-    """Check if a transition between modes is valid."""
-    valid = VALID_TRANSITIONS.get(from_mode, set())
-    return to_mode in valid
-
-
-def get_mode_description(mode: SessionMode) -> str:
-    """Get human-readable description of a mode."""
-    descriptions = {
-        SessionMode.GREETING: "Welcome state - reviewing dashboard and choosing activity",
-        SessionMode.PRACTICING: "Problem-solving mode - working on a specific quest",
-        SessionMode.LEARNING: "Teaching mode - learning concepts within a pattern",
-        SessionMode.REVIEWING: "Spaced repetition mode - reviewing previously solved problems",
-        SessionMode.SIMULATING: "Mock interview mode - realistic interview simulation",
-    }
-    return descriptions.get(mode, "Unknown mode")

@@ -15,10 +15,17 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import (
+    CURRICULUM_MODES,
+    SELECTABLE_CURRICULUM_MODES,
+    get_curriculum_data,
+    load_all_problems,
+)
 from dsa_coach.storage.db import Database
 from dsa_coach.tools.consolidated import (
     complete_quest,
     record_review,
+    review_code,
     set_curriculum_mode,
     start_quest,
 )
@@ -27,6 +34,7 @@ from dsa_coach.tools.quest_helpers import (
     _find_quest,
     _get_active_mode,
 )
+from dsa_coach.tools.registry import ToolRegistry
 from tests.attempt_helpers import prove
 
 # A problem that exists ONLY in neetcode_150 (additive), never in fast_track.
@@ -87,7 +95,6 @@ async def test_start_quest_explicit_mode_assigns_neetcode_problem(test_db: Datab
     result = await start_quest(
         db=test_db,
         mode="neetcode_150",
-        open_browser=False,
         user_id=user_id,
     )
     assert result.success
@@ -106,7 +113,7 @@ async def test_start_quest_honors_persisted_active_mode(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     # No explicit mode arg -> should read persisted active mode
-    result = await start_quest(db=test_db, open_browser=False, user_id=user_id)
+    result = await start_quest(db=test_db, user_id=user_id)
     assert result.success
     from dsa_coach.curriculum import get_problem_by_id
 
@@ -121,7 +128,7 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     started = await start_quest(
-        db=test_db, quest_id=NEETCODE_ONLY_QUEST, open_browser=False, user_id=user_id
+        db=test_db, quest_id=NEETCODE_ONLY_QUEST, user_id=user_id
     )
     assert started.success
 
@@ -141,3 +148,31 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
         db=test_db, quest_id=NEETCODE_ONLY_QUEST, success=True, user_id=user_id
     )
     assert reviewed.success
+
+
+def test_the_coach_is_offered_only_tracks_that_have_problems():
+    tools = {t["name"]: t["input_schema"] for t in ToolRegistry().to_anthropic_tools()}
+    tracks = ["fast_track", "neetcode_150"]
+    for name in ("list_patterns", "get_pattern_details"):
+        assert tools[name]["properties"]["mode"]["enum"] == tracks, name
+    assert set(get_curriculum_data()["curriculum"]) == set(CURRICULUM_MODES)
+    assert tracks == CURRICULUM_MODES and set(tracks) == SELECTABLE_CURRICULUM_MODES
+    for track in tracks:
+        assert load_all_problems(track)
+
+
+def test_the_coach_is_not_offered_templates_or_hints_that_do_not_exist():
+    tools = {t["name"]: t for t in ToolRegistry().to_anthropic_tools()}
+    solution = tools["manage_solution"]
+    assert solution["input_schema"]["properties"]["action"]["enum"] == [
+        "create",
+        "read",
+        "list",
+    ]
+    assert "template" not in str(solution)
+
+
+@pytest.mark.asyncio
+async def test_a_code_review_has_no_empty_hints(test_db):
+    res = await review_code(db=test_db, code="x = 1", quest_id="arrays_hashing_two_sum")
+    assert res.success and "hints" not in res.data

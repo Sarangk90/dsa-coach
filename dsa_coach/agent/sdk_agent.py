@@ -10,17 +10,17 @@ import asyncio
 import contextlib
 import json
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from ..ai.client import (
-    PREFERRED_PROVIDER,
     LLMConfig,
     LLMResponse,
     TokenUsage,
+    active_provider,
     teaching_config,
 )
 from ..ai.prompts import build_student_context, get_agent_system_blocks
@@ -43,19 +43,6 @@ class AgentStreamEvent:
     data: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass
-class SDKAgentResponse:
-    """Response from the coaching agent to the user."""
-
-    content: str
-    tool_calls_made: list[dict] = field(default_factory=list)
-    tool_errors: list[dict] = field(default_factory=list)
-    state_updated: bool = False
-    error: str | None = None
-    token_usage: TokenUsage | None = None
-    workflow_state: WorkflowState | None = None
-
-
 class SDKCoachAgent:
     """AI-powered DSA coaching agent.
 
@@ -68,13 +55,11 @@ class SDKCoachAgent:
         db: Database,
         user_id: str = "default",
         max_tool_iterations: int = 5,
-        allow_browser: bool = False,
         solutions_dir: Path | None = None,
     ):
         self.db = db
         self.user_id = user_id
         self.max_tool_iterations = max_tool_iterations
-        self.allow_browser = allow_browser
         self.solutions_dir = solutions_dir
 
         self.tools = ToolRegistry()
@@ -100,7 +85,7 @@ class SDKCoachAgent:
         await self._refresh_student_context()
 
         # Initialize token usage tracking
-        context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
+        context_limit = 200_000 if active_provider() == "anthropic" else 128_000
         self._token_usage = TokenUsage(context_limit=context_limit)
 
         # Restore workflow state from active session metadata if available
@@ -112,7 +97,7 @@ class SDKCoachAgent:
         if resumed is None:
             return None
         if self._token_usage is None:
-            context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
+            context_limit = 200_000 if active_provider() == "anthropic" else 128_000
             self._token_usage = TokenUsage(context_limit=context_limit)
         self.sync_workflow_from_session()
         await self._refresh_student_context()
@@ -237,10 +222,6 @@ class SDKCoachAgent:
         except Exception:
             self._student_context = None
             self._has_friction = False
-
-    async def refresh_dashboard(self) -> None:
-        """Refresh the dashboard state for context."""
-        await self._refresh_dashboard()
 
     async def _refresh_dashboard(self) -> None:
         """Refresh the dashboard state for context."""
@@ -437,186 +418,6 @@ class SDKCoachAgent:
         if self._is_blind_mode() and self.workflow.state.mode != SessionMode.LEARNING:
             return [t for t in available if t["name"] != "show_visual_trace"]
         return available
-
-    async def run(
-        self,
-        user_message: str,
-        on_reasoning: Callable[[str], None] | None = None,
-    ) -> SDKAgentResponse:
-        """
-        Process a user message and return a response.
-
-        Wraps the whole turn in a Langfuse trace (a no-op if tracing isn't
-        configured) so every LLM generation made while handling this message
-        is grouped under one trace, tagged with `user_id`/`session_id` for
-        the Langfuse Sessions view.
-
-        Args:
-            user_message: The user's input
-            on_reasoning: Optional callback to show reasoning text
-
-        Returns:
-            SDKAgentResponse with content and metadata
-        """
-        current_session = getattr(self.session, "session", None)
-        session_id = current_session.id if current_session else None
-        with traced_turn(
-            name="coach-turn",
-            user_id=self.user_id,
-            session_id=session_id,
-            tags=[self.workflow.state.mode.value],
-        ):
-            return await self._run_turn(user_message, on_reasoning)
-
-    async def _run_turn(
-        self,
-        user_message: str,
-        on_reasoning: Callable[[str], None] | None = None,
-    ) -> SDKAgentResponse:
-        """Process a user message using the existing tool-orchestration loop."""
-        # Increment message count
-        self.workflow.increment_message_count()
-
-        self._latest_user_message = user_message
-        self._turn_started_at = datetime.now()
-        turn_id = str(uuid.uuid4())
-        await self.session.add_user_message(user_message, turn_id=turn_id)
-
-        # Build messages for LLM (handles thinking block formatting)
-        messages = self.session.get_messages_for_llm()
-
-        # Get LLM response using existing infrastructure
-        from ..ai.client import (
-            format_tool_result_for_anthropic,
-            get_ai_response_with_tools,
-        )
-
-        # Thinking stays enabled; session formatting handles replay requirements.
-        try:
-            response = await get_ai_response_with_tools(
-                messages=messages,
-                system_prompt=self.get_system_prompt(),
-                tools=self.get_tools_for_llm(),
-                reasoning_effort=teaching_config(None).openai_reasoning_effort
-                if self._relearning()
-                else None,
-            )
-        except Exception as e:
-            return SDKAgentResponse(
-                content="I'm having trouble connecting to the AI service. Please check your API keys.",
-                error=str(e),
-                token_usage=self._token_usage,
-                workflow_state=self.workflow.state,
-            )
-
-        # Update token usage
-        if self._token_usage:
-            self._token_usage.set_from_response(response)
-
-        # Handle tool calls
-        tool_calls_made = []
-        all_tool_errors = []
-        iterations = 0
-
-        # Surface extended thinking content (Anthropic only)
-        if response.thinking and on_reasoning and not self._relearning():
-            on_reasoning(response.thinking)
-
-        if response.has_tool_calls and response.content and on_reasoning:
-            on_reasoning(response.content)
-
-        while response.has_tool_calls and iterations < self.max_tool_iterations:
-            iterations += 1
-
-            # Execute tool calls with workflow hooks
-            tool_results, tool_errors = await self._execute_tool_calls_with_hooks(
-                response.tool_calls, turn_id=turn_id
-            )
-            await self._refresh_student_context()
-            tool_calls_made.extend(
-                [{"name": tc.name, "args": tc.arguments} for tc in response.tool_calls]
-            )
-            all_tool_errors.extend(tool_errors)
-
-            # Build messages with tool results
-            # Include thinking block WITH signature for proper replay
-            assistant_content = []
-            if response.thinking and response.thinking_signature:
-                assistant_content.append(
-                    {
-                        "type": "thinking",
-                        "thinking": response.thinking,
-                        "signature": response.thinking_signature,
-                    }
-                )
-            if response.content:
-                assistant_content.append({"type": "text", "text": response.content})
-            for tc in response.tool_calls:
-                assistant_content.append(
-                    {
-                        "type": "tool_use",
-                        "id": tc.id,
-                        "name": tc.name,
-                        "input": tc.arguments,
-                    }
-                )
-
-            messages.append({"role": "assistant", "content": assistant_content})
-            tool_result_content = format_tool_result_for_anthropic(tool_results)
-            messages.append({"role": "user", "content": tool_result_content})
-
-            # Get next LLM response - KEEP thinking enabled (we have proper signatures now)
-            try:
-                response = await get_ai_response_with_tools(
-                    messages=messages,
-                    system_prompt=self.get_system_prompt(),
-                    tools=self.get_tools_for_llm(),
-                    reasoning_effort=teaching_config(None).openai_reasoning_effort
-                    if self._relearning()
-                    else None,
-                )
-            except Exception as e:
-                return SDKAgentResponse(
-                    content="An error occurred while processing. Please try again.",
-                    tool_calls_made=tool_calls_made,
-                    error=str(e),
-                    token_usage=self._token_usage,
-                    workflow_state=self.workflow.state,
-                )
-
-            if self._token_usage:
-                self._token_usage.set_from_response(response)
-
-            # Surface extended thinking content (Anthropic only)
-            if response.thinking and on_reasoning and not self._relearning():
-                on_reasoning(response.thinking)
-
-            if response.has_tool_calls and response.content and on_reasoning:
-                on_reasoning(response.content)
-
-        # Record final assistant response (with thinking + signature for replay)
-        if response.content:
-            await self.session.add_assistant_message(
-                response.content,
-                turn_id=turn_id,
-                thinking=None if self._relearning() else response.thinking,
-                thinking_signature=None
-                if self._relearning()
-                else response.thinking_signature,
-            )
-
-        content = response.content
-        if not content and tool_calls_made:
-            content = "I've updated your progress. What would you like to do next?"
-
-        return SDKAgentResponse(
-            content=content,
-            tool_calls_made=tool_calls_made,
-            tool_errors=all_tool_errors,
-            state_updated=bool(tool_calls_made),
-            token_usage=self._token_usage,
-            workflow_state=self.workflow.state,
-        )
 
     async def _set_turn_status(self, turn_id: str, status: str) -> None:
         """Persist turn status in session metadata for disconnect recovery."""
@@ -975,19 +776,6 @@ class SDKCoachAgent:
                     data={"turn_id": resolved_turn_id, "message": str(e)},
                 )
 
-    async def _execute_tool_calls_with_hooks(
-        self, tool_calls: list, *, turn_id: str | None = None
-    ) -> tuple[list, list[dict]]:
-        """Execute tool calls with workflow hooks."""
-        (
-            results,
-            errors_for_ui,
-            _raw,
-        ) = await self._execute_tool_calls_with_hooks_detailed(
-            tool_calls, turn_id=turn_id
-        )
-        return results, errors_for_ui
-
     async def _execute_tool_calls_with_hooks_detailed(
         self, tool_calls: list, *, turn_id: str | None = None
     ) -> tuple[list, list[dict], list[ToolResult]]:
@@ -1011,7 +799,6 @@ class SDKCoachAgent:
                 "db": self.db,
                 "user_id": self.user_id,
                 "session_id": self._active_session_id(),
-                "allow_browser": self.allow_browser,
                 "solutions_dir": self.solutions_dir,
                 "blind_mode": self._is_blind_mode(),
                 "turn_id": turn_id,
@@ -1413,13 +1200,3 @@ class SDKCoachAgent:
             "blind_mode": blind_mode,
             "suggested_actions": suggested_actions[:2],
         }
-
-    @property
-    def dashboard(self) -> dict | None:
-        """Get the current dashboard state."""
-        return self._dashboard_state
-
-    @property
-    def current_mode(self) -> SessionMode:
-        """Get the current workflow mode."""
-        return self.workflow.state.mode

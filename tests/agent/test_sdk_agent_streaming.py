@@ -10,6 +10,7 @@ from dsa_coach.agent.sdk_agent import SDKCoachAgent
 from dsa_coach.agent.workflows import SessionMode
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.storage.db import Database
+from dsa_coach.tools.registry import ToolResult
 
 
 @pytest.mark.asyncio
@@ -43,7 +44,6 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
                             name="start_quest",
                             arguments={
                                 "quest_id": "sliding_window_minimum_window_substring",
-                                "open_browser": False,
                             },
                         )
                     ],
@@ -75,7 +75,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
     )
 
     async with Database(tmp_path / "agent.db") as db:
-        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
+        agent = SDKCoachAgent(db=db, user_id="default")
         await agent.initialize()
 
         events = [
@@ -113,7 +113,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
         assert tool_results[0].tool_use_id == "tu_start_1"
 
         # Resuming the session produces valid alternating roles (no consecutive user messages).
-        agent2 = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
+        agent2 = SDKCoachAgent(db=db, user_id="default")
         resumed = await agent2.resume_session(session_id)
         assert resumed is not None
         llm_msgs = agent2.session.get_messages_for_llm()
@@ -127,7 +127,7 @@ async def test_agent_run_stream_handles_tool_loop_and_preserves_focus(
 async def test_agent_set_mode_and_daily_briefing(tmp_path: Path):
     """set_mode updates workflow + session focus + blind_mode; get_daily_briefing returns structured data."""
     async with Database(tmp_path / "briefing.db") as db:
-        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
+        agent = SDKCoachAgent(db=db, user_id="default")
         await agent.initialize()
 
         state = await agent.set_mode(
@@ -150,3 +150,73 @@ async def test_agent_set_mode_and_daily_briefing(tmp_path: Path):
         assert "due_reviews_count" in briefing
         assert "suggested_actions" in briefing
         assert isinstance(briefing["suggested_actions"], list)
+
+
+def _script(monkeypatch, *replies):
+    """Make the model give these replies in order. An exception is raised."""
+    queue = list(replies)
+
+    async def fake_stream(**kwargs):
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        yield StreamChunk(type="response_complete", response=reply)
+
+    monkeypatch.setattr(
+        "dsa_coach.ai.client.stream_ai_response_with_tools", fake_stream
+    )
+
+
+def _call(name: str) -> ToolCall:
+    return ToolCall(id=f"id-{name}", name=name, arguments={})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_a_tool", [False, True])
+async def test_run_stream_reports_a_failed_model_call(
+    tmp_path: Path, monkeypatch, after_a_tool
+):
+    first = [LLMResponse(content="", tool_calls=[_call("list_patterns")])]
+    _script(monkeypatch, *(first * after_a_tool), RuntimeError("network down"))
+    async with Database(tmp_path / "agent.db") as db:
+        agent = SDKCoachAgent(db=db)
+        await agent.initialize()
+        events = [e async for e in agent.run_stream("hello", turn_id="t")]
+        assert events[-1].type == "error"
+        assert events[-1].data == {"turn_id": "t", "message": "network down"}
+        assert ("tool_result" in [e.type for e in events]) == after_a_tool
+        messages = await db.get_messages(agent.session.session.id)
+        assert not [m for m in messages if m.role == "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_run_stream_survives_tools_that_fail(tmp_path: Path, monkeypatch):
+    """The model sees each failure, and an empty last reply gets a fallback text."""
+    calls = [_call(name) for name in ("ok_tool", "bad_tool", "broken_tool")]
+    _script(
+        monkeypatch, LLMResponse(content="", tool_calls=calls), LLMResponse(content="")
+    )
+    async with Database(tmp_path / "agent.db") as db:
+        agent = SDKCoachAgent(db=db)
+        await agent.initialize()
+
+        async def execute(name: str, **kwargs):
+            assert kwargs["db"] is db and kwargs["user_id"] == "default"
+            if name == "broken_tool":
+                raise RuntimeError("boom")
+            ok = name == "ok_tool"
+            return ToolResult(success=ok, error=None if ok else "bad input")
+
+        monkeypatch.setattr(agent.tools, "execute", execute)
+        events = [e async for e in agent.run_stream("do it")]
+        results = [e.data for e in events if e.type == "tool_result"]
+        assert [r["success"] for r in results] == [True, False, False]
+        done = events[-1]
+        assert done.type == "done"
+        assert done.data["tool_errors"] == [
+            {"tool": "bad_tool", "error": "bad input"},
+            {"tool": "broken_tool", "error": "boom"},
+        ]
+        assert done.data["content"].startswith("I've updated your progress.")
+        replay = str(agent.session.get_messages_for_llm())
+        assert "bad input" in replay and "boom" in replay

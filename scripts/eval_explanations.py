@@ -8,7 +8,8 @@ Usage:
     .venv/bin/python scripts/eval_explanations.py report.json --limit 2
     .venv/bin/python scripts/eval_explanations.py report.json --repeat 3
 
-The exit code is 1 if a limit is broken or a run did not finish.
+The exit code is 1 if a limit is broken or a run did not finish. Nothing runs if
+the provider in ``LLM_PROVIDER`` cannot answer: the other one never takes over.
 """
 
 from __future__ import annotations
@@ -84,7 +85,7 @@ def load_cases(path: Path = CASES) -> list[Case]:
 
 async def _open(db: Database, case: Case, solutions: Path) -> SDKCoachAgent:
     """Open the problem in the same way as the app."""
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=solutions)
+    agent = SDKCoachAgent(db=db, solutions_dir=solutions)
     if case.mode == "practice":
         await agent.initialize()
         patterns = {p["problem_id"]: p["pattern_id"] for p in load_all_problems()}
@@ -302,15 +303,19 @@ def main(argv: list[str] | None = None) -> int:
         cases = [
             c for s in SETS for c in [c for c in cases if c.set == s][: args.limit]
         ]
+    provider, model = client.active_provider(), client.active_model()
+    if provider != client.PREFERRED_PROVIDER:
+        parser.error(
+            f"LLM_PROVIDER is {client.PREFERRED_PROVIDER}, but it has no API key or "
+            "its package is missing. Nothing was run: the check must test that coach."
+        )
+    print(f"Checking {model} ({provider})", flush=True)
     runs, tokens = asyncio.run(run_all(cases, args.repeat))
     broken = broken_limits(runs, args.repeat)
-    provider = client.PREFERRED_PROVIDER
     report = {
         "date": datetime.now().isoformat(timespec="seconds"),
         "provider": provider,
-        "model": client.OPENAI_MODEL
-        if provider == "openai"
-        else client.ANTHROPIC_MODEL,
+        "model": model,
         "repeat": args.repeat,
         "broken": broken,
         "tokens": tokens,

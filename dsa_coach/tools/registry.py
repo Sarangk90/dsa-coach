@@ -148,7 +148,6 @@ def tool(
                     "ctx",
                     "user_id",
                     "session_id",
-                    "allow_browser",
                     "solutions_dir",
                     "blind_mode",
                     "turn_id",
@@ -234,28 +233,6 @@ class ToolRegistry:
         """Get a tool by name."""
         return self._tools.get(name)
 
-    def list_tools(
-        self,
-        category: str | None = None,
-    ) -> list[RegisteredTool]:
-        """List all registered tools, optionally filtered by category.
-
-        Args:
-            category: Filter by category if provided
-        """
-        tools = list(self._tools.values())
-        if category:
-            tools = [t for t in tools if t.category == category]
-        return tools
-
-    def list_consolidated_tools(self) -> list[RegisteredTool]:
-        """List only the 13 consolidated workflow-level tools."""
-        return self.list_tools(category="consolidated")
-
-    def list_categories(self) -> list[str]:
-        """Get all unique tool categories."""
-        return list({t.category for t in self._tools.values()})
-
     async def execute(self, name: str, **kwargs) -> ToolResult:
         """Execute a tool by name with given arguments."""
         tool = self.get_tool(name)
@@ -273,7 +250,6 @@ class ToolRegistry:
                     "ctx",
                     "user_id",
                     "session_id",
-                    "allow_browser",
                     "solutions_dir",
                     "blind_mode",
                     "turn_id",
@@ -325,31 +301,6 @@ class ToolRegistry:
                     "name": registered.name,
                     "description": registered.description,
                     "input_schema": registered.parameters_schema,
-                }
-            )
-        return tools
-
-    def to_openai_tools(
-        self,
-        consolidated_only: bool = False,
-    ) -> list[dict]:
-        """Convert registered tools to OpenAI function calling format.
-
-        Args:
-            consolidated_only: If True, only include consolidated tools
-        """
-        tools = []
-        for registered in self._tools.values():
-            if consolidated_only and registered.category != "consolidated":
-                continue
-            tools.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": registered.name,
-                        "description": registered.description,
-                        "parameters": registered.parameters_schema,
-                    },
                 }
             )
         return tools

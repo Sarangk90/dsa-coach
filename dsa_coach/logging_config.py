@@ -125,10 +125,6 @@ class ToolLogger:
         duration = self._get_duration()
         self.logger.error(f"FAIL | {duration}ms | {error_msg}", exc_info=exc)
 
-    def hook_executed(self, hook_name: str, result: str = "") -> None:
-        """Log hook execution within a tool."""
-        self.logger.debug(f"HOOK | {hook_name} | {result}")
-
     def _get_duration(self) -> int:
         """Get execution duration in milliseconds."""
         if self.start_time:

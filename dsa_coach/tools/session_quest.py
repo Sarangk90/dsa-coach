@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import os
-import webbrowser
 from pathlib import Path
 
 from ..constants import NOTE_SUGGESTION_THRESHOLD
@@ -30,11 +27,6 @@ from .quest_helpers import (
     should_create_note,
 )
 from .registry import ToolResult, tool
-
-
-def _is_headless() -> bool:
-    """Return True when COACH_HEADLESS is enabled (e.g. web/API backend)."""
-    return os.getenv("COACH_HEADLESS", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 async def _pattern_score(
@@ -161,10 +153,8 @@ async def start_quest(
     quest_id: str | None = None,
     pattern_id: str | None = None,
     mode: str | None = None,
-    open_browser: bool = True,
     user_id: str = "default",
     session_id: str | None = None,
-    allow_browser: bool = True,
     solutions_dir: Path | None = None,
     blind_mode: bool = False,
 ) -> ToolResult:
@@ -179,7 +169,6 @@ async def start_quest(
     :param pattern_id: Pattern to get next quest for
     :param mode: Curriculum track ('fast_track' or 'neetcode_150'). Defaults to
         the user's active mode. Reviews/completions are shared across modes.
-    :param open_browser: Whether to open LeetCode in browser
     :return: Quest details and solution file path
     """
     log = ToolLogger("start_quest")
@@ -274,11 +263,6 @@ async def start_quest(
     solution_file, _ = ensure_quest_solution_file(
         quest, quest_id, solutions_dir=target_solutions_dir
     )
-
-    # Open in browser if requested and runtime is interactive (not headless/web backend)
-    if open_browser and allow_browser and not _is_headless() and quest.get("link"):
-        with contextlib.suppress(Exception):
-            webbrowser.open(quest["link"])
 
     pattern_slug = str(quest.get("pattern") or "")
     blind_slug = quest_id

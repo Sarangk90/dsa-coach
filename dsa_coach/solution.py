@@ -1,4 +1,4 @@
-"""Solution file creation and starter template management."""
+"""Solution file creation."""
 
 from __future__ import annotations
 
@@ -31,13 +31,10 @@ def ensure_quest_solution_file(
     from dsa_coach.runner.problem_specs import get_problem_spec
 
     spec = get_problem_spec(quest_id)
-    template = (
+    starter = (
         spec.starter_code
         if spec is not None
-        else quest.get(
-            "template",
-            f"# Solution for {title}\n\n# Your code here\n",
-        )
+        else f"# Solution for {title}\n\n# Your code here\n"
     )
     header = f'''"""
 {title}
@@ -55,7 +52,7 @@ DIVE Protocol:
 5. Evaluate: Test with examples
 """
 
-{template}
+{starter}
 '''
     solution_file.write_text(header)
     return solution_file, False

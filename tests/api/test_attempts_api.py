@@ -12,7 +12,7 @@ from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.api import routes_solutions
 from dsa_coach.domain import credit
 from dsa_coach.runner import get_problem_spec
-from dsa_coach.services.attempts import record_points
+from dsa_coach.services.attempts import record_points, record_self_report
 from tests.attempt_helpers import DRAFT, OTHER_SOLUTION, SOLUTION, STARTER, TWO_SUM
 
 NEW_QUEST = "arrays_hashing_top_k_frequent_elements"
@@ -56,9 +56,9 @@ async def _review(c, quest_id=TWO_SUM, mode="reviewing") -> tuple[str, str]:
 async def test_click_without_work_never_adds_mastery(studio):
     c, db = studio
     before = (await c.get("patterns")).json()
-    r = await c.post("progress/solve", json={"quest_id": NEW_QUEST})
-    assert r.status_code == 200, r.text
-    assert r.json()["credit"] == "self_reported"
+    assert (await record_self_report(db, "default", NEW_QUEST)).credit == (
+        "self_reported"
+    )
     attempt = await _open(c, "arrays_hashing_group_anagrams")
     assert (await _finish(c, attempt["id"])).json()["status"] == "nothing"
     after = scores((await c.get("patterns")).json())
@@ -67,9 +67,8 @@ async def test_click_without_work_never_adds_mastery(studio):
 
 async def test_unknown_problem_is_404(studio):
     c, _ = studio
-    for path in ("attempts", "progress/solve"):
-        r = await c.post(path, json={"quest_id": "not_a_problem_xyz"})
-        assert r.status_code == 404
+    r = await c.post("attempts", json={"quest_id": "not_a_problem_xyz"})
+    assert r.status_code == 404
 
 
 async def test_run_then_finish_then_run_keeps_the_result(studio):

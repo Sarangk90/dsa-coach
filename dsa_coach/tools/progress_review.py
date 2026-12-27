@@ -64,7 +64,6 @@ async def get_progress_summary(
                 "pattern": c.pattern_id,
                 "pattern_name": get_pattern_name(c.pattern_id),
                 "hints_used": c.hints_used,
-                "time_minutes": c.time_minutes,
             }
         )
 
@@ -295,12 +294,12 @@ async def _record_saved_solution(
 
 @tool(
     name="manage_solution",
-    description="Create, read, list, or get template for solution files.",
+    description="Create, read, or list solution files.",
     category="consolidated",
 )
 async def manage_solution(
     db: Database,
-    action: Literal["create", "read", "list", "template"],
+    action: Literal["create", "read", "list"],
     quest_id: str | None = None,
     solutions_dir: Path | None = None,
     blind_mode: bool = False,
@@ -310,8 +309,8 @@ async def manage_solution(
     """
     Unified solution file management.
 
-    :param action: What to do - create, read, list, or template
-    :param quest_id: Quest ID (required for create/read/template)
+    :param action: What to do - create, read, or list
+    :param quest_id: Quest ID (required for create/read)
     :return: Action result
     """
     target_dir = solutions_dir or _get_solutions_dir()
@@ -365,18 +364,6 @@ async def manage_solution(
         )
     # Use the canonical curriculum id so files are never created under aliases.
     quest_id = quest["id"]
-
-    if action == "template":
-        template = quest.get("template", "# No template provided\n")
-        return ToolResult(
-            success=True,
-            data={
-                "quest_id": quest_id,
-                "title": quest.get("title", quest_id),
-                "pattern": None if blind_mode else quest.get("pattern", "unknown"),
-                "template": template,
-            },
-        )
 
     pattern = quest.get("pattern", "unknown")
     solution_file = target_dir / pattern / f"{quest_id}.py"
@@ -482,7 +469,6 @@ async def review_code(
                 "Code Style: Readability, naming, structure",
                 "Pattern Usage: Does it properly use the intended pattern?",
             ],
-            "hints": {} if blind_mode else quest.get("hints", {}),
         },
         message="Ready for code review. Use the context to provide feedback.",
     )

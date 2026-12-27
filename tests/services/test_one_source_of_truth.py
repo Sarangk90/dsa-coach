@@ -302,6 +302,7 @@ async def test_a_claim_is_not_practice_in_the_matrix_or_the_week(db):
     rows = [p for pat in matrix["patterns"] for p in pat["problems"]]
     [row] = [p for p in rows if p["problem_id"] == TWO_SUM]
     assert row["cells"][matrix["today"]] == "review_fail"
+    assert not {"mistakes", "cell_events"} & row.keys()
     assert (await stats(db))["weekly_reps"] == 1
 
 

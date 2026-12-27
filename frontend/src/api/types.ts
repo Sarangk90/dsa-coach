@@ -14,7 +14,7 @@ export interface BootstrapResponse {
   remote: boolean;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }
@@ -102,7 +102,7 @@ export interface DashboardSummary {
   } | null;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }
@@ -192,12 +192,6 @@ export interface PatternRoadmap {
   problems: PatternProblem[];
 }
 
-export interface MatrixCellEvent {
-  event_type: string;
-  success: boolean;
-  time_minutes: number | null;
-}
-
 export interface MatrixResponse {
   days: string[];
   today: string;
@@ -220,13 +214,6 @@ export interface MatrixResponse {
       next_review_date: string | null;
       leetcode_url: string;
       cells: Record<string, string>;
-      cell_events: Record<string, MatrixCellEvent>;
-      mistakes: {
-        mistake_type: string;
-        description: string;
-        lesson_learned: string | null;
-        recurrence_count: number;
-      }[];
     }[];
   }[];
 }

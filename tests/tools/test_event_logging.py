@@ -23,7 +23,6 @@ async def test_complete_quest_logs_solve_event(test_db):
     await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id="u",
     )
     await prove(test_db, user_id="u", shown=True)
