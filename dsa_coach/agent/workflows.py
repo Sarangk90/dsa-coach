@@ -98,7 +98,6 @@ class WorkflowState:
     mode: SessionMode = SessionMode.GREETING
     current_pattern: str | None = None
     current_quest: str | None = None
-    start_progress: int = 0
     message_count: int = 0
     started_at: datetime = field(default_factory=datetime.now)
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -109,7 +108,6 @@ class WorkflowState:
             "mode": self.mode.value,
             "current_pattern": self.current_pattern,
             "current_quest": self.current_quest,
-            "start_progress": self.start_progress,
             "message_count": self.message_count,
             "started_at": self.started_at.isoformat(),
             "metadata": self.metadata,
@@ -132,7 +130,6 @@ class WorkflowState:
             mode=mode,
             current_pattern=data.get("current_pattern"),
             current_quest=data.get("current_quest"),
-            start_progress=data.get("start_progress", data.get("start_confidence", 0)),
             message_count=data.get("message_count", 0),
             started_at=started_at,
             metadata=data.get("metadata", {}),
@@ -158,7 +155,6 @@ class WorkflowManager:
         self,
         quest_id: str,
         pattern_id: str | None = None,
-        progress: int = 0,
         *,
         is_review: bool = False,
     ) -> None:
@@ -170,18 +166,16 @@ class WorkflowManager:
         self.state.current_quest = quest_id
         if pattern_id:
             self.state.current_pattern = pattern_id
-        self.state.start_progress = progress
 
     def complete_quest(self) -> None:
         """Complete current quest."""
         self.state.current_quest = None
         self.state.mode = SessionMode.GREETING
 
-    def start_learning(self, pattern_id: str, progress: int = 0) -> None:
+    def start_learning(self, pattern_id: str) -> None:
         """Start learning a pattern."""
         self.state.mode = SessionMode.LEARNING
         self.state.current_pattern = pattern_id
-        self.state.start_progress = progress
 
     def start_review(self) -> None:
         """Start spaced repetition review."""

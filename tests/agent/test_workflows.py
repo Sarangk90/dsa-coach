@@ -9,7 +9,7 @@ from dsa_coach.agent.workflows import (
 )
 
 
-def test_workflow_state_round_trip_and_legacy_key_support():
+def test_workflow_state_round_trip_and_old_saved_sessions():
     state = WorkflowState(mode=SessionMode.LEARNING, current_pattern="graphs")
     payload = state.to_dict()
     restored = WorkflowState.from_dict(payload)
@@ -20,28 +20,27 @@ def test_workflow_state_round_trip_and_legacy_key_support():
     legacy = WorkflowState.from_dict(
         {
             "mode": "practicing",
-            "start_confidence": 42,  # Legacy key still supported
+            "start_progress": 42,  # An old session still loads.
             "started_at": "not-a-date",
         }
     )
     assert legacy.mode == SessionMode.PRACTICING
-    assert legacy.start_progress == 42
+    assert "start_progress" not in legacy.to_dict()
 
 
 def test_workflow_manager_transitions():
     manager = WorkflowManager()
     assert manager.state.mode == SessionMode.GREETING
 
-    manager.start_quest("q1", "arrays_hashing", progress=30)
+    manager.start_quest("q1", "arrays_hashing")
     assert SessionMode(manager.state.mode) == SessionMode.PRACTICING
     assert manager.state.current_quest == "q1"
-    assert manager.state.start_progress == 30
 
     manager.complete_quest()
     assert manager.state.mode == SessionMode.GREETING
     assert manager.state.current_quest is None
 
-    manager.start_learning("graphs", progress=10)
+    manager.start_learning("graphs")
     assert manager.state.mode == SessionMode.LEARNING
     assert manager.state.current_pattern == "graphs"
 

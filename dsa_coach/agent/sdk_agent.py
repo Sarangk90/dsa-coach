@@ -936,7 +936,6 @@ class SDKCoachAgent:
             self.workflow.start_quest(
                 quest_id=qid,
                 pattern_id=data.get("pattern_id") or None,
-                progress=0,
                 is_review=existing is not None,
             )
 
@@ -948,7 +947,6 @@ class SDKCoachAgent:
         elif tool_name == "diagnose_understanding":
             self.workflow.start_learning(
                 pattern_id=data.get("pattern_id", ""),
-                progress=0,
             )
 
         elif tool_name == "get_progress_summary":

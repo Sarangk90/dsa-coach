@@ -140,11 +140,7 @@ export interface PatternProblem {
   retrievability?: number | null;
   stability_days?: number | null;
   memory_summary?: string | null;
-  urgency: string;
   next_review_date: string | null;
-  review_count: number;
-  hints_used: number;
-  last_practiced: string | null;
 }
 
 export interface MasteryBreakdown {
@@ -170,24 +166,12 @@ export interface PatternRoadmap {
   testable: number;
   practise_next: string | null;
   interview_ready: number;
-  overdue_count: number;
-  due_today_count: number;
   mastered: boolean;
   memory_state?: MemoryState;
-  avg_retrievability?: number | null;
   avg_stability_days?: number;
   memory_summary?: string;
   recognition_state?: MemoryState | "untested";
   mastery_breakdown?: MasteryBreakdown;
-  concepts: { concept: string; understood: boolean; notes: string }[];
-  mistakes: {
-    id: string;
-    quest_id: string;
-    mistake_type: string;
-    description: string;
-    lesson_learned: string | null;
-    recurrence_count: number;
-  }[];
   takeaways: PatternTakeaway[];
   problems: PatternProblem[];
 }
@@ -200,7 +184,6 @@ export interface MatrixResponse {
     pattern_name: string;
     done: number;
     total: number;
-    concept_notes: { concept: string; notes: string; understood: boolean }[];
     problems: {
       problem_id: string;
       name: string;
@@ -210,7 +193,6 @@ export interface MatrixResponse {
       mastery_state: MasteryState;
       solved: boolean;
       earlier_solve: boolean;
-      first_solved: string | null;
       next_review_date: string | null;
       leetcode_url: string;
       cells: Record<string, string>;

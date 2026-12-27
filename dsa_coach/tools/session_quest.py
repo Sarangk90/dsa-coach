@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..constants import NOTE_SUGGESTION_THRESHOLD
 from ..curriculum import get_pattern_name
 from ..logging_config import ToolLogger
 from ..services.attempts import finish_attempt, session_attempt
@@ -24,7 +23,6 @@ from .quest_helpers import (
     _recommend_next_quest,
     _resolve_session,
     _set_active_mode,
-    should_create_note,
 )
 from .registry import ToolResult, tool
 
@@ -349,22 +347,7 @@ async def complete_quest(
     response.data |= {
         "pattern_progress": percent,
         "quests_completed": await db.get_total_quests_completed(user_id),
-        "note_suggestion": None,
     }
-    if percent >= NOTE_SUGGESTION_THRESHOLD:
-        start = int((session.metadata or {}).get("start_progress", 0))
-        should_create, reason = should_create_note(
-            pattern_id,
-            percent,
-            session_messages=len(await db.get_messages(session.id)),
-            progress_gain=max(0, percent - start),
-        )
-        if should_create:
-            response.data["note_suggestion"] = {
-                "pattern_id": pattern_id,
-                "reason": reason,
-                "action": "Consider creating a pattern note to solidify learning",
-            }
     log.success(f"quest={attempt.quest_id} credit={result.credit}")
     return response
 

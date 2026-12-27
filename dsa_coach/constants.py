@@ -4,7 +4,6 @@
 POINTS_NO_HINTS: int = 15
 POINTS_WITH_HINTS: int = 10
 MASTERY_THRESHOLD: int = 80
-NOTE_SUGGESTION_THRESHOLD: int = 70
 MAX_PROGRESS: int = 100
 
 # Google L6 slice readiness targets (%)
