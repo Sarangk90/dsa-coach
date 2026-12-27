@@ -20,7 +20,6 @@ from .db import Database
 from .models import (
     ConceptUnderstanding,
     Message,
-    PatternProgress,
     QuestCompletion,
     Session,
     UserProfile,
@@ -53,7 +52,6 @@ __all__ = [
     "Session",
     "Message",
     "UserProfile",
-    "PatternProgress",
     "QuestCompletion",
     "ConceptUnderstanding",
     # JSON helpers

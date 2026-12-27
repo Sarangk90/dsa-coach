@@ -4,16 +4,15 @@ These tests ensure that completing the same quest multiple times
 does not inflate progress counters or progress scores.
 """
 
-from datetime import datetime
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+from dsa_coach.services.dashboard_service import get_pattern_standings
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
-from tests.attempt_helpers import prove, solved_with_help
+from dsa_coach.tools.consolidated import complete_quest, start_quest
+from tests.attempt_helpers import prove
 
 
 @pytest_asyncio.fixture
@@ -47,11 +46,10 @@ async def test_complete_quest_only_counts_once(test_db: Database):
 
     # Get the counts after first completion
     profile_after_first = await test_db.get_or_create_profile(user_id)
-    pattern_after_first = await test_db.get_pattern_progress(user_id, "arrays_hashing")
+    standings_after_first = await get_pattern_standings(test_db, user_id)
 
     first_quests_completed = profile_after_first.quests_completed
-    first_pattern_quests = pattern_after_first.quests_completed
-    first_progress = pattern_after_first.progress
+    assert standings_after_first["arrays_hashing"].solved == 1
 
     # Start the same quest again
     await start_quest(
@@ -71,22 +69,13 @@ async def test_complete_quest_only_counts_once(test_db: Database):
 
     # Verify counters DID NOT increment
     profile_after_second = await test_db.get_or_create_profile(user_id)
-    pattern_after_second = await test_db.get_pattern_progress(user_id, "arrays_hashing")
 
     assert profile_after_second.quests_completed == first_quests_completed, (
         f"Profile quests_completed increased from {first_quests_completed} "
         f"to {profile_after_second.quests_completed} on re-completion!"
     )
 
-    assert pattern_after_second.quests_completed == first_pattern_quests, (
-        f"Pattern quests_completed increased from {first_pattern_quests} "
-        f"to {pattern_after_second.quests_completed} on re-completion!"
-    )
-
-    assert pattern_after_second.progress == first_progress, (
-        f"Pattern progress increased from {first_progress} "
-        f"to {pattern_after_second.progress} on re-completion!"
-    )
+    assert await get_pattern_standings(test_db, user_id) == standings_after_first
 
 
 @pytest.mark.asyncio
@@ -128,54 +117,6 @@ async def test_quest_completion_records_are_unique(test_db: Database):
 
 
 @pytest.mark.asyncio
-async def test_derived_stats_match_actual_records(test_db: Database):
-    """Derived stats should exactly match the count of actual completion records."""
-    user_id = "test_user"
-    pattern_id = "arrays_hashing"
-
-    # Complete 3 different quests
-    quests = [
-        "arrays_hashing_two_sum",
-        "arrays_hashing_group_anagrams",
-        "arrays_hashing_top_k_frequent_elements",
-    ]
-
-    for quest_id in quests:
-        await start_quest(
-            db=test_db,
-            quest_id=quest_id,
-            user_id=user_id,
-        )
-        await prove(test_db, quest_id, user_id=user_id)
-        await complete_quest(db=test_db, user_id=user_id)
-
-    # Get actual records
-    completions = await test_db.get_completed_quests(user_id, pattern_id)
-    actual_count = len(completions)
-
-    # Get derived stats (with quests_total for scaled progress)
-    # arrays_hashing has 6 quests
-    quests_total = 6
-    derived = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=quests_total
-    )
-
-    # Derived quests_completed should match actual records
-    assert derived["quests_completed"] == actual_count, (
-        f"Derived quests_completed ({derived['quests_completed']}) != "
-        f"actual records ({actual_count})"
-    )
-
-    # Confidence uses scaled formula: (earned_points / max_points) * 100
-    # 3 quests * 15 points = 45 earned, max = 6 * 15 = 90
-    # (45 / 90) * 100 = 50
-    expected_progress = round((actual_count * 15 / (quests_total * 15)) * 100)
-    assert derived["progress"] == expected_progress, (
-        f"Derived progress ({derived['progress']}) != expected ({expected_progress})"
-    )
-
-
-@pytest.mark.asyncio
 async def test_total_quests_completed_matches_records(test_db: Database):
     """Total quests completed should match actual completion records."""
     user_id = "test_user"
@@ -205,117 +146,4 @@ async def test_total_quests_completed_matches_records(test_db: Database):
 
     assert derived_total == actual_total, (
         f"Derived total ({derived_total}) != actual total ({actual_total})"
-    )
-
-
-@pytest.mark.asyncio
-async def test_progress_with_hints_calculates_correctly(test_db: Database):
-    """Progress calculation should account for hints used."""
-    user_id = "test_user"
-    pattern_id = "arrays_hashing"
-
-    # Complete with no hints (+15)
-    await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_two_sum",
-        user_id=user_id,
-    )
-    await prove(test_db, "arrays_hashing_two_sum", user_id=user_id)
-    await complete_quest(db=test_db, user_id=user_id)
-
-    # Complete with hints (+10)
-    await solved_with_help(test_db, "arrays_hashing_group_anagrams", user_id)
-
-    quests_total = 6
-    derived = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=quests_total
-    )
-
-    expected_progress = 28
-    assert derived["progress"] == expected_progress, (
-        f"Expected progress {expected_progress}, got {derived['progress']}"
-    )
-
-    # A clean review should redeem the hinted completion to full credit (+5 points).
-    await prove(test_db, "arrays_hashing_group_anagrams", user_id=user_id)
-    await record_review(
-        db=test_db,
-        quest_id="arrays_hashing_group_anagrams",
-        success=True,
-        user_id=user_id,
-    )
-
-    redeemed = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=quests_total
-    )
-    assert redeemed["progress"] > expected_progress
-
-
-@pytest.mark.asyncio
-async def test_progress_scales_with_pattern_size(test_db: Database):
-    """Confidence should scale proportionally to pattern size.
-
-    Small patterns (1 problem) can reach 100%.
-    Large patterns require proportional completions.
-    """
-    user_id = "test_user"
-    pattern_id = "test_pattern"
-
-    # Simulate a small pattern with 1 problem
-    # Completing it with no hints should give 100%
-    completion = QuestCompletion(
-        id=f"{user_id}_test_quest_1",
-        user_id=user_id,
-        quest_id="test_quest_1",
-        pattern_id=pattern_id,
-        completed_at=datetime.now(),
-        hints_used=0,
-        success=True,
-    )
-    await test_db.upsert_quest_completion(completion)
-
-    # Small pattern (1 quest): 15 earned / 15 max = 100%
-    derived_small = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=1
-    )
-    assert derived_small["progress"] == 100, (
-        f"Small pattern (1 quest) should reach 100%, got {derived_small['progress']}"
-    )
-    assert derived_small["mastered"] is True
-
-    # Same earned points, but larger pattern (10 quests): 15 / 150 = 10%
-    derived_large = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=10
-    )
-    assert derived_large["progress"] == 10, (
-        f"Large pattern (10 quests) should be 10%, got {derived_large['progress']}"
-    )
-    assert derived_large["mastered"] is False
-
-
-@pytest.mark.asyncio
-async def test_progress_caps_at_100_percent(test_db: Database):
-    """Confidence should never exceed 100% even with extra completions."""
-    user_id = "test_user"
-    pattern_id = "overflow_pattern"
-
-    # Complete 3 quests in a pattern with only 2 quests
-    for i in range(3):
-        completion = QuestCompletion(
-            id=f"{user_id}_overflow_quest_{i}",
-            user_id=user_id,
-            quest_id=f"overflow_quest_{i}",
-            pattern_id=pattern_id,
-            completed_at=datetime.now(),
-            hints_used=0,
-            success=True,
-        )
-        await test_db.upsert_quest_completion(completion)
-
-    # 45 earned points / 30 max points = 150% -> capped at 100%
-    derived = await test_db.get_derived_pattern_stats(
-        user_id, pattern_id, quests_total=2
-    )
-    assert derived["progress"] == 100, (
-        f"Confidence should cap at 100%, got {derived['progress']}"
     )

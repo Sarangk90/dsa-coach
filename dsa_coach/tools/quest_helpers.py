@@ -21,9 +21,6 @@ from ..curriculum import (
     _tokenize,
 )
 from ..curriculum import (
-    count_total_quests_for_pattern as _count_total_quests_for_pattern,
-)
-from ..curriculum import (
     find_quest as _find_quest,
 )
 from ..curriculum import (
@@ -59,7 +56,6 @@ __all__ = [
     "CURRICULUM_MODES",
     "DEFAULT_CURRICULUM_MODE",
     "SELECTABLE_CURRICULUM_MODES",
-    "_count_total_quests_for_pattern",
     "_find_quest",
     "_find_similar_quests",
     "_get_active_mode",

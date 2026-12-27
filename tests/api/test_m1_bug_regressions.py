@@ -419,16 +419,16 @@ async def test_matrix_respects_explicit_future_days_and_list_patterns_avoids_n_p
         future_count = len(matrix["days"]) - 1 - today_idx
         assert future_count == 10
 
-        # Ensure list_patterns uses batch get_all_pattern_progress instead of N per-pattern selects.
-        per_pattern_calls = 0
-        orig = db.get_pattern_progress
+        # list_patterns reads all dates in one query, not one query per pattern.
+        calls = 0
+        orig = db.get_last_practised
 
-        async def _counting_get_pattern_progress(*args, **kwargs):
-            nonlocal per_pattern_calls
-            per_pattern_calls += 1
+        async def _counting(*args, **kwargs):
+            nonlocal calls
+            calls += 1
             return await orig(*args, **kwargs)
 
-        monkeypatch.setattr(db, "get_pattern_progress", _counting_get_pattern_progress)
+        monkeypatch.setattr(db, "get_last_practised", _counting)
         res = await list_patterns(db, mode="fast_track", user_id="default")
         assert res.success
-        assert per_pattern_calls == 0
+        assert calls == 1

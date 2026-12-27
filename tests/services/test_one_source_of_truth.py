@@ -1,6 +1,6 @@
 """Every screen, coach tool and milestone reads the same problem states."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -244,17 +244,45 @@ async def test_later_patterns_stay_unlocked_for_old_solves(db):
     assert quest["pattern"] != "arrays_hashing"
 
 
-async def test_nobody_reads_the_old_columns(db):
+async def test_nobody_uses_the_old_pattern_table(db):
+    """The table stays for old data. Nothing reads it and nothing writes to it."""
+    await db.conn.execute(
+        "INSERT INTO pattern_progress (id, pattern_id, progress, last_practiced,"
+        " mastered) VALUES ('x', 'arrays_hashing', 99, '2020-01-01T00:00:00', 1)"
+    )
+    await db.conn.commit()
     await code_it(db)
     expected = await get_pattern_standings(db, USER)
-    await db.conn.execute("UPDATE pattern_progress SET progress = 99, mastered = 1")
-    await db.conn.commit()
     assert await get_pattern_standings(db, USER) == expected
     percent = expected["arrays_hashing"].score
     assert (await get_dashboard(db)).data["weak_patterns"][0]["progress"] == percent
     details = (await get_pattern_details(db, "arrays_hashing")).data["progress"]
     assert (details["progress"], details["mastered"]) == (percent, False)
     assert "99%" not in await build_student_context(db, USER)
+    assert details["last_practiced"].startswith(date.today().isoformat())
+    async with db.conn.execute(
+        "SELECT progress, last_practiced, mastered FROM pattern_progress"
+    ) as cursor:
+        rows = [tuple(row) for row in await cursor.fetchall()]
+    assert rows == [(99, "2020-01-01T00:00:00", 1)]
+
+
+async def test_last_practised_comes_from_real_practice(db):
+    """A miss is practice. A claim ("I solved it somewhere else") is not."""
+    old = datetime.now() - timedelta(days=5)
+    await solved_before(db, TWO_SUM, at=old)
+    await record_self_report(db, USER, STACK_IDS[0])
+    await record_self_report(db, USER, TWO_SUM)
+    assert await db.get_last_practised(USER) == {"arrays_hashing": old}
+    assert await db.get_last_practised("someone_else") == {}
+    listed = (await list_patterns(db, sort_by="last_practiced")).data
+    assert listed[0]["pattern_id"] == "arrays_hashing"
+    assert listed[0]["last_practiced"] == old.isoformat()
+    assert {p["last_practiced"] for p in listed[1:]} == {None}
+
+    await record_miss(db, USER, STACK_IDS[0])
+    listed = (await list_patterns(db, sort_by="last_practiced")).data
+    assert listed[0]["pattern_id"] == "monotonic_stack"
 
 
 async def test_interview_ready_counts_only_fresh_memory(db, monkeypatch):

@@ -16,7 +16,6 @@ from pathlib import Path
 import aiosqlite
 
 from ..curriculum import (
-    count_total_quests_for_pattern,
     resolve_canonical_quest_id,
 )
 from .db_attempts import ATTEMPTS_SQL, AttemptMixin
@@ -31,7 +30,7 @@ from .schema import SCHEMA_SQL
 DEFAULT_DB_PATH = Path(__file__).parent.parent.parent / "coach.db"
 
 # Schema version for migrations.
-# v6: canonicalize quest IDs (lossless merge) + resync pattern_progress cache.
+# v6: canonicalize quest IDs (lossless merge).
 # v7: redeemable progress (clean review restores full points).
 # v8: pattern_takeaways, practice_events.assistance_tracked, messages.turn_id & tool_use_id.
 # v9: FSRS memory stability columns on quest_completions + pattern_recognition_stats.
@@ -311,7 +310,6 @@ class Database(
         await self._backup_database(f"v{SCHEMA_VERSION}_premigrate")
         if current < 7:
             await self._migrate_canonicalize_quest_ids()
-            await self._migrate_resync_pattern_progress()
         if current < 8:
             await self._migrate_v8_browser_studio()
         if current < 9:
@@ -566,48 +564,6 @@ class Database(
                 "UPDATE sessions SET current_quest = ? "
                 "WHERE user_id = ? AND current_quest = ?",
                 (canonical, row["user_id"], row["quest_id"]),
-            )
-
-        await self.conn.commit()
-
-    async def _migrate_resync_pattern_progress(self) -> None:
-        """Resync pattern_progress cache from the source of truth.
-
-        Recomputes ONLY derived cache fields (quests_completed, quests_total,
-        progress) from quest_completions + the live curriculum. Never touches
-        quest_completions. ``mastered`` is sticky (never downgraded) so an
-        earned mastery is not lost when the curriculum grows.
-        """
-        async with self.conn.execute("SELECT * FROM pattern_progress") as cursor:
-            rows = [dict(r) async for r in cursor]
-
-        for row in rows:
-            user_id = row["user_id"]
-            pattern_id = row["pattern_id"]
-
-            curriculum_total = count_total_quests_for_pattern(pattern_id)
-            total = (
-                curriculum_total if curriculum_total > 0 else (row["quests_total"] or 0)
-            )
-
-            stats = await self.get_derived_pattern_stats(
-                user_id, pattern_id, quests_total=total
-            )
-            mastered = bool(row["mastered"]) or bool(stats["mastered"])
-
-            await self.conn.execute(
-                """
-                UPDATE pattern_progress
-                SET quests_completed = ?, quests_total = ?, progress = ?, mastered = ?
-                WHERE id = ?
-                """,
-                (
-                    stats["quests_completed"],
-                    total,
-                    stats["progress"],
-                    1 if mastered else 0,
-                    row["id"],
-                ),
             )
 
         await self.conn.commit()

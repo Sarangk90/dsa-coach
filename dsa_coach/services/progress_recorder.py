@@ -9,7 +9,6 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from ..curriculum import (
-    count_total_quests_for_pattern,
     find_quest,
 )
 from ..domain.credit import is_earlier_solve
@@ -23,7 +22,7 @@ from ..domain.memory_decay import (
 )
 from ..domain.review_scheduling import anchor_relative_interval
 from ..storage.db import Database
-from ..storage.models import PatternProgress, QuestCompletion
+from ..storage.models import QuestCompletion
 
 CLAIM_REVIEW_DAYS = 2
 
@@ -39,24 +38,6 @@ def _pattern_of(quest_id: str) -> str:
     if quest is None:
         raise LookupError(f"Unknown quest_id: {quest_id}")
     return str(quest.get("pattern", "unknown"))
-
-
-async def _refresh_pattern_cache(
-    db: Database, user_id: str, pattern_id: str, now: datetime
-) -> None:
-    """Keep ``pattern_progress`` current for an app version before v11."""
-    progress = await db.get_pattern_progress(user_id, pattern_id)
-    if progress is None:
-        progress = PatternProgress(
-            id=f"{user_id}_{pattern_id}", user_id=user_id, pattern_id=pattern_id
-        )
-    total = count_total_quests_for_pattern(pattern_id) or progress.quests_total
-    stats = await db.get_derived_pattern_stats(user_id, pattern_id, quests_total=total)
-    progress.quests_total = total
-    progress.quests_completed = int(stats["quests_completed"])
-    progress.progress = int(stats["progress"])
-    progress.last_practiced = now
-    await db.upsert_pattern_progress(progress)
 
 
 async def record_result(
@@ -164,7 +145,6 @@ async def record_result(
             credit=credit,
             attempt_id=attempt_id,
         )
-        await _refresh_pattern_cache(db, user_id, completion.pattern_id, now)
         await db.upsert_daily_log(
             user_id=user_id,
             problems_delta=int(solved and not was_solved),

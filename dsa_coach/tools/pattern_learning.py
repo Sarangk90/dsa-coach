@@ -45,8 +45,7 @@ async def list_patterns(
     """
     data = get_curriculum_data()
     curriculum = data.get("curriculum", {}).get(mode, [])
-    all_progress = await db.get_all_pattern_progress(user_id)
-    progress_by_id = {p.pattern_id: p for p in all_progress}
+    last_practised = await db.get_last_practised(user_id)
     standings = await get_pattern_standings(db, user_id, mode)
 
     result = []
@@ -55,7 +54,7 @@ async def list_patterns(
         if not pattern_id:
             continue
 
-        progress = progress_by_id.get(pattern_id)
+        practised = last_practised.get(pattern_id)
         standing = standings.get(pattern_id)
         all_quests = _get_all_quests_for_pattern(pattern_id, mode)
 
@@ -72,9 +71,7 @@ async def list_patterns(
                 "mastered": standing.mastered if standing else False,
                 "has_syllabus": bool(pattern_data.get("concepts")),
                 "sequence_order": pattern_data.get("sequence_order", 999),
-                "last_practiced": progress.last_practiced.isoformat()
-                if progress and progress.last_practiced
-                else None,
+                "last_practiced": practised.isoformat() if practised else None,
             }
         )
 
@@ -120,8 +117,7 @@ async def get_pattern_details(
             error=f"Pattern '{pattern_id}' not found",
         )
 
-    # Get user's progress
-    progress = await db.get_pattern_progress(user_id, pattern_id)
+    practised = (await db.get_last_practised(user_id)).get(pattern_id)
 
     # Get concept understanding
     concepts_understanding = await db.get_pattern_concepts(user_id, pattern_id)
@@ -183,9 +179,7 @@ async def get_pattern_details(
             "concepts_understood": len([c for c in concepts if c["understood"]]),
             "concepts_total": len(concepts),
             "mastered": standing.mastered if standing else False,
-            "last_practiced": progress.last_practiced.isoformat()
-            if progress and progress.last_practiced
-            else None,
+            "last_practiced": practised.isoformat() if practised else None,
         },
         "teaching_history": teaching_history,
     }
@@ -357,15 +351,6 @@ async def record_learning(
             notes=description or "",
         )
         await db.upsert_concept_understanding(understanding)
-
-        # Update pattern progress
-        pattern_progress = await db.get_pattern_progress(user_id, pattern_id)
-        if pattern_progress:
-            all_concepts = await db.get_pattern_concepts(user_id, pattern_id)
-            understood_list = [c.concept for c in all_concepts if c.understood]
-            pattern_progress.concepts_understood = understood_list
-            pattern_progress.concepts_total = len(_get_pattern_concepts(pattern_id))
-            await db.upsert_pattern_progress(pattern_progress)
 
         return ToolResult(
             success=True,
