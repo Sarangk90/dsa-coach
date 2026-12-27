@@ -99,7 +99,7 @@ make test-e2e        # Playwright functional E2E suite (mocked LLM, isolated tem
 
 ## Environment Variables
 
-- `LLM_PROVIDER`: `"anthropic"` (default) or `"openai"`
+- `LLM_PROVIDER`: `"anthropic"` (default) or `"openai"`. If it has no API key, the other provider answers
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
 - `ANTHROPIC_WORKSPACE_ID`: Required for unscoped Anthropic API keys
 - `OPENAI_MODEL`: OpenAI model (default: `gpt-6-sol`; also supports `gpt-6.2-sol` with `OPENAI_REASONING_EFFORT=low`)

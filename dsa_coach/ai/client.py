@@ -121,12 +121,45 @@ class LLMConfig:
         )
 
 
+NO_PROVIDER = (
+    "No LLM provider available. Please:\n"
+    "1. pip install openai anthropic python-dotenv\n"
+    "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
+)
+
+
+def active_provider(config: LLMConfig | None = None) -> str | None:
+    """Return the provider that answers, or ``None`` if there is none.
+
+    This is the only place that chooses. The preferred provider answers if it has
+    a key, else the other one. A config that names a model never moves to the
+    other provider, which does not have that model.
+    """
+    cfg = config or LLMConfig()
+    preferred = cfg.provider or PREFERRED_PROVIDER
+    ready = {
+        "openai": OPENAI_AVAILABLE and bool(cfg.api_key or OPENAI_API_KEY),
+        "anthropic": ANTHROPIC_AVAILABLE and bool(cfg.api_key or ANTHROPIC_API_KEY),
+    }
+    if ready.get(preferred):
+        return preferred
+    if cfg.model:
+        return None
+    return next((name for name, ok in ready.items() if ok), None)
+
+
+def active_model() -> str | None:
+    """Return the model that answers in the chat with the current settings."""
+    models = {"anthropic": ANTHROPIC_MODEL, "openai": OPENAI_MODEL}
+    return models.get(active_provider() or "")
+
+
 def teaching_config(config: LLMConfig | None) -> LLMConfig:
     """Scope example verification to this request, preserving provider opt-outs."""
     from dataclasses import replace
 
     cfg = config or LLMConfig.from_env()
-    if (cfg.provider or PREFERRED_PROVIDER) != "openai":
+    if (active_provider(cfg) or cfg.provider) != "openai":
         # Anthropic already enables adaptive thinking for positive budgets.
         return cfg
     effort = cfg.openai_reasoning_effort or OPENAI_REASONING_EFFORT
@@ -231,26 +264,12 @@ class TokenUsage:
 
 
 def check_ai_available() -> tuple[bool, str]:
-    """Check if AI features are available, honoring PREFERRED_PROVIDER first.
-
-    Returns:
-        Tuple of (is_available, message)
-    """
-    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
-        return True, "OpenAI API available"
-    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return True, "Anthropic API available"
-    if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return True, "Anthropic API available"
-    if OPENAI_AVAILABLE and OPENAI_API_KEY:
-        return True, "OpenAI API available"
-
-    return (
-        False,
-        "No LLM provider available. Please:\n"
-        "1. pip install openai anthropic python-dotenv\n"
-        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY",
-    )
+    """Return whether the coach can answer, and a message for the learner."""
+    provider = active_provider()
+    if provider is None:
+        return False, NO_PROVIDER
+    name = {"anthropic": "Anthropic", "openai": "OpenAI"}[provider]
+    return True, f"{name} API available"
 
 
 def call_openai(messages: list[dict], max_tokens: int = 1000) -> str:
@@ -338,30 +357,17 @@ def get_ai_response(
     else:
         messages = [{"role": "user", "content": user_message}]
 
-    # Try preferred provider first
-    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
+    provider = active_provider()
+    if provider == "anthropic":
         return call_anthropic(
             messages=messages, system=system_prompt, max_tokens=max_tokens
         )
-    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
+    if provider == "openai":
         # OpenAI needs system message in messages list
         openai_messages = [{"role": "system", "content": system_prompt}] + messages
         return call_openai(messages=openai_messages, max_tokens=max_tokens)
 
-    # Fallback to whichever is available
-    if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return call_anthropic(
-            messages=messages, system=system_prompt, max_tokens=max_tokens
-        )
-    if OPENAI_AVAILABLE and OPENAI_API_KEY:
-        openai_messages = [{"role": "system", "content": system_prompt}] + messages
-        return call_openai(messages=openai_messages, max_tokens=max_tokens)
-
-    raise RuntimeError(
-        "No LLM provider available. Please:\n"
-        "1. pip install openai anthropic python-dotenv\n"
-        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
-    )
+    raise RuntimeError(NO_PROVIDER)
 
 
 # ==================== Async API with Tool Calling ====================
@@ -631,8 +637,8 @@ async def get_ai_response_with_tools(
     Returns:
         LLMResponse with content and/or tool calls
     """
-    # Try preferred provider first
-    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
+    provider = active_provider()
+    if provider == "anthropic":
         return await call_anthropic_with_tools(
             messages=messages,
             system=system_prompt,
@@ -640,7 +646,7 @@ async def get_ai_response_with_tools(
             max_tokens=max_tokens,
             enable_thinking=enable_thinking,
         )
-    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
+    if provider == "openai":
         converted_messages = _convert_messages_to_openai(messages)
         openai_messages = [
             {"role": "system", "content": _flatten_system_blocks(system_prompt)}
@@ -653,33 +659,7 @@ async def get_ai_response_with_tools(
             reasoning_effort=reasoning_effort,
         )
 
-    # Fallback to whichever is available
-    if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return await call_anthropic_with_tools(
-            messages=messages,
-            system=system_prompt,
-            tools=tools,
-            max_tokens=max_tokens,
-            enable_thinking=enable_thinking,
-        )
-    if OPENAI_AVAILABLE and OPENAI_API_KEY:
-        converted_messages = _convert_messages_to_openai(messages)
-        openai_messages = [
-            {"role": "system", "content": _flatten_system_blocks(system_prompt)}
-        ] + converted_messages
-        openai_tools = _convert_tools_to_openai(tools)
-        return await call_openai_with_tools(
-            messages=openai_messages,
-            tools=openai_tools,
-            max_tokens=max_tokens,
-            reasoning_effort=reasoning_effort,
-        )
-
-    raise RuntimeError(
-        "No LLM provider available. Please:\n"
-        "1. pip install openai anthropic python-dotenv\n"
-        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
-    )
+    raise RuntimeError(NO_PROVIDER)
 
 
 async def stream_anthropic_with_tools(
@@ -1208,26 +1188,6 @@ async def stream_openai_responses_with_tools(
         )
 
 
-def active_provider(config: LLMConfig | None = None) -> str | None:
-    """Return the provider that answers in the chat, or ``None`` without a key.
-
-    Without its key, "anthropic" falls back to OpenAI. "openai" never falls back.
-    """
-    key = config.api_key if config else None
-    provider = (config.provider if config else None) or PREFERRED_PROVIDER
-    anthropic = ANTHROPIC_AVAILABLE and bool(key or ANTHROPIC_API_KEY)
-    openai = OPENAI_AVAILABLE and bool(key or OPENAI_API_KEY)
-    if anthropic and (provider == "anthropic" or (provider != "openai" and not openai)):
-        return "anthropic"
-    return "openai" if openai else None
-
-
-def active_model() -> str | None:
-    """Return the model that answers in the chat with the current settings."""
-    models = {"anthropic": ANTHROPIC_MODEL, "openai": OPENAI_MODEL}
-    return models.get(active_provider() or "")
-
-
 async def stream_ai_response_with_tools(
     messages: list[dict],
     system_prompt: str | list[dict[str, Any]],
@@ -1280,11 +1240,7 @@ async def stream_ai_response_with_tools(
             yield chunk
         return
 
-    raise RuntimeError(
-        "No LLM provider available. Please:\n"
-        "1. pip install openai anthropic python-dotenv\n"
-        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
-    )
+    raise RuntimeError(NO_PROVIDER)
 
 
 __all__ = [

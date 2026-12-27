@@ -304,13 +304,10 @@ def main(argv: list[str] | None = None) -> int:
         ]
     runs, tokens = asyncio.run(run_all(cases, args.repeat))
     broken = broken_limits(runs, args.repeat)
-    provider = client.PREFERRED_PROVIDER
     report = {
         "date": datetime.now().isoformat(timespec="seconds"),
-        "provider": provider,
-        "model": client.OPENAI_MODEL
-        if provider == "openai"
-        else client.ANTHROPIC_MODEL,
+        "provider": client.active_provider(),
+        "model": client.active_model(),
         "repeat": args.repeat,
         "broken": broken,
         "tokens": tokens,

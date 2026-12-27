@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from ..ai.client import (
-    PREFERRED_PROVIDER,
     LLMConfig,
     LLMResponse,
     TokenUsage,
+    active_provider,
     teaching_config,
 )
 from ..ai.prompts import build_student_context, get_agent_system_blocks
@@ -85,7 +85,7 @@ class SDKCoachAgent:
         await self._refresh_student_context()
 
         # Initialize token usage tracking
-        context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
+        context_limit = 200_000 if active_provider() == "anthropic" else 128_000
         self._token_usage = TokenUsage(context_limit=context_limit)
 
         # Restore workflow state from active session metadata if available
@@ -97,7 +97,7 @@ class SDKCoachAgent:
         if resumed is None:
             return None
         if self._token_usage is None:
-            context_limit = 200_000 if PREFERRED_PROVIDER == "anthropic" else 128_000
+            context_limit = 200_000 if active_provider() == "anthropic" else 128_000
             self._token_usage = TokenUsage(context_limit=context_limit)
         self.sync_workflow_from_session()
         await self._refresh_student_context()

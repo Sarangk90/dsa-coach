@@ -14,7 +14,7 @@ export interface BootstrapResponse {
   remote: boolean;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }
@@ -102,7 +102,7 @@ export interface DashboardSummary {
   } | null;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
+from dsa_coach.ai.client import active_provider, check_ai_available
 from dsa_coach.curriculum import get_curriculum, get_curriculum_data, load_all_problems
 from dsa_coach.domain import credit
 from dsa_coach.domain.credit import TO_DO, ProblemState, is_alone_after_help
@@ -554,7 +554,7 @@ async def get_dashboard_summary(
         "next_up": next_up,
         "ai": {
             "available": ai_ok,
-            "provider": PREFERRED_PROVIDER,
+            "provider": active_provider(),
             "message": ai_msg,
         },
     }
