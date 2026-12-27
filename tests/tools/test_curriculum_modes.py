@@ -161,6 +161,13 @@ def test_the_coach_is_offered_only_tracks_that_have_problems():
         assert load_all_problems(track)
 
 
+def test_the_curriculum_file_holds_only_the_curriculum():
+    """The repository is public, so it must not hold a learner's profile."""
+    data = get_curriculum_data()
+    assert set(data) == {"metadata", "curriculum"}
+    assert "user_profile" not in data["metadata"]
+
+
 def test_the_coach_is_not_offered_templates_or_hints_that_do_not_exist():
     tools = {t["name"]: t for t in ToolRegistry().to_anthropic_tools()}
     solution = tools["manage_solution"]

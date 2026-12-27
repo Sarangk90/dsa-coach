@@ -43,6 +43,7 @@ async def test_complete_quest_only_counts_once(test_db: Database):
     first_complete = await complete_quest(db=test_db, user_id=user_id)
     assert first_complete.success
     assert first_complete.data["credit"] == "coded"
+    assert "note_suggestion" not in first_complete.data  # the notes feature is gone
 
     # Get the counts after first completion
     profile_after_first = await test_db.get_or_create_profile(user_id)
