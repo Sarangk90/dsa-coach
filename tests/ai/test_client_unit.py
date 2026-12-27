@@ -9,23 +9,19 @@ import pytest
 from dsa_coach.ai import client
 
 
-def test_token_usage_properties_and_display():
+def test_token_usage_percentage():
     usage = client.TokenUsage(
         input_tokens=150000, output_tokens=5000, context_limit=200000
     )
 
-    assert usage.total_tokens == 155000
     assert usage.percentage_used == 75.0
-    assert usage.is_warning_threshold is True
-    assert usage.format_display() == "150,000/200,000 (75.0%)"
 
 
-def test_token_usage_percentage_and_display_include_cache_tokens():
+def test_token_usage_percentage_includes_cache_tokens():
     """Once caching is on, `input_tokens` is only the uncached remainder.
 
-    percentage_used/format_display must include cache_read_tokens and
-    cache_creation_tokens too, or the context-window warning would silently
-    under-report real usage after prompt caching is enabled.
+    percentage_used must include cache_read_tokens and cache_creation_tokens
+    too, or it would silently under-report real usage with prompt caching.
     """
     usage = client.TokenUsage(
         input_tokens=2000,
@@ -37,7 +33,6 @@ def test_token_usage_percentage_and_display_include_cache_tokens():
 
     # total prompt size = input (2000) + cache_read (17000) + cache_creation (1000) = 20000
     assert usage.percentage_used == 10.0
-    assert usage.format_display() == "20,000/200,000 (10.0%)"
 
 
 def test_flatten_system_blocks_handles_str_and_list():

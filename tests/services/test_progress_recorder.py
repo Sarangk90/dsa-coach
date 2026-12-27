@@ -28,8 +28,6 @@ async def test_first_solve_writes_every_table(test_db):
     assert (event.event_type, event.quest_id) == ("solve", TWO_SUM)
     progress = await test_db.get_pattern_progress(USER, "arrays_hashing")
     assert progress.quests_completed == 1
-    daily = await test_db.get_derived_daily_stats(USER, date.today().isoformat())
-    assert daily["problems_solved"] == 1
     assert await test_db.get_total_quests_completed(USER) == 1
 
 
@@ -40,8 +38,6 @@ async def test_a_second_solve_is_one_solved_problem(test_db):
     assert len(await test_db.get_completed_quests(USER, "arrays_hashing")) == 1
     events = await test_db.get_practice_events(USER)
     assert sorted(e.event_type for e in events) == ["review", "solve"]
-    daily = await test_db.get_derived_daily_stats(USER, date.today().isoformat())
-    assert daily["problems_solved"] == 1
 
 
 @pytest.mark.parametrize("outcome", ["progressed", "missed"])

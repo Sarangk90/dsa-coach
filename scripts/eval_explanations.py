@@ -84,7 +84,7 @@ def load_cases(path: Path = CASES) -> list[Case]:
 
 async def _open(db: Database, case: Case, solutions: Path) -> SDKCoachAgent:
     """Open the problem in the same way as the app."""
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=solutions)
+    agent = SDKCoachAgent(db=db, solutions_dir=solutions)
     if case.mode == "practice":
         await agent.initialize()
         patterns = {p["problem_id"]: p["pattern_id"] for p in load_all_problems()}

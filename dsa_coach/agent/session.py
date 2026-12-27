@@ -254,46 +254,6 @@ class SessionManager:
         )
         return message
 
-    async def update_context(
-        self,
-        pattern_id: str | None = None,
-        quest_id: str | None = None,
-    ) -> None:
-        """Update session focus columns without clobbering metadata."""
-        if not self._current_session:
-            return
-
-        if pattern_id is not None:
-            self._current_session.current_pattern = pattern_id
-        if quest_id is not None:
-            self._current_session.current_quest = quest_id
-
-        if hasattr(self.db, "update_session_focus"):
-            refreshed = await self.db.update_session_focus(
-                self._current_session.id,
-                current_pattern=self._current_session.current_pattern,
-                current_quest=self._current_session.current_quest,
-            )
-            if refreshed is not None:
-                self._current_session = refreshed
-        else:
-            await self.db.update_session(self._current_session)
-
-    async def get_context_summary(self) -> dict:
-        """Get a summary of the current session context."""
-        if not self._current_session:
-            return {"active": False}
-
-        return {
-            "active": True,
-            "session_id": self._current_session.id,
-            "session_type": self._current_session.session_type,
-            "current_pattern": self._current_session.current_pattern,
-            "current_quest": self._current_session.current_quest,
-            "message_count": len(self._messages),
-            "started_at": self._current_session.created_at.isoformat(),
-        }
-
     def get_messages_for_llm(self) -> list[dict]:
         """Get provider-compatible messages for LLM context.
 
@@ -444,19 +404,6 @@ class SessionManager:
 
         return coalesced
 
-    def has_messages_without_thinking(self) -> bool:
-        """Check if any assistant messages lack stored thinking content and signature.
-
-        Used to determine if extended thinking should be disabled for this call.
-        Returns True if there are assistant messages without complete thinking data.
-        """
-        for m in self._messages:
-            if m.get("role") == "assistant":
-                # Need BOTH thinking AND signature for proper replay
-                if not m.get("thinking") or not m.get("thinking_signature"):
-                    return True
-        return False
-
     async def resume_by_id(self, session_id: str) -> Session | None:
         """Resume a specific session by ID (for /resume command).
 
@@ -472,15 +419,3 @@ class SessionManager:
         self._current_session = session
         await self._load_messages()  # Reuse existing method
         return session
-
-    def get_display_messages(self) -> list[dict]:
-        """Get all user/assistant messages for display after resume.
-
-        Returns list of {"role": str, "content": str} dicts.
-        Filters to only user and assistant messages (no tool calls).
-        """
-        return [
-            {"role": m["role"], "content": m["content"]}
-            for m in self._messages
-            if m.get("role") in ("user", "assistant")
-        ]

@@ -82,7 +82,6 @@ async def test_anthropic_workspace_header_on_all_request_paths(
     )
     messages = [{"role": "user", "content": "hi"}]
     client.call_anthropic(messages, "system")
-    client.get_ai_response_with_usage("hi", "system")
     await client.call_anthropic_with_tools(messages, "system", [])
     _ = [
         chunk
@@ -90,7 +89,7 @@ async def test_anthropic_workspace_header_on_all_request_paths(
     ]
 
     expected = {"anthropic-workspace-id": workspace_id} if workspace_id else None
-    assert len(constructors) == 4
+    assert len(constructors) == 3
     assert all(kwargs.get("default_headers") == expected for kwargs in constructors)
 
 

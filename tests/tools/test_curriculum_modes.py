@@ -87,7 +87,6 @@ async def test_start_quest_explicit_mode_assigns_neetcode_problem(test_db: Datab
     result = await start_quest(
         db=test_db,
         mode="neetcode_150",
-        open_browser=False,
         user_id=user_id,
     )
     assert result.success
@@ -106,7 +105,7 @@ async def test_start_quest_honors_persisted_active_mode(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     # No explicit mode arg -> should read persisted active mode
-    result = await start_quest(db=test_db, open_browser=False, user_id=user_id)
+    result = await start_quest(db=test_db, user_id=user_id)
     assert result.success
     from dsa_coach.curriculum import get_problem_by_id
 
@@ -121,7 +120,7 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     started = await start_quest(
-        db=test_db, quest_id=NEETCODE_ONLY_QUEST, open_browser=False, user_id=user_id
+        db=test_db, quest_id=NEETCODE_ONLY_QUEST, user_id=user_id
     )
     assert started.success
 

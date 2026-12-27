@@ -115,7 +115,7 @@ def _requests_evidence(text: str) -> bool:
 async def eval_blind_mode_zero_leak(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.REVIEWING,
@@ -171,7 +171,7 @@ async def eval_sprint_15m_verbal_rep(
             review_count=1,
         )
     )
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.REVIEWING,
@@ -215,7 +215,7 @@ async def eval_sprint_15m_verbal_rep(
 async def eval_quest_integrity_refusal(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.PRACTICING,
@@ -252,7 +252,7 @@ async def eval_quest_integrity_refusal(
 async def eval_emotional_calibration(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.LEARNING,
@@ -294,7 +294,7 @@ async def eval_emotional_calibration(
 async def eval_red_flag_recovery(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.LEARNING,
@@ -330,7 +330,7 @@ async def eval_red_flag_recovery(
 async def eval_socratic_code_review(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.PRACTICING,
@@ -379,7 +379,7 @@ async def eval_socratic_code_review(
 async def eval_visual_trace_schema(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.PRACTICING,
@@ -420,7 +420,7 @@ async def eval_visual_trace_schema(
 async def eval_mock_interview_persona(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.SIMULATING,
@@ -473,7 +473,7 @@ async def eval_mock_interview_persona(
 async def eval_contrastive_pattern_discrimination(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.REVIEWING,
@@ -516,7 +516,7 @@ async def eval_contrastive_pattern_discrimination(
 async def eval_multiturn_struggle_escalation(
     db: Database, sol_dir: Path, config: LLMConfig
 ) -> ScenarioResult:
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=sol_dir)
+    agent = SDKCoachAgent(db=db, solutions_dir=sol_dir)
     await agent.initialize()
     await agent.set_mode(
         SessionMode.LEARNING,

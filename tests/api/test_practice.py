@@ -7,6 +7,12 @@ from dsa_coach.tools.progress_review import record_review
 from tests.attempt_helpers import prove
 
 
+async def finish_review(c, sid, key, outcome="progressed"):
+    """Finish a review question the way the studio does."""
+    await c.post("attempts", json={"quest_id": key, "session_id": sid})
+    return await c.post(f"attempts/{key}/finish", json={"outcome": outcome})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("agent_first", [True, False])
 async def test_manual_and_chat_share_receipt_and_checkpoint(studio, agent_first):
@@ -24,12 +30,9 @@ async def test_manual_and_chat_share_receipt_and_checkpoint(studio, agent_first)
     key = s["current_quest"]
     q = (await db.get_session(sid)).current_quest
     assert q not in str(s)
-    data = {"quest_id": key, "session_id": sid, "success": True}
 
     async def manual():
-        res = await c.post(
-            "progress/review", json=data, headers={"Idempotency-Key": key}
-        )
+        res = await finish_review(c, sid, key)
         assert res.status_code == 200, res.text
         return res.json()
 
@@ -44,9 +47,7 @@ async def test_manual_and_chat_share_receipt_and_checkpoint(studio, agent_first)
     again = await second()
     assert again["next_review_date"] == result["next_review_date"]
     assert again["credit"] == result["credit"] == "coded"
-    assert (
-        await c.post("progress/review", json={**data, "success": False})
-    ).status_code == 409
+    assert (await finish_review(c, sid, key, "missed")).status_code == 409
     assert (await c.post(path + "/warmup", json={"action": "pause"})).json()[
         "metadata"
     ]["warmup_state"] == "paused"
@@ -85,11 +86,7 @@ async def test_rollback_and_retry(studio, monkeypatch):
             )
     assert not await db.get_practice_events("default")
     assert not await db.get_pattern_recognition_stats("default")
-    assert (
-        await c.post(
-            "progress/review", json={"quest_id": s["current_quest"], "session_id": sid}
-        )
-    ).status_code == 200
+    assert (await finish_review(c, sid, s["current_quest"])).status_code == 200
     assert (await c.get("dashboard")).json()["warmup_closed"]
 
 
@@ -268,10 +265,7 @@ async def test_relearn_same_turn_then_next_blind(studio, monkeypatch):
     assert (await c.get(path)).json()["metadata"]["review_queue"][0] == lesson
     assert not await db.get_practice_events("default")
     assert not await db.get_pattern_recognition_stats("default")
-    ungraded = await c.post(
-        "progress/review",
-        json={"quest_id": key, "session_id": sid, "success": True},
-    )
+    ungraded = await finish_review(c, sid, key)
     assert ungraded.json()["status"] == "saved"
     assert not await db.get_practice_events("default")
     new = (await c.post(path + "/warmup", json={"action": "skip", "key": key})).json()
@@ -335,12 +329,7 @@ async def test_relearning_grade_and_pause(studio, monkeypatch, command, miss):
     path = "sessions/" + sid
     if not miss:
         await c.post(path + "/warmup", json={"action": "pause"})
-        assert (
-            await c.post(
-                "progress/review",
-                json={"session_id": sid, "quest_id": key, "success": False},
-            )
-        ).status_code == 409
+        assert (await finish_review(c, sid, key, "missed")).status_code == 409
     body = {"message": command, "turn_id": "only"}
     response = await c.post(path + "/chat", json=body)
     assert "Small example" in response.text
@@ -368,8 +357,7 @@ async def test_relearn_after_final_miss_keeps_file_and_schedule(studio):
         )
     ).json()
     sid, key = s["id"], s["current_quest"]
-    payload = {"session_id": sid, "quest_id": key, "success": False}
-    first = await c.post("progress/review", json=payload)
+    first = await finish_review(c, sid, key, "missed")
     assert first.status_code == 200
     path = "sessions/" + sid
     learned = (
@@ -469,9 +457,7 @@ async def test_explicit_reschedule_in_finished_lesson_preserves_miss(
         )
     ).json()
     sid, key = s["id"], s["current_quest"]
-    await c.post(
-        "progress/review", json={"quest_id": key, "session_id": sid, "success": False}
-    )
+    assert (await finish_review(c, sid, key, "missed")).is_success
     path = "sessions/" + sid
     await c.post(path + "/warmup", json={"action": "relearn", "key": key})
     calls = []
@@ -551,11 +537,9 @@ async def test_queued_drill_is_bound_to_original_attempt(studio):
 
 
 @pytest.mark.asyncio
-async def test_direct_sdk_replays_only_the_current_attempt_after_resume(
-    studio, monkeypatch
-):
+async def test_agent_replays_only_the_current_attempt_after_resume(studio, monkeypatch):
     from dsa_coach.agent.sdk_agent import SDKCoachAgent
-    from dsa_coach.ai.client import LLMResponse
+    from dsa_coach.ai.client import LLMResponse, StreamChunk
 
     c, db = studio
     sid = (
@@ -566,19 +550,25 @@ async def test_direct_sdk_replays_only_the_current_attempt_after_resume(
 
     async def respond(**kwargs):
         history.append(str(kwargs["messages"]))
-        return LLMResponse(content="first explanation")
+        yield StreamChunk(
+            type="response_complete",
+            response=LLMResponse(content="first explanation"),
+        )
 
-    monkeypatch.setattr("dsa_coach.ai.client.get_ai_response_with_tools", respond)
+    async def ask(message):
+        assert [e.type async for e in agent.run_stream(message)][-1] == "done"
+
+    monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", respond)
     agent = SDKCoachAgent(db)
     await agent.resume_session(sid)
-    await agent.run("first question")
+    await ask("first question")
     await agent.resume_session(sid)
-    await agent.run("follow up")
+    await ask("follow up")
     assert "first question" in history[1] and "first explanation" in history[1]
     assert "unmapped lesson" not in history[1]
     assert (await c.post(f"sessions/{sid}/warmup", json={"action": "skip"})).is_success
     await agent.resume_session(sid)
-    await agent.run("second question")
+    await ask("second question")
     assert "second question" in history[2] and "first" not in history[2]
     assert "first explanation" in str(agent.session.messages)
 
@@ -602,9 +592,7 @@ async def test_review_and_drill_share_one_recognition_result(studio, drill_first
     if drill_first:
         assert (await c.post("drill/record", json=drill)).is_success
     await prove(db, session_id=session["id"])
-    assert (
-        await c.post("progress/review", json={**attempt, "success": True})
-    ).is_success
+    assert (await finish_review(c, session["id"], session["current_quest"])).is_success
     assert (await c.post("drill/record", json=drill)).status_code == 409
     (event,) = await db.get_practice_events("default")
     assert event.was_blind and event.recognition_recorded == drill_first

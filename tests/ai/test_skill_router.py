@@ -131,7 +131,7 @@ def test_working_pro_return_guidance_and_time_budget_lines():
 async def test_sdk_agent_scopes_tools_to_active_workflow_mode(tmp_path: Path):
     """SDKCoachAgent.get_tools_for_llm() enforces WorkflowManager mode tool gating."""
     async with Database(tmp_path / "mode_tools.db") as db:
-        agent = SDKCoachAgent(db=db, allow_browser=False)
+        agent = SDKCoachAgent(db=db)
         await agent.initialize()
 
         await agent.set_mode(SessionMode.SIMULATING, blind_mode=True)

@@ -107,20 +107,6 @@ async def test_user_profile_create_on_get(test_db):
 
 
 @pytest.mark.asyncio
-async def test_update_profile(test_db):
-    """Test updating user profile."""
-    profile = await test_db.get_or_create_profile("test_user")
-    profile.quests_completed = 5
-    profile.name = "Test Apprentice"
-
-    await test_db.update_profile(profile)
-
-    retrieved = await test_db.get_or_create_profile("test_user")
-    assert retrieved.quests_completed == 5
-    assert retrieved.name == "Test Apprentice"
-
-
-@pytest.mark.asyncio
 async def test_pattern_progress(test_db):
     """Test pattern progress operations."""
     pattern_progress = PatternProgress(

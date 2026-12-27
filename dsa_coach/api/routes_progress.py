@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -10,78 +9,20 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from dsa_coach.api.schemas import (
     CreateTakeawayRequest,
     RecordDrillRequest,
-    RecordReviewRequest,
-    RecordSolveRequest,
     RescheduleReviewRequest,
     UpdateInterviewDateRequest,
 )
 from dsa_coach.api.state import AppState
-from dsa_coach.curriculum import get_problem_name, resolve_canonical_quest_id
+from dsa_coach.curriculum import resolve_canonical_quest_id
 from dsa_coach.domain.review_scheduling import anchor_relative_interval
-from dsa_coach.services.attempts import record_miss, record_self_report
 
-from ..services.practice import AttemptConflictError, current, once, review
+from ..services.practice import AttemptConflictError, current, once
 
 router = APIRouter(prefix="/api", tags=["progress"])
 
 
 def _state(request: Request) -> AppState:
     return request.app.state.coach
-
-
-@router.post("/progress/solve")
-async def solve_quest(
-    payload: RecordSolveRequest,
-    request: Request,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-) -> dict:
-    """Record "I solved it somewhere else". It plans a review and proves nothing."""
-    st = _state(request)
-
-    record = record_self_report if payload.success else record_miss
-
-    async def write() -> dict:
-        try:
-            result = await record(st.db, st.user_id, payload.quest_id)
-        except LookupError as exc:
-            raise HTTPException(
-                status_code=404, detail=f"Unknown quest_id: {payload.quest_id}"
-            ) from exc
-        quest_id = resolve_canonical_quest_id(payload.quest_id)
-        return {
-            "quest_id": quest_id,
-            "title": get_problem_name(quest_id),
-            **asdict(result),
-        }
-
-    return await once(
-        st.db, st.user_id, "solve", idempotency_key, payload.model_dump(), write
-    )
-
-
-@router.post("/progress/review")
-async def review_quest(
-    payload: RecordReviewRequest,
-    request: Request,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-) -> dict:
-    st = _state(request)
-    outcome = await review(
-        st.db,
-        st.user_id,
-        payload.quest_id,
-        success=payload.success,
-        next_review_in_days=payload.next_review_in_days,
-        session_id=payload.session_id,
-        key=idempotency_key,
-    )
-    if outcome is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Quest has not been completed yet: {payload.quest_id}",
-        )
-
-    return {"quest_id": payload.quest_id, **asdict(outcome)}
 
 
 @router.post("/progress/reschedule")

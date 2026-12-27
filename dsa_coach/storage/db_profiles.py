@@ -74,25 +74,6 @@ class ProfileMixin:
             await self._commit_if_needed()
         return profile
 
-    async def update_profile(self, profile: UserProfile) -> None:
-        """Update user profile."""
-        profile.last_active = datetime.now()
-        async with self._write_guard():
-            await self.conn.execute(
-                """
-                UPDATE user_profiles SET
-                    name = ?, quests_completed = ?, last_active = ?
-                WHERE id = ?
-                """,
-                (
-                    profile.name,
-                    profile.quests_completed,
-                    profile.last_active.isoformat(),
-                    profile.id,
-                ),
-            )
-            await self._commit_if_needed()
-
     async def get_interview_date(self, user_id: str = "default") -> str | None:
         """Return the stored interview date (ISO string) or None."""
         async with self.conn.execute(

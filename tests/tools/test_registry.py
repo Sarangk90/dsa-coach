@@ -106,7 +106,7 @@ async def test_registry_execute_handles_unknown_and_tool_exceptions():
 
 
 @pytest.mark.asyncio
-async def test_registry_conversion_formats_respect_category_filter():
+async def test_registry_conversion_respects_category_filter():
     name = f"test_convert_tool_{uuid.uuid4().hex[:8]}"
 
     @tool(name=name, description="convert me", category="test")
@@ -116,16 +116,12 @@ async def test_registry_conversion_formats_respect_category_filter():
     try:
         registry = ToolRegistry()
         anthropic_all = registry.to_anthropic_tools()
-        openai_all = registry.to_openai_tools()
 
         assert any(t["name"] == name for t in anthropic_all)
-        assert any(t["function"]["name"] == name for t in openai_all)
 
         anthropic_consolidated = registry.to_anthropic_tools(consolidated_only=True)
-        openai_consolidated = registry.to_openai_tools(consolidated_only=True)
 
         assert all(t["name"] != name for t in anthropic_consolidated)
-        assert all(t["function"]["name"] != name for t in openai_consolidated)
     finally:
         _TOOL_REGISTRY.pop(name, None)
 

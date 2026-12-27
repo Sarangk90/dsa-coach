@@ -87,31 +87,6 @@ async def test_conversation_flow(session_manager):
 
 
 @pytest.mark.asyncio
-async def test_update_context(session_manager):
-    """Test updating session context."""
-    await session_manager.update_context(
-        pattern_id="sliding_window",
-        quest_id="two_sum",
-    )
-
-    assert session_manager.session.current_pattern == "sliding_window"
-    assert session_manager.session.current_quest == "two_sum"
-
-
-@pytest.mark.asyncio
-async def test_get_context_summary(session_manager):
-    """Test getting context summary."""
-    await session_manager.update_context(pattern_id="sliding_window")
-    await session_manager.add_user_message("Hello")
-
-    summary = await session_manager.get_context_summary()
-
-    assert summary["active"] is True
-    assert summary["current_pattern"] == "sliding_window"
-    assert summary["message_count"] == 1
-
-
-@pytest.mark.asyncio
 async def test_add_tool_call(session_manager):
     """Test recording a tool call."""
     message = await session_manager.add_tool_call(

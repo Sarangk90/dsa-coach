@@ -203,11 +203,6 @@ class TokenUsage:
     context_limit: int = 200_000  # Default to Claude Sonnet
 
     @property
-    def total_tokens(self) -> int:
-        """Total tokens consumed in this call (input + output)."""
-        return self.input_tokens + self.output_tokens
-
-    @property
     def percentage_used(self) -> float:
         """Percentage of context window consumed by this call.
 
@@ -223,11 +218,6 @@ class TokenUsage:
         )
         return (total_prompt_tokens / self.context_limit) * 100
 
-    @property
-    def is_warning_threshold(self) -> bool:
-        """Check if usage is at or above 75% warning threshold."""
-        return self.percentage_used >= 75.0
-
     def set_from_response(self, response: LLMResponse) -> None:
         """Set token usage from an LLM response (replaces, does not accumulate).
 
@@ -238,21 +228,6 @@ class TokenUsage:
         self.output_tokens = response.output_tokens
         self.cache_read_tokens = response.cache_read_tokens
         self.cache_creation_tokens = response.cache_creation_tokens
-
-    def format_display(self) -> str:
-        """Format token usage for terminal display.
-
-        The numerator matches percentage_used's total (input + cache_read +
-        cache_creation), so the displayed count and percentage stay consistent
-        once caching is enabled.
-
-        Returns:
-            Formatted string like "15,234/200,000 (7.6%)"
-        """
-        total_prompt_tokens = (
-            self.input_tokens + self.cache_read_tokens + self.cache_creation_tokens
-        )
-        return f"{total_prompt_tokens:,}/{self.context_limit:,} ({self.percentage_used:.1f}%)"
 
 
 def check_ai_available() -> tuple[bool, str]:
@@ -382,51 +357,6 @@ def get_ai_response(
         openai_messages = [{"role": "system", "content": system_prompt}] + messages
         return call_openai(messages=openai_messages, max_tokens=max_tokens)
 
-    raise RuntimeError(
-        "No LLM provider available. Please:\n"
-        "1. pip install openai anthropic python-dotenv\n"
-        "2. Create .env file with OPENAI_API_KEY or ANTHROPIC_API_KEY"
-    )
-
-
-def get_ai_response_with_usage(
-    user_message: str,
-    system_prompt: str,
-    max_tokens: int = 2000,
-) -> tuple[str, int, int]:
-    """Like get_ai_response but also returns (text, input_tokens, output_tokens)."""
-    messages = [{"role": "user", "content": user_message}]
-
-    def _anthropic() -> tuple[str, int, int]:
-        c = anthropic.Anthropic(
-            api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
-        )
-        r = c.messages.create(
-            model=ANTHROPIC_MODEL,
-            max_tokens=max_tokens,
-            system=system_prompt,
-            messages=messages,
-        )
-        return r.content[0].text, r.usage.input_tokens, r.usage.output_tokens
-
-    def _openai() -> tuple[str, int, int]:
-        c = openai.OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
-        r = c.chat.completions.create(
-            model=OPENAI_MODEL,
-            messages=[{"role": "system", "content": system_prompt}] + messages,
-            max_completion_tokens=max_tokens,
-        )
-        u = r.usage
-        return r.choices[0].message.content, u.prompt_tokens, u.completion_tokens
-
-    if PREFERRED_PROVIDER == "anthropic" and ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return _anthropic()
-    if PREFERRED_PROVIDER == "openai" and OPENAI_AVAILABLE and OPENAI_API_KEY:
-        return _openai()
-    if ANTHROPIC_AVAILABLE and ANTHROPIC_API_KEY:
-        return _anthropic()
-    if OPENAI_AVAILABLE and OPENAI_API_KEY:
-        return _openai()
     raise RuntimeError(
         "No LLM provider available. Please:\n"
         "1. pip install openai anthropic python-dotenv\n"
@@ -1394,7 +1324,6 @@ __all__ = [
     "format_tool_result_for_anthropic",
     "format_tool_result_for_openai",
     "get_ai_response",
-    "get_ai_response_with_usage",
     "get_ai_response_with_tools",
     "stream_anthropic_with_tools",
     "stream_openai_responses_with_tools",

@@ -252,31 +252,16 @@ async def test_api_security_middleware_and_core_endpoints(tmp_path: Path, monkey
             assert turn_resp.status_code == 200
             assert turn_resp.json()["status"] == "completed"
 
-            # 4. Progress solve with Idempotency-Key deduplication.
-            solve_headers = {**headers, "Idempotency-Key": "solve-key-1"}
-            solve1 = await client.post(
-                "/api/progress/solve",
-                json={
-                    "quest_id": "sliding_window_minimum_window_substring",
-                    "hints_used": 0,
-                    "time_minutes": 18,
-                },
-                headers=solve_headers,
-            )
-            assert solve1.status_code == 200
-            assert solve1.json()["credit"] == "self_reported"
-
-            solve2 = await client.post(
-                "/api/progress/solve",
-                json={
-                    "quest_id": "sliding_window_minimum_window_substring",
-                    "hints_used": 0,
-                    "time_minutes": 18,
-                },
-                headers=solve_headers,
-            )
-            assert solve2.status_code == 200
-            assert solve2.json() == solve1.json()
+            # 4. A repeated drill answer with one Idempotency-Key counts once.
+            for _ in range(2):
+                drill = await client.post(
+                    "/api/drill/record",
+                    json={"pattern_id": "arrays_hashing", "correct": True},
+                    headers={**headers, "Idempotency-Key": "drill-key-1"},
+                )
+                assert drill.status_code == 200
+            stats = await app.state.coach.db.get_pattern_recognition_stats("default")
+            assert stats["arrays_hashing"].attempts == 1
 
             # 5. Solution file ETag + conflict detection + path safety.
             sol_get = await client.get(

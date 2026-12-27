@@ -11,7 +11,6 @@ import pytest_asyncio
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools import progress_review as progress_review_mod
-from dsa_coach.tools import session_quest as session_quest_mod
 from dsa_coach.tools.consolidated import (
     get_teaching_context,
     manage_solution,
@@ -58,7 +57,6 @@ async def test_start_quest_updates_existing_session_instead_of_creating_new(
     result = await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id=user_id,
     )
 
@@ -91,7 +89,6 @@ async def test_start_quest_pattern_mode_reports_all_completed(test_db: Database)
     result = await start_quest(
         db=test_db,
         pattern_id=pattern_id,
-        open_browser=False,
         user_id=user_id,
     )
 
@@ -258,31 +255,20 @@ async def test_record_learning_recurrence_and_teaching_advice_paths(test_db: Dat
 
 
 @pytest.mark.asyncio
-async def test_start_quest_targets_explicit_session_id_and_respects_headless(
-    test_db: Database, monkeypatch
-):
-    """Explicit session_id updates that session instead of latest, and
-    allow_browser=False or COACH_HEADLESS=1 suppresses webbrowser.open."""
+async def test_start_quest_targets_explicit_session_id(test_db: Database):
+    """Explicit session_id updates that session instead of the latest."""
     user_id = "multi_session_user"
     older = await test_db.create_session(user_id=user_id, session_type="general")
     newer = await test_db.create_session(user_id=user_id, session_type="general")
 
-    opened: list[str] = []
-    monkeypatch.setattr(
-        session_quest_mod.webbrowser, "open", lambda url: opened.append(url)
-    )
-    monkeypatch.setenv("COACH_HEADLESS", "1")
-
     res = await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=True,
         user_id=user_id,
         session_id=older.id,
     )
 
     assert res.success
-    assert opened == []
     reloaded_older = await test_db.get_session(older.id)
     reloaded_newer = await test_db.get_session(newer.id)
     assert (

@@ -57,7 +57,6 @@ async def test_complete_quest_refreshes_stale_quests_total(
     await start_quest(
         db=test_db,
         quest_id="two_pointers_3sum",
-        open_browser=False,
         user_id=user_id,
     )
     await prove(test_db, "two_pointers_3sum", user_id=user_id)

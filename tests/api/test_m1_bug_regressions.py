@@ -169,7 +169,6 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
                             name="start_quest",
                             arguments={
                                 "quest_id": "arrays_two_sum",
-                                "open_browser": False,
                             },
                         )
                     ],
@@ -196,7 +195,6 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
     async with Database(tmp_path / "stream_iter.db") as db:
         agent = SDKCoachAgent(
             db=db,
-            allow_browser=False,
             solutions_dir=tmp_path / "solutions",
         )
         await agent.initialize()
@@ -383,7 +381,6 @@ async def test_start_quest_uses_injected_solutions_dir_and_preserves_metadata(
     async with Database(tmp_path / "sol_dir.db") as db:
         agent = SDKCoachAgent(
             db=db,
-            allow_browser=False,
             solutions_dir=custom_sol_dir,
         )
         await agent.initialize()
@@ -395,10 +392,8 @@ async def test_start_quest_uses_injected_solutions_dir_and_preserves_metadata(
             db=db,
             user_id="default",
             session_id=sid,
-            allow_browser=False,
             solutions_dir=custom_sol_dir,
             quest_id="arrays_two_sum",
-            open_browser=False,
         )
         assert result.success
         assert Path(result.data["solution_file"]).is_relative_to(custom_sol_dir)
