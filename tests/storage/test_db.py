@@ -1,6 +1,7 @@
 """Tests for database operations."""
 
 import tempfile
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -134,15 +135,38 @@ async def test_quest_completion(test_db):
         quest_id="two_sum",
         pattern_id="hash_map",
         hints_used=1,
-        time_minutes=30,
     )
 
     await test_db.upsert_quest_completion(completion)
 
     retrieved = await test_db.get_quest_completion("default", "two_sum")
     assert retrieved is not None
-    assert retrieved.time_minutes == 30
     assert retrieved.hints_used == 1
+
+
+@pytest.mark.asyncio
+async def test_a_review_keeps_the_practice_time_saved_long_ago(test_db):
+    """The app no longer uses practice time, but it must not erase old values."""
+    completion = QuestCompletion(id="x", quest_id="two_sum", pattern_id="hash_map")
+    await test_db.upsert_quest_completion(completion)
+    await test_db.conn.execute("UPDATE quest_completions SET time_minutes = 25")
+    await test_db.conn.execute(
+        "INSERT INTO daily_logs (id, user_id, date, time_spent_mins)"
+        " VALUES (?, 'default', ?, 25)",
+        (f"default_{date.today()}", date.today().isoformat()),
+    )
+    await test_db.conn.commit()
+
+    completion.review_count = 1
+    await test_db.upsert_quest_completion(completion)
+    await test_db.upsert_daily_log("default", problems_delta=1)
+
+    for query in (
+        "SELECT time_minutes FROM quest_completions WHERE review_count = 1",
+        "SELECT time_spent_mins FROM daily_logs WHERE problems_solved = 1",
+    ):
+        async with test_db.conn.execute(query) as cursor:
+            assert [row[0] for row in await cursor.fetchall()] == [25]
 
 
 @pytest.mark.asyncio

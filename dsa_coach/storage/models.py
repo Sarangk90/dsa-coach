@@ -110,7 +110,6 @@ class QuestCompletion(BaseModel):
     quest_id: str = Field(description="Quest identifier")
     pattern_id: str = Field(description="Pattern this quest belongs to")
     completed_at: datetime = Field(default_factory=datetime.now)
-    time_minutes: int | None = Field(default=None, description="Time taken in minutes")
     hints_used: int = Field(default=0, description="Number of hints used")
     success: bool = Field(default=True, description="Completed successfully")
     review_count: int = Field(default=0, description="Number of reviews done")
@@ -135,7 +134,6 @@ class PracticeEvent(BaseModel):
     event_type: str = Field(description="Type: 'solve' | 'review'")
     event_date: datetime = Field(default_factory=datetime.now)
     success: bool = Field(default=True, description="Whether the attempt succeeded")
-    time_minutes: int | None = Field(default=None)
     hints_used: int = Field(default=0)
     was_blind: bool | None = None
     recognition_recorded: bool = False

@@ -243,7 +243,6 @@ class LearningMixin:
         self,
         user_id: str,
         problems_delta: int = 0,
-        time_delta_mins: int = 0,
         hints_delta: int = 0,
         pattern_worked: str | None = None,
     ) -> None:
@@ -264,11 +263,10 @@ class LearningMixin:
 
             await self.conn.execute(
                 """
-                INSERT INTO daily_logs (id, user_id, date, problems_solved, time_spent_mins, hints_used, patterns_worked)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO daily_logs (id, user_id, date, problems_solved, hints_used, patterns_worked)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, date) DO UPDATE SET
                     problems_solved = problems_solved + ?,
-                    time_spent_mins = time_spent_mins + ?,
                     hints_used = hints_used + ?,
                     patterns_worked = ?
                 """,
@@ -277,11 +275,9 @@ class LearningMixin:
                     user_id,
                     today,
                     problems_delta,
-                    time_delta_mins,
                     hints_delta,
                     json.dumps(patterns),
                     problems_delta,
-                    time_delta_mins,
                     hints_delta,
                     json.dumps(patterns),
                 ),
@@ -295,7 +291,6 @@ class LearningMixin:
         totals: dict[str, Any] = {
             "sessions": 0,
             "problems_solved": 0,
-            "time_mins": 0,
             "patterns": set(),
         }
 
@@ -310,7 +305,6 @@ class LearningMixin:
             async for row in cursor:
                 totals["sessions"] += 1
                 totals["problems_solved"] += row["problems_solved"]
-                totals["time_mins"] += row["time_spent_mins"]
                 patterns = json.loads(row["patterns_worked"])
                 totals["patterns"].update(patterns)
 

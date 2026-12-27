@@ -64,7 +64,6 @@ async def get_progress_summary(
                 "pattern": c.pattern_id,
                 "pattern_name": get_pattern_name(c.pattern_id),
                 "hints_used": c.hints_used,
-                "time_minutes": c.time_minutes,
             }
         )
 

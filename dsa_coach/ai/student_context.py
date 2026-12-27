@@ -153,17 +153,10 @@ def _format_activity(activity: dict) -> str:
         return "No activity this week yet."
 
     problems = activity.get("problems_solved", 0)
-    # db.get_weekly_activity() returns "time_mins" and "patterns"; keep fallback
-    # aliases ("time_spent_mins", "patterns_worked") for callers/tests using DailyLog keys.
-    time_mins = activity.get("time_mins", activity.get("time_spent_mins", 0))
-    patterns = activity.get("patterns", activity.get("patterns_worked", []))
-
-    hours = time_mins // 60
-    mins = time_mins % 60
-    time_str = f"{hours}h {mins}m" if hours else f"{mins}m"
+    patterns = activity.get("patterns", [])
     pattern_str = ", ".join(p.replace("_", " ").title() for p in patterns[:3]) or "None"
 
-    return f"Problems: {problems} | Time: {time_str} | Patterns: {pattern_str}"
+    return f"Problems: {problems} | Patterns: {pattern_str}"
 
 
 async def _compute_slice_progress(db: Database, user_id: str) -> dict:

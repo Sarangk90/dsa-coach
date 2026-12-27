@@ -162,8 +162,7 @@ async def test_build_student_context_includes_key_sections(monkeypatch):
         async def get_weekly_activity(self, _user_id):
             return {
                 "problems_solved": 4,
-                "time_spent_mins": 125,
-                "patterns_worked": ["graphs", "arrays_hashing"],
+                "patterns": ["graphs", "arrays_hashing"],
             }
 
     async def fake_standings(*_args):
@@ -299,18 +298,15 @@ def test_get_agent_system_blocks_content_matches_flat_prompt():
 
 
 def test_format_activity_reads_db_get_weekly_activity_keys():
-    """Regression: db.get_weekly_activity returns 'time_mins' and 'patterns'."""
+    """Regression: db.get_weekly_activity returns 'patterns'."""
     formatted = prompts._format_activity(  # noqa: SLF001
         {
             "sessions": 3,
             "problems_solved": 5,
-            "time_mins": 95,
             "patterns": ["graphs", "sliding_window"],
         }
     )
-    assert "Problems: 5" in formatted
-    assert "Time: 1h 35m" in formatted
-    assert "Graphs, Sliding Window" in formatted
+    assert formatted == "Problems: 5 | Patterns: Graphs, Sliding Window"
 
 
 def test_fallback_dashboard_context_reads_member_since_key():

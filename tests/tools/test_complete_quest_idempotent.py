@@ -268,7 +268,6 @@ async def test_progress_scales_with_pattern_size(test_db: Database):
         quest_id="test_quest_1",
         pattern_id=pattern_id,
         completed_at=datetime.now(),
-        time_minutes=30,
         hints_used=0,
         success=True,
     )
@@ -307,7 +306,6 @@ async def test_progress_caps_at_100_percent(test_db: Database):
             quest_id=f"overflow_quest_{i}",
             pattern_id=pattern_id,
             completed_at=datetime.now(),
-            time_minutes=30,
             hints_used=0,
             success=True,
         )

@@ -962,7 +962,6 @@ async def get_practice_matrix_async(
 
     events = await db.get_practice_events(user_id)
     completions_list = await db.get_completed_quests(user_id)
-    all_mistakes = await db.get_all_mistakes(user_id)
     all_concepts = await db.get_all_concepts(user_id)
     interview_date = await db.get_interview_date(user_id)
 
@@ -988,7 +987,6 @@ async def get_practice_matrix_async(
     day_key_set = set(day_keys)
 
     cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
-    cell_events_by_quest: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for ev in events:
         if ev.quest_id not in visible_ids or ev.credit == "self_reported":
             continue
@@ -1001,13 +999,6 @@ async def get_practice_matrix_async(
             else ("review_pass" if ev.success else "review_fail")
         )
         cells_by_quest[ev.quest_id][d_str] = marker
-        cell_events_by_quest[ev.quest_id][d_str] = {
-            "event_type": ev.event_type,
-            "success": ev.success,
-            "time_minutes": ev.time_minutes,
-            "hints_used": ev.hints_used,
-            "assistance_tracked": ev.assistance_tracked,
-        }
 
     today_key = today.isoformat()
     event_days = {d for q_cells in cells_by_quest.values() for d in q_cells}
@@ -1019,17 +1010,6 @@ async def get_practice_matrix_async(
         # Show last 7 days + future when empty so the matrix stays clean.
         cutoff = (today - timedelta(days=6)).isoformat()
         day_keys = [d for d in day_keys if d >= cutoff]
-
-    mistakes_by_quest: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for m in all_mistakes:
-        mistakes_by_quest[m["quest_id"]].append(
-            {
-                "mistake_type": m["mistake_type"],
-                "description": m["description"],
-                "lesson_learned": m.get("lesson_learned"),
-                "recurrence_count": m["recurrence_count"],
-            }
-        )
 
     concepts_by_pattern: dict[str, list[ConceptUnderstanding]] = defaultdict(list)
     for c in all_concepts:
@@ -1069,8 +1049,6 @@ async def get_practice_matrix_async(
                 "next_review_date": next_review,
                 "leetcode_url": p["leetcode_url"],
                 "cells": cells_by_quest.get(qid, {}),
-                "cell_events": cell_events_by_quest.get(qid, {}),
-                "mistakes": mistakes_by_quest.get(qid, []),
             }
         )
 

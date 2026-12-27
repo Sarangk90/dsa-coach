@@ -21,7 +21,6 @@ export function MatrixTab({ matrix, onPracticeProblem }: MatrixTabProps) {
     name: string;
     day: string;
     marker: string;
-    time?: number | null;
   } | null>(null);
 
   if (!matrix) {
@@ -68,11 +67,6 @@ export function MatrixTab({ matrix, onPracticeProblem }: MatrixTabProps) {
             <span className="tabular-nums">{selected.day}</span>
             <span className="mx-2" style={{ color: "var(--text-muted)" }}>·</span>
             <span>{CELL_STYLES[selected.marker]?.label || selected.marker}</span>
-            {!!selected.time && (
-              <span className="ml-2 tabular-nums" style={{ color: "var(--text-muted)" }}>
-                ({selected.time}m)
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -172,7 +166,6 @@ function FragmentPatternRows({
     name: string;
     day: string;
     marker: string;
-    time?: number | null;
   }) => void;
   onPracticeProblem: (questId: string, patternId: string, title: string, blind?: boolean) => void;
 }) {
@@ -226,7 +219,6 @@ function FragmentPatternRows({
           </td>
           {days.map((d) => {
             const marker = prob.cells[d];
-            const ev = prob.cell_events[d];
             const isDue = prob.next_review_date === d;
             return (
               <td
@@ -249,7 +241,6 @@ function FragmentPatternRows({
                         name: prob.name,
                         day: d,
                         marker,
-                        time: ev?.time_minutes,
                       })
                     }
                     className="w-3.5 h-3.5 rounded-[3px] inline-block cursor-pointer transition-transform hover:scale-125"
