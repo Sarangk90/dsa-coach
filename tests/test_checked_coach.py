@@ -147,6 +147,21 @@ def test_a_named_model_stays_with_its_provider(setup, provider):
     assert client.active_provider(config) is None
 
 
+@pytest.mark.parametrize(
+    ("provider", "other"), [("openai", "anthropic"), ("anthropic", "openai")]
+)
+def test_a_key_in_a_call_never_goes_to_the_other_provider(
+    setup, monkeypatch, provider, other
+):
+    setup(provider, openai_key=None, anthropic_key=None)
+    config = client.LLMConfig(provider=provider, api_key="key-of-this-provider")
+    assert client.active_provider(config) == provider
+    monkeypatch.setattr(client, f"{provider.upper()}_AVAILABLE", False)
+    assert client.active_provider(config) is None
+    monkeypatch.setattr(client, f"{other.upper()}_API_KEY", "k")
+    assert client.active_provider(config) is None
+
+
 def test_relearning_effort_follows_the_provider_that_answers(setup):
     setup("anthropic", anthropic_key=None)
     assert client.teaching_config(None).openai_reasoning_effort == "low"

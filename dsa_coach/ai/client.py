@@ -132,8 +132,8 @@ def active_provider(config: LLMConfig | None = None) -> str | None:
     """Return the provider that answers, or ``None`` if there is none.
 
     This is the only place that chooses. The preferred provider answers if it has
-    a key, else the other one. A config that names a model never moves to the
-    other provider, which does not have that model.
+    a key, else the other one. A config with its own model or key never moves to
+    the other provider: that model and that key belong to the preferred one.
     """
     cfg = config or LLMConfig()
     preferred = cfg.provider or PREFERRED_PROVIDER
@@ -143,7 +143,7 @@ def active_provider(config: LLMConfig | None = None) -> str | None:
     }
     if ready.get(preferred):
         return preferred
-    if cfg.model:
+    if cfg.model or cfg.api_key:
         return None
     return next((name for name, ok in ready.items() if ok), None)
 
