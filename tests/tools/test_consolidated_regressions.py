@@ -149,14 +149,6 @@ async def test_manage_solution_round_trip_and_required_argument_checks(
     assert missing_quest.success is False
     assert "quest_id is required" in missing_quest.error
 
-    template = await manage_solution(
-        db=test_db,
-        action="template",
-        quest_id="arrays_hashing_two_sum",
-    )
-    assert template.success
-    assert template.data["quest_id"] == "arrays_hashing_two_sum"
-
     created = await manage_solution(
         db=test_db,
         action="create",

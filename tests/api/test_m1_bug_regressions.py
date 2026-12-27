@@ -337,7 +337,6 @@ async def test_blind_mode_masks_session_api_sse_and_tools(tmp_path: Path, monkey
             if e == "tool_result" and d["name"] == "review_code"
         )
         assert rev_ev["data"]["pattern"] is None
-        assert rev_ev["data"]["hints"] == {}
 
         state_ev = next(d for e, d in parsed_events if e == "state_updated")
         assert state_ev["workflow_state"]["current_pattern"] is None

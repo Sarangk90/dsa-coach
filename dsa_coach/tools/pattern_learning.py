@@ -32,14 +32,14 @@ from .registry import ToolResult, tool
 )
 async def list_patterns(
     db: Database,
-    mode: str = "fast_track",
+    mode: Literal["fast_track", "neetcode_150"] = "fast_track",
     sort_by: str = "sequence",
     user_id: str = "default",
 ) -> ToolResult:
     """
     List all available patterns with their learning status.
 
-    :param mode: Curriculum mode - 'fast_track' or 'complete'
+    :param mode: Curriculum track - 'fast_track' (breadth) or 'neetcode_150' (depth)
     :param sort_by: Sort order - 'sequence', 'progress', or 'last_practiced'
     :return: List of patterns with progress
     """
@@ -102,12 +102,13 @@ async def get_pattern_details(
     db: Database,
     pattern_id: str,
     user_id: str = "default",
-    mode: str = "fast_track",
+    mode: Literal["fast_track", "neetcode_150"] = "fast_track",
 ) -> ToolResult:
     """
     Get comprehensive pattern information.
 
     :param pattern_id: The pattern identifier
+    :param mode: Curriculum track - 'fast_track' (breadth) or 'neetcode_150' (depth)
     :return: Pattern details with syllabus, quests, understanding state, teaching history
     """
     pattern_id = _normalize_pattern_id(pattern_id)

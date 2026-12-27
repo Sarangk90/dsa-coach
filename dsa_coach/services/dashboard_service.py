@@ -137,7 +137,6 @@ def _pattern_metadata_map(source: str | None) -> dict[str, dict[str, Any]]:
                 "pattern_name": pat.get("pattern_name")
                 or pid.replace("_", " ").title(),
                 "description": pat.get("description", ""),
-                "core_template": pat.get("core_template", ""),
                 "concepts": concepts,
             }
     return out

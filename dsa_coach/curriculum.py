@@ -10,11 +10,8 @@ from . import paths
 from .id_mappings import get_new_pattern_id, get_new_problem_id, is_old_format_id
 
 # All curriculum modes, in default search/preference order.
-# "complete" is a stub kept last for backward compatibility.
-CURRICULUM_MODES: list[str] = ["fast_track", "neetcode_150", "complete"]
-
-# Modes a user can actively select/practice in (excludes the "complete" stub).
-SELECTABLE_CURRICULUM_MODES: set[str] = {"fast_track", "neetcode_150"}
+CURRICULUM_MODES: list[str] = ["fast_track", "neetcode_150"]
+SELECTABLE_CURRICULUM_MODES: set[str] = set(CURRICULUM_MODES)
 DEFAULT_CURRICULUM_MODE: str = "fast_track"
 
 # Module-level cache for curriculum data

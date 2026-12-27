@@ -630,7 +630,7 @@ async def stream_chat_turn(
                                     },
                                     "weak_patterns": [],
                                 },
-                                "review_code": {"pattern": None, "hints": {}},
+                                "review_code": {"pattern": None},
                             }
                             if ev.data["name"] in safe:
                                 yield _format_sse(

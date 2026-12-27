@@ -29,15 +29,6 @@
           }
         }
       },
-      "complete": {
-        "name": "FAANG Complete Mastery",
-        "description": "400-500 hours comprehensive for Principal-level FAANG",
-        "target_timeline_weeks": "20-25",
-        "total_hours": 425,
-        "total_patterns": 22,
-        "total_problems": 280,
-        "focus": "Complete coverage with advanced patterns"
-      },
       "neetcode_150": {
         "name": "NeetCode 150 (Phase 2 - Depth)",
         "description": "Additive depth layer after fast_track breadth. Contains only the NeetCode 150 problems NOT already covered by fast_track. Shares problem_id and pattern_id with fast_track so spaced-repetition reviews and completions carry across modes seamlessly (no duplicate tracking).",
@@ -3014,22 +3005,6 @@
         ]
       }
     ],
-    "complete": [
-      {
-        "note": "Complete curriculum includes all 22 patterns with full problem sets",
-        "includes_from_fast_track": "All fast_track patterns plus:",
-        "additional_patterns": [
-          "Stacks & Queues (separate)",
-          "Greedy Algorithms (expanded)",
-          "Bit Manipulation",
-          "String Manipulation",
-          "Advanced Patterns (Segment Trees, Fenwick Trees)",
-          "Design Problems (LFU, specialized structures)",
-          "DP Advanced (Bitmask DP, Digit DP)"
-        ],
-        "reference": "See dsa_curriculum_complete.json for full curriculum"
-      }
-    ],
     "neetcode_150": [
       {
         "pattern_id": "arrays_hashing",
@@ -5064,14 +5039,6 @@
           "message": "\ud83d\udd25 {streak_days}-day streak! Consistency beats intensity in DSA mastery."
         }
       ]
-    },
-    "pivot_to_complete_mode": {
-      "description": "When to suggest switching from fast_track to complete mode",
-      "conditions": [
-        "User completes fast_track (all 16 patterns)",
-        "User explicitly requests more depth"
-      ],
-      "action": "Agent suggests: 'You've completed the Fast Track! Ready for complete mastery? I'll add advanced patterns including Segment Trees, Bit Manipulation, and Advanced DP.'"
     }
   },
   "dashboard_config": {
