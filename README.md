@@ -72,6 +72,22 @@ python coach.py
 Options:
 - `python coach.py --port 8000` — run on a custom localhost port
 - `python coach.py --no-browser` — start without auto-opening a browser tab
+- `python coach.py --phone` — also open the studio on your phone
+
+## Use it on your phone
+
+You need [Tailscale](https://tailscale.com/download) on this computer and on your phone, signed in to the same account.
+
+1. Run `python coach.py --phone`.
+2. The first time, Tailscale can show a link in the terminal. Open it and allow Serve with HTTPS.
+3. On your phone, open the `https://….ts.net` address from the terminal.
+
+On the phone you can read problems, talk to the coach, explain, review and finish. You cannot run or edit code there.
+
+- The app stays on `127.0.0.1`. Tailscale passes requests to it and says who sent them. The app accepts only the account that owns this computer, so other people in your network and the public internet are refused.
+- There is no separate login. Anyone who holds your unlocked phone can use the app.
+- Phone access stops when you stop the app. A Mac stays awake until then, but not with its lid closed.
+- HTTPS puts your computer's name and network name in a public list of certificates.
 
 ## Development & Verification
 

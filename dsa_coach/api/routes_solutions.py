@@ -21,6 +21,7 @@ from dsa_coach.api.schemas import (
 from dsa_coach.api.state import AppState
 from dsa_coach.curriculum import find_quest, resolve_canonical_quest_id
 from dsa_coach.domain.credit import is_stub
+from dsa_coach.remote import require_local
 from dsa_coach.runner import (
     get_problem_spec,
     get_python_completions,
@@ -96,6 +97,7 @@ def resolve_safe_solution_path(
 
 def _atomic_write_text(filepath: Path, content: str) -> None:
     """Write file atomically using temp file in the same directory + os.replace."""
+    require_local("You can change a solution")
     filepath.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         dir=str(filepath.parent), prefix=".sol_", suffix=".tmp"

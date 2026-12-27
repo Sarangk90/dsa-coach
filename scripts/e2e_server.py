@@ -26,6 +26,7 @@ import dsa_coach.ai.client as ai_client  # noqa: E402
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall  # noqa: E402
 from dsa_coach.api.app import create_app  # noqa: E402
 from dsa_coach.domain import credit  # noqa: E402
+from dsa_coach.remote import RemoteAccess  # noqa: E402
 from dsa_coach.storage.db import Database  # noqa: E402
 from dsa_coach.storage.models import QuestCompletion  # noqa: E402
 
@@ -322,6 +323,8 @@ def main() -> None:
         app = create_app(
             db_path=db_path,
             solutions_dir=tmp_path / "solutions",
+            # The phone suite sends the headers of Tailscale Serve to this address.
+            remote=RemoteAccess("127.0.0.1", "owner@example.com"),
         )
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 

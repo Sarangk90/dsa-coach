@@ -22,7 +22,11 @@ import type {
 } from "./types";
 
 let csrfToken: string | null = null;
+let remote = false;
 let bootstrapPromise: Promise<BootstrapResponse> | null = null;
+
+/** On another device you can read and explain, but not run or change code. */
+export const isRemote = () => remote;
 
 export class AttemptConflictError extends Error {}
 
@@ -48,6 +52,7 @@ export async function ensureBootstrap(): Promise<BootstrapResponse> {
       }
       const data = (await res.json()) as BootstrapResponse;
       csrfToken = data.csrf_token;
+      remote = data.remote;
       return data;
     });
   }

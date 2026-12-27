@@ -15,6 +15,7 @@ uv venv && source .venv/bin/activate && uv sync
 # Run the unified studio (http://127.0.0.1:8000)
 python coach.py                      # Launch studio & open browser
 python coach.py --port 8000 --no-browser
+python coach.py --phone              # Also share it with the owner's phone (Tailscale Serve)
 
 # Frontend build & Playwright functional E2E tests
 cd frontend && npm run build         # Type-check & build React studio to frontend/dist/
@@ -40,6 +41,7 @@ make check                           # lint + format + typecheck + test
 
 - **`coach.py` / `dsa_coach/main.py`**: Thin entrypoint launching `uvicorn` on `127.0.0.1`.
 - **`dsa_coach/api/`**: Hardened localhost FastAPI server (`LocalSecurityMiddleware` Host/Origin/CSRF, fetch-SSE streaming chat, ETag + atomic solution routes, progress mutations, dashboard/drill routes).
+- **`dsa_coach/phone.py` / `dsa_coach/remote.py`**: `--phone` starts Tailscale Serve and stops it with the app. The middleware lets in one host for one Tailscale login. Call `require_local()` in any new function that runs code or changes a user's file.
 - **`dsa_coach/agent/`**: `SDKCoachAgent` (`sdk_agent.py`), `SessionManager` (`session.py`), `WorkflowManager` (`workflows.py`). Enforces mode-aligned tool gating and Blind Mode isolation.
 - **`dsa_coach/ai/`**:
   - `skills/core.md` + 7 composable situational skills (`learn_pattern`, `guided_practice`, `blind_review`, `sprint_15m`, `mock_interview`, `code_review`, `stuck_recovery`).

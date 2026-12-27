@@ -1,3 +1,4 @@
+import { isRemote } from "../../api/client";
 import { useMemo, useState } from "react";
 import { ArrowLeft, SquareCode, Shuffle } from "lucide-react";
 import type { VisualTracePayload } from "../../api/types";
@@ -283,10 +284,12 @@ export function VisualLab({
           <Shuffle size={15} />
           Change example
         </button>
-        <button onClick={() => onEdit(lesson.code)}>
-          <SquareCode size={15} />
-          Open in editor
-        </button>
+        {!isRemote() && (
+          <button onClick={() => onEdit(lesson.code)}>
+            <SquareCode size={15} />
+            Open in editor
+          </button>
+        )}
       </footer>
     </section>
   );

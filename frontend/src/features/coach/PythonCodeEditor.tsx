@@ -23,6 +23,7 @@ interface PythonCodeEditorProps {
   onChange: (next: string) => void;
   theme: "light" | "dark";
   enableRemoteCompletions?: boolean;
+  readOnly?: boolean;
 }
 
 const externalSyncAnnotation = Annotation.define<boolean>();
@@ -48,6 +49,7 @@ export function PythonCodeEditor({
   onChange,
   theme,
   enableRemoteCompletions = true,
+  readOnly = false,
 }: PythonCodeEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -97,6 +99,8 @@ export function PythonCodeEditor({
     const state = EditorState.create({
       doc: value,
       extensions: [
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
         lineNumbers(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
@@ -135,7 +139,7 @@ export function PythonCodeEditor({
       view.destroy();
       viewRef.current = null;
     };
-  }, [enableRemoteCompletions]);
+  }, [enableRemoteCompletions, readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;

@@ -3,6 +3,7 @@
 
 Usage:
     python coach.py [--port 8000] [--no-browser]
+    python coach.py --phone      # also open it on your phone, through Tailscale
     python coach.py web [--port 8000] [--no-browser]
 """
 
@@ -11,8 +12,9 @@ from __future__ import annotations
 import sys
 
 
-def cmd_web(port: int = 8000, open_browser: bool = True) -> None:
+def cmd_web(port: int = 8000, open_browser: bool = True, phone: bool = False) -> None:
     """Launch the local-only FastAPI + React DSA Mastery Studio."""
+    import contextlib
     import threading
     import time
     import webbrowser
@@ -22,6 +24,15 @@ def cmd_web(port: int = 8000, open_browser: bool = True) -> None:
     from dsa_coach.ai.client import active_model
     from dsa_coach.api.app import DEFAULT_FRONTEND_DIST, create_app
     from dsa_coach.domain import credit
+    from dsa_coach.phone import PhoneSetupError, read_access, share
+
+    remote = None
+    if phone:
+        try:
+            remote = read_access()
+        except PhoneSetupError as error:
+            print(f"Phone access did not start. {error}")
+            raise SystemExit(1) from error
 
     url = f"http://127.0.0.1:{port}"
     print(f"Starting DSA Coach Studio at {url}")
@@ -47,8 +58,12 @@ def cmd_web(port: int = 8000, open_browser: bool = True) -> None:
 
         threading.Thread(target=_open_when_ready, daemon=True).start()
 
-    app = create_app()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    app = create_app(remote=remote)
+    if remote:
+        print(f"On your phone, signed in to Tailscale as {remote.user}:")
+        print(f"    https://{remote.host}")
+    with share(port) if remote else contextlib.nullcontext():
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def main() -> None:
@@ -68,7 +83,7 @@ def main() -> None:
         if idx + 1 < len(argv):
             port = int(argv[idx + 1])
 
-    cmd_web(port=port, open_browser=open_browser)
+    cmd_web(port=port, open_browser=open_browser, phone="--phone" in argv)
 
 
 if __name__ == "__main__":

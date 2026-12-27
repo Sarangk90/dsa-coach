@@ -25,9 +25,10 @@ def test_package_main_help_prints_usage(monkeypatch, capsys):
 def test_coach_main_launches_web_studio_by_default(monkeypatch):
     calls = {}
 
-    def fake_web(*, port: int, open_browser: bool):
+    def fake_web(*, port: int, open_browser: bool, phone: bool):
         calls["port"] = port
         calls["open_browser"] = open_browser
+        assert phone is False
 
     monkeypatch.setattr(coach, "cmd_web", fake_web)
     monkeypatch.setattr(sys, "argv", ["coach.py"])
@@ -39,9 +40,10 @@ def test_coach_main_launches_web_studio_by_default(monkeypatch):
 def test_coach_main_accepts_port_no_browser_and_web_alias(monkeypatch):
     calls = {}
 
-    def fake_web(*, port: int, open_browser: bool):
+    def fake_web(*, port: int, open_browser: bool, phone: bool):
         calls["port"] = port
         calls["open_browser"] = open_browser
+        assert phone is False
 
     monkeypatch.setattr(coach, "cmd_web", fake_web)
     monkeypatch.setattr(
@@ -55,9 +57,10 @@ def test_coach_main_accepts_port_no_browser_and_web_alias(monkeypatch):
 def test_package_main_delegates_to_studio(monkeypatch):
     calls = {}
 
-    def fake_web(*, port: int, open_browser: bool):
+    def fake_web(*, port: int, open_browser: bool, phone: bool):
         calls["port"] = port
         calls["open_browser"] = open_browser
+        assert phone is False
 
     monkeypatch.setattr(coach, "cmd_web", fake_web)
     monkeypatch.setattr(sys, "argv", ["dsa-coach", "--port", "9001", "--no-browser"])

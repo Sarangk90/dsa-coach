@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { api, ConflictError } from "../../api/client";
+import { api, ConflictError, isRemote } from "../../api/client";
 import type {
   AttemptView,
   CurriculumSource,
@@ -443,7 +443,7 @@ export function CodeDrawer({
   };
 
   const handleRunTests = async (trace = false) => {
-    if (running || !editorText.trim()) return;
+    if (isRemote() || running || !editorText.trim()) return;
     setReplay(false);
     setRunning(true);
     try {
@@ -504,6 +504,7 @@ export function CodeDrawer({
 
   if (!open) return null;
 
+  const remote = isRemote();
   const showTabs = Boolean(visualTrace || runResult?.trace);
   const showingReplay = activeTab === "code" && replay && !!runResult?.trace;
 
@@ -669,7 +670,7 @@ export function CodeDrawer({
                     : "Run a script here · Saved in this tab"}
                 </span>
               </div>
-              {activeId && (
+              {!remote && activeId && (
                 <button
                   type="button"
                   disabled={loading || !solution || !editorText.trim()}
@@ -734,7 +735,7 @@ export function CodeDrawer({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {attempt && (
+                    {!remote && attempt && (
                       <button
                         className="text-xs"
                         title="Your last run is saved. Your saved solution is unchanged."
@@ -747,7 +748,10 @@ export function CodeDrawer({
                         Tab draft · Discard
                       </button>
                     )}
-                    {!attempt && solution?.starter_code && !solution.has_saved_solution && (
+                    {!remote &&
+                      !attempt &&
+                      solution?.starter_code &&
+                      !solution.has_saved_solution && (
                       <button
                         type="button"
                         className="studio-visualize"
@@ -764,7 +768,7 @@ export function CodeDrawer({
                         Load starter
                       </button>
                     )}
-                    {solution?.has_saved_solution && solution?.starter_code && (
+                    {!remote && solution?.has_saved_solution && solution?.starter_code && (
                       <>
                         {coldSlate ? (
                           <>
@@ -976,6 +980,7 @@ export function CodeDrawer({
             ) : (
               <PythonCodeEditor
                 enableRemoteCompletions={mode !== "simulating"}
+                readOnly={remote}
                 key={inScratch ? "scratch" : "solution"}
                 value={editorText}
                 onChange={inScratch ? updateScratch : handleCodeChange}
@@ -1122,29 +1127,47 @@ export function CodeDrawer({
             }}
           >
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                title="Run locally (⌘ / Ctrl + Enter)"
-                onClick={() => void handleRunTests()}
-                disabled={running || !editorText.trim()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--action)",
-                  color: "var(--accent-text)",
-                }}
-              >
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                {running ? "Running…" : "Run"}
-              </button>
-              <button
-                type="button"
-                className="studio-visualize"
-                disabled={running || !editorText.trim()}
-                onClick={() => (runResult?.trace ? setReplay(true) : void handleRunTests(true))}
-              >
-                <Workflow size={15} aria-hidden />
-                {runResult?.trace ? "View replay" : "Run & visualize"}
-              </button>
+              {remote ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                    style={{ backgroundColor: "var(--action)", color: "var(--accent-text)" }}
+                  >
+                    Explain it to the coach
+                  </button>
+                  <span className="text-[0.74rem]" style={{ color: "var(--text-muted)" }}>
+                    Reading only here. Code on your computer.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    title="Run locally (⌘ / Ctrl + Enter)"
+                    onClick={() => void handleRunTests()}
+                    disabled={running || !editorText.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--action)",
+                      color: "var(--accent-text)",
+                    }}
+                  >
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    {running ? "Running…" : "Run"}
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-visualize"
+                    disabled={running || !editorText.trim()}
+                    onClick={() => (runResult?.trace ? setReplay(true) : void handleRunTests(true))}
+                  >
+                    <Workflow size={15} aria-hidden />
+                    {runResult?.trace ? "View replay" : "Run & visualize"}
+                  </button>
+                </>
+              )}
               {attempt && (
                 <button
                   className="studio-visualize"

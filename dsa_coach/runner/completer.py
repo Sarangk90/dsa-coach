@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
+from dsa_coach.remote import require_local
+
 _COMPLETER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jedi-complete")
 
 _TYPE_MAP = {
@@ -55,6 +57,7 @@ async def get_python_completions(
     max_items: int = 30,
 ) -> list[dict[str, str]]:
     """Compute Python 3 completions in a bounded threadpool with a strict timeout."""
+    require_local("Code completion works")
     if not code or line < 1 or column < 0:
         return []
     loop = asyncio.get_running_loop()

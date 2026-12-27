@@ -10,6 +10,8 @@ export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
 export interface BootstrapResponse {
   csrf_token: string;
   version: string;
+  /** This page is open on another device, such as a phone. */
+  remote: boolean;
   ai: {
     available: boolean;
     provider: string;

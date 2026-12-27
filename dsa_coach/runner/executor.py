@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dsa_coach.remote import require_local
+
 from .problem_specs import ProblemSpec, get_problem_spec, list_problem_spec_ids
 from .snippets import normalized
 
@@ -617,6 +619,7 @@ async def run_solution_code(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> RunResult:
     """Execute user Python code against curated ProblemSpec tests or as a standalone script."""
+    require_local("You can run code")
     spec = (
         _matching_suite(code) if quest_id == "scratch" else get_problem_spec(quest_id)
     )

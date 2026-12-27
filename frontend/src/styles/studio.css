@@ -228,7 +228,10 @@
   .studio-stats > :first-child { grid-column: span 2; }
 }
 @media (pointer: coarse) {
-  .studio-header button, .studio-intro button, .studio-composer button { min-height: 44px; }
+  .studio-header button, .studio-intro button, .studio-composer button,
+  .studio-drawer button { min-height: 44px; }
+  /* iPhones zoom the page when a smaller text field gets the focus. */
+  textarea, input, select { font-size: 16px !important; }
 }
 
 .checkpoint { margin-block: 1rem; font-size: .9rem; line-height: 1.55; }

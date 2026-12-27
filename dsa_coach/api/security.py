@@ -1,4 +1,4 @@
-"""Localhost security middleware: Host/Origin allowlist, per-launch CSRF token, JSON enforcement."""
+"""Security middleware: Host/Origin allowlist, one remote owner, CSRF token, JSON enforcement."""
 
 from __future__ import annotations
 
@@ -9,8 +9,16 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from dsa_coach.remote import RemoteAccess, request_scope
+
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+# A proxy adds these. Tailscale Serve sets the login itself and removes a fake one.
+LOGIN_HEADER = "tailscale-user-login"
+FUNNEL_HEADER = "tailscale-funnel-request"
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", LOGIN_HEADER, FUNNEL_HEADER)
 
 
 def generate_csrf_token() -> str:
@@ -31,7 +39,7 @@ def _extract_hostname(host_header: str) -> str:
 
 
 def _is_allowed_origin(origin: str, allowed_hosts: frozenset[str]) -> bool:
-    """Allow only http://localhost:<port> or http://127.0.0.1:<port> origins."""
+    """Allow only an origin with one of these host names, on any port."""
     parsed = urlparse(origin)
     if parsed.scheme not in ("http", "https"):
         return False
@@ -40,7 +48,10 @@ def _is_allowed_origin(origin: str, allowed_hosts: frozenset[str]) -> bool:
 
 
 class LocalSecurityMiddleware(BaseHTTPMiddleware):
-    """Defend a localhost-only app against DNS rebinding and cross-site POST/CSRF."""
+    """Defend a localhost-only app against DNS rebinding and cross-site POST/CSRF.
+
+    With ``remote``, one more host is open, only for its owner's Tailscale login.
+    """
 
     def __init__(
         self,
@@ -48,26 +59,42 @@ class LocalSecurityMiddleware(BaseHTTPMiddleware):
         *,
         csrf_token: str,
         allow_test_host: bool = False,
+        remote: RemoteAccess | None = None,
     ):
         super().__init__(app)
         self.csrf_token = csrf_token
+        self.remote = remote
         self.allowed_hosts = (
             LOCAL_HOSTS | frozenset({"testserver"}) if allow_test_host else LOCAL_HOSTS
+        )
+
+    def _is_owner(self, request: Request, hostname: str) -> bool:
+        """True for the owner's own device on the private network."""
+        login = request.headers.get(LOGIN_HEADER, "").lower()
+        return (
+            self.remote is not None
+            and hostname == self.remote.host.lower()
+            and login == self.remote.user.lower()
+            and FUNNEL_HEADER not in request.headers
         )
 
     async def dispatch(self, request: Request, call_next) -> Response:
         # 1. Host header check (blocks DNS rebinding)
         host_header = request.headers.get("host", "")
         hostname = _extract_hostname(host_header)
-        if hostname not in self.allowed_hosts:
+        is_remote = hostname not in self.allowed_hosts or any(
+            name in request.headers for name in PROXY_HEADERS
+        )
+        if is_remote and not self._is_owner(request, hostname):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Forbidden host header"},
             )
 
-        # 2. Origin header check (when browser sends Origin, must be local)
+        # 2. Origin header check (when browser sends Origin, must be this app)
+        origins = frozenset({hostname}) if is_remote else self.allowed_hosts
         origin = request.headers.get("origin")
-        if origin and not _is_allowed_origin(origin, self.allowed_hosts):
+        if origin and not _is_allowed_origin(origin, origins):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Forbidden origin"},
@@ -93,7 +120,8 @@ class LocalSecurityMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Content-Type must be application/json"},
                 )
 
-        response = await call_next(request)
+        with request_scope(is_remote):
+            response = await call_next(request)
         # Prevent MIME sniffing & clickjacking on API/UI responses.
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")

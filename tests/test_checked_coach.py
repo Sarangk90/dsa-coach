@@ -43,7 +43,7 @@ def test_the_app_starts_with_the_label_only_for_a_checked_coach(
 ):
     setup(provider, **keys)
     seen = []
-    monkeypatch.setattr(api_app, "create_app", lambda: None)
+    monkeypatch.setattr(api_app, "create_app", lambda **_: None)
     monkeypatch.setattr(
         uvicorn, "run", lambda *a, **k: seen.append(credit.EXPLAINED_RELEASED)
     )

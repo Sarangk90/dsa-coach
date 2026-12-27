@@ -14,7 +14,7 @@ const server = (port: string, env: Record<string, string> = {}) => ({
 });
 
 // Each file has its own app and database, so the order of the files does not matter.
-const FILES = ["appearance", "evidence", "home", "studio", "explained"];
+const FILES = ["appearance", "evidence", "home", "studio", "explained", "phone"];
 const REAL_DATA = process.env.E2E_REAL_DATA === "1";
 const suites = (REAL_DATA ? ["real_data_smoke"] : FILES).map((name, i) => ({
   name,
@@ -31,9 +31,9 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: [
-    // The explained suite uses the same app with the Explained label on.
+    // The explained and phone suites use the same app with the Explained label on.
     ...suites.map(({ name, port }) =>
-      server(port, name === "explained" ? { E2E_EXPLAINED: "1" } : {})
+      server(port, name === "explained" || name === "phone" ? { E2E_EXPLAINED: "1" } : {})
     ),
   ],
   projects: suites.map(({ name, port }) => ({

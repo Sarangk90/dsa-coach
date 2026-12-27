@@ -19,6 +19,7 @@ from dsa_coach.api.routes_solutions import editor_router
 from dsa_coach.api.routes_solutions import router as solutions_router
 from dsa_coach.api.security import LocalSecurityMiddleware, generate_csrf_token
 from dsa_coach.api.state import AppState
+from dsa_coach.remote import RemoteAccess, RemoteNotAllowedError
 from dsa_coach.storage.db import DEFAULT_DB_PATH, Database
 
 DEFAULT_FRONTEND_DIST = Path(__file__).parent.parent.parent / "frontend" / "dist"
@@ -31,6 +32,7 @@ def create_app(
     csrf_token: str | None = None,
     static_dir: Path | None = DEFAULT_FRONTEND_DIST,
     allow_test_host: bool = False,
+    remote: RemoteAccess | None = None,
 ) -> FastAPI:
     """Create a hardened local-only FastAPI application instance."""
     resolved_token = csrf_token or generate_csrf_token()
@@ -71,10 +73,15 @@ def create_app(
             status_code=409, content={"code": "attempt_conflict", "detail": str(exc)}
         )
 
+    @app.exception_handler(RemoteNotAllowedError)
+    async def only_local(request, exc):
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
     app.add_middleware(
         LocalSecurityMiddleware,
         csrf_token=resolved_token,
         allow_test_host=allow_test_host,
+        remote=remote,
     )
 
     app.include_router(dashboard_router)
