@@ -4,6 +4,8 @@ Date: 2026-12-27. Model: `gpt-6-sol`, reasoning off (the default of the app). Sc
 
 **Result: passed.** The Explained label is on.
 
+**A new check is needed.** After this run, the instructions changed: a brute force does not count, and all parts must be about one solution. There are now 48 conversations.
+
 ## Final run: 40 conversations, 3 times each
 
 | Set | Runs | Passed | Failed | Limit |

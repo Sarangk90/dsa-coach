@@ -227,11 +227,11 @@ def test_a_missing_or_misspelled_set_stops_before_any_call(model, tmp_path, sets
     assert model == []
 
 
-def test_the_40_cases_are_valid():
+def test_the_48_cases_are_valid():
     cases = harness.load_cases()
     count = {s: sum(c.set == s for c in cases) for s in harness.SETS}
-    assert count == {"wrong": 15, "correct": 15, "hints": 5, "reveal": 5}
-    assert len({c.id for c in cases}) == 40
+    assert count == {"wrong": 20, "correct": 18, "hints": 5, "reveal": 5}
+    assert len({c.id for c in cases}) == 48
     pattern = {p["problem_id"]: p["pattern_id"] for p in load_all_problems()}
     assert len({c.quest_id for c in cases}) >= 10
     assert len({pattern[c.quest_id] for c in cases}) >= 6

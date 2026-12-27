@@ -602,3 +602,15 @@ def test_prompts_ask_for_a_check_before_a_record():
     tool = ToolRegistry().get_tool("record_explanation")
     assert "every valid input" in tool.description
     assert "both time and space" in tool.description
+
+
+def test_prompts_ask_for_one_efficient_solution():
+    core = (Path("dsa_coach/ai/skills") / "core.md").read_text()
+    tool = ToolRegistry().get_tool("record_explanation").description
+    assert "The approach must be efficient" in core
+    assert "All parts belong to one solution" in core
+    for text in (core, tool):
+        assert "brute force" in text
+        assert "need not be the fastest" in text  # O(n log n) is enough
+        assert "all subsets" in text  # exhaustive search can be the best answer
+        assert "also in a later message" in text

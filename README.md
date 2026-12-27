@@ -25,7 +25,7 @@ Ask as many questions as you like. Questions and hints never cost anything.
 |---|---|
 | To do | Not started |
 | Learning | You worked on it, with a solution or before the app kept evidence |
-| Explained | You explained the approach, why it works, an edge case and the cost, on your own |
+| Explained | You explained an efficient approach, why it works, an edge case and the cost, on your own |
 | Coded | You coded it on your own and all tests passed |
 | Verified | You did both |
 | Interview-ready | You recalled it on your own at least 5 days later |

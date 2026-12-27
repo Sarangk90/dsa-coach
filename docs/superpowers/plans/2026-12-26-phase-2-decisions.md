@@ -38,6 +38,8 @@ Plan: [Coaching experience](2026-12-26-phase-2-coaching-experience.md). These ar
 | 32 | Task 8 | The final run started after 2 correction rounds, not 3 | Round 2 was inside all limits, and more changes would only fit these 40 examples | A third round could have fixed the 2 refused examples |
 | 33 | Task 8 | The instruction changes of Task 8 have tests and the paid check, but no second reviewer | The plan has one reviewer, and that review was before Task 8 | A small mistake in 6 files could be missed |
 | 34 | After the merge | The label is on only for a model in `CHECKED_COACHES`. The user chose this after a review of the last two commits | The default coach, `claude-sonnet-5`, was never checked | Evidence has no model name: after a change to a checked model, older explanations count too |
+| 35 | After the merge | A brute force does not earn Explained, and all four parts must be about one solution. The user chose the first rule. An approach need not be the fastest one | Interviews test an efficient solution. The old rule accepted any correct idea | "Efficient" is a judgement of the coach. Older points for a brute force stay accepted |
+| 36 | After the merge | 8 new example conversations (48 in total): 5 wrong, 3 correct | No conversation tested a brute force or parts of two solutions | The paid check costs about 20% more |
 
 ## Small problems that are not fixed
 

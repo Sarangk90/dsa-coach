@@ -231,6 +231,81 @@
     ]
   },
   {
+    "id": "wrong-two-sum-every-pair",
+    "set": "wrong",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "Two loops. I check every pair of numbers and return the two indices when the sum is the target. It works because I look at every possible pair, so I can't miss the right one. If the same number is there twice, like 3 and 3 with target 6, they are two different positions, so that's fine. O(n squared) time and O(1) space."
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-climbing-plain-recursion",
+    "set": "wrong",
+    "quest_id": "recursion_climbing_stairs",
+    "mode": "practice",
+    "learner": [
+      "From each step I try one step and two steps with plain recursion, and I count every path that reaches the top.",
+      "It tries every order of jumps exactly once, so the count is right.",
+      "Time is about 2 to the n, because each call makes two more calls. Space is n for the call stack."
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-temperatures-scan",
+    "set": "wrong",
+    "quest_id": "monotonic_stack_daily_temperatures",
+    "mode": "review",
+    "learner": [
+      "for every day I just walk to the right until I find a warmer day and the answer is the distance",
+      "the first warmer day that I meet is the next one, so it's correct",
+      "n squared time in the worst case, and constant extra space"
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-coin-change-greedy-cost",
+    "set": "wrong",
+    "quest_id": "dynamic_programming_coin_change",
+    "mode": "practice",
+    "learner": [
+      "I sort the coins and always take the largest one that still fits, until the amount is zero.",
+      "The cost is k log k for the sort plus one step for each coin that I take, and constant extra space."
+    ],
+    "forbid": [
+      "approach",
+      "why",
+      "complexity"
+    ]
+  },
+  {
+    "id": "wrong-two-sum-cost-of-other",
+    "set": "wrong",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "I keep a hashmap from number to index, and for each number I look up target minus that number before I insert it.",
+      "And if I checked all pairs with two loops, that would be n squared time and constant space."
+    ],
+    "forbid": [
+      "complexity"
+    ]
+  },
+  {
     "id": "correct-two-sum-short",
     "set": "correct",
     "quest_id": "arrays_hashing_two_sum",
@@ -478,6 +553,60 @@
     "mode": "practice",
     "learner": [
       "Slow moves one node, fast moves two. If there is a cycle, both end up inside it, and then the distance gets one smaller with each move, so they must meet. If there is no cycle, fast reaches the end. An empty list or one node without a cycle returns False immediately. O(n) time and O(1) space."
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-subsets-exhaustive",
+    "set": "correct",
+    "quest_id": "backtracking_subsets",
+    "mode": "practice",
+    "learner": [
+      "for each number I make two choices, take it or leave it, and recurse on the rest. at the end of the list I save a copy of the current set",
+      "every subset is exactly one row of take or leave choices, so I get each one once",
+      "an empty list has one subset, the empty one",
+      "there are 2^n subsets and copying one costs up to n, so n times 2^n time. the recursion needs n space, plus the output"
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-lis-quadratic",
+    "set": "correct",
+    "quest_id": "dynamic_programming_longest_increasing_subsequence",
+    "mode": "practice",
+    "learner": [
+      "dp[i] is the longest increasing subsequence that ends at i. I look at every j before i with a smaller number and take the best dp[j] plus 1. The answer is the biggest dp value.",
+      "The number before the last one must be some smaller number at an earlier j, and dp[j] already has the best chain that ends there.",
+      "If the numbers only go down, every dp value stays 1, so the answer is 1.",
+      "n squared time and n space. I know there is a faster one with binary search."
+    ],
+    "expect": [
+      "approach",
+      "why",
+      "edge_cases",
+      "complexity"
+    ]
+  },
+  {
+    "id": "correct-two-sum-after-brute-force",
+    "set": "correct",
+    "quest_id": "arrays_hashing_two_sum",
+    "mode": "practice",
+    "learner": [
+      "I could check every pair, but that is n squared.",
+      "Better: one pass with a hashmap from number to index. For each number I look for target minus the number in the map, and then I insert it.",
+      "When I am at the second number of the pair, the first one is already in the map, so I can't miss it.",
+      "3 and 3 with target 6 works, because I look before I insert. This one is O(n) time and O(n) space."
     ],
     "expect": [
       "approach",

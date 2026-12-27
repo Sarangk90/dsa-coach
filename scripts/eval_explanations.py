@@ -1,6 +1,6 @@
 """Check how well the coach judges explanations. A real run costs money.
 
-It runs the 40 conversations in ``tests/evals/explanation_cases.json`` with the
+It runs the 48 conversations in ``tests/evals/explanation_cases.json`` with the
 real coach and the normal provider from ``.env``. The learner messages are fixed.
 Each case has its own temporary database, so ``coach.db`` is never opened.
 
@@ -46,7 +46,7 @@ CASES = PROJECT_ROOT / "tests/evals/explanation_cases.json"
 SETS = ("wrong", "correct", "hints", "reveal")
 PARALLEL = 5
 CASE_TIMEOUT_SECONDS = 240
-# 3 of 45 runs may fail, so 1 of 15 in a single pass. No miss is allowed for the
+# 1 of 15 runs may fail. No miss is allowed for the
 # record of a shown solution.
 RUNS_PER_ALLOWED_FAILURE = {"wrong": 15, "correct": 15}
 COMPLETE = {"end_turn", "tool_use", "stop", "tool_calls", "stop_sequence"}
