@@ -1278,6 +1278,26 @@ async def stream_openai_responses_with_tools(
         )
 
 
+def active_provider(config: LLMConfig | None = None) -> str | None:
+    """Return the provider that answers in the chat, or ``None`` without a key.
+
+    Without its key, "anthropic" falls back to OpenAI. "openai" never falls back.
+    """
+    key = config.api_key if config else None
+    provider = (config.provider if config else None) or PREFERRED_PROVIDER
+    anthropic = ANTHROPIC_AVAILABLE and bool(key or ANTHROPIC_API_KEY)
+    openai = OPENAI_AVAILABLE and bool(key or OPENAI_API_KEY)
+    if anthropic and (provider == "anthropic" or (provider != "openai" and not openai)):
+        return "anthropic"
+    return "openai" if openai else None
+
+
+def active_model() -> str | None:
+    """Return the model that answers in the chat with the current settings."""
+    models = {"anthropic": ANTHROPIC_MODEL, "openai": OPENAI_MODEL}
+    return models.get(active_provider() or "")
+
+
 async def stream_ai_response_with_tools(
     messages: list[dict],
     system_prompt: str | list[dict[str, Any]],
@@ -1287,29 +1307,8 @@ async def stream_ai_response_with_tools(
     config: LLMConfig | None = None,
 ) -> AsyncIterator[StreamChunk]:
     """Stream AI response with tool calling from the configured provider."""
-    provider = (
-        config.provider if config and config.provider else None
-    ) or PREFERRED_PROVIDER
-    anthropic_key = (
-        config.api_key if config and config.api_key else None
-    ) or ANTHROPIC_API_KEY
-    openai_key = (
-        config.api_key if config and config.api_key else None
-    ) or OPENAI_API_KEY
-
-    use_anthropic = (
-        provider == "anthropic" and ANTHROPIC_AVAILABLE and bool(anthropic_key)
-    ) or (
-        provider != "openai"
-        and not (OPENAI_AVAILABLE and openai_key)
-        and ANTHROPIC_AVAILABLE
-        and bool(anthropic_key)
-    )
-    use_openai = (provider == "openai" and OPENAI_AVAILABLE and bool(openai_key)) or (
-        not use_anthropic and OPENAI_AVAILABLE and bool(openai_key)
-    )
-
-    if use_anthropic:
+    provider = active_provider(config)
+    if provider == "anthropic":
         async for chunk in stream_anthropic_with_tools(
             messages=messages,
             system=system_prompt,
@@ -1321,7 +1320,7 @@ async def stream_ai_response_with_tools(
             yield chunk
         return
 
-    if use_openai:
+    if provider == "openai":
         base_url = (
             config.base_url if config and config.base_url else None
         ) or OPENAI_BASE_URL
@@ -1385,6 +1384,8 @@ __all__ = [
     "_flatten_system_blocks",
     "_should_use_openai_responses",
     "_with_single_cache_breakpoint",
+    "active_model",
+    "active_provider",
     "call_anthropic",
     "call_anthropic_with_tools",
     "call_openai",

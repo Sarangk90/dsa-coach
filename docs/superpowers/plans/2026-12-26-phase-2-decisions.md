@@ -37,6 +37,7 @@ Plan: [Coaching experience](2026-12-26-phase-2-coaching-experience.md). These ar
 | 31 | Task 8 | In a review, `record_review` without `success` means true, as the tool describes | The coach left it out and could not save a complete review. The server still needs evidence before it saves | None known |
 | 32 | Task 8 | The final run started after 2 correction rounds, not 3 | Round 2 was inside all limits, and more changes would only fit these 40 examples | A third round could have fixed the 2 refused examples |
 | 33 | Task 8 | The instruction changes of Task 8 have tests and the paid check, but no second reviewer | The plan has one reviewer, and that review was before Task 8 | A small mistake in 6 files could be missed |
+| 34 | After the merge | The label is on only for a model in `CHECKED_COACHES`. The user chose this after a review of the last two commits | The default coach, `claude-sonnet-5`, was never checked | Evidence has no model name: after a change to a checked model, older explanations count too |
 
 ## Small problems that are not fixed
 

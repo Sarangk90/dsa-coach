@@ -23,10 +23,12 @@ POINTS = ("approach", "why", "edge_cases", "complexity")
 SOLUTION_KINDS = ("algorithm", "pseudocode", "code", "saved_solution", "walkthrough")
 INDEPENDENT_CREDITS = frozenset({"explained", "coded", "both"})
 INTERVIEW_READY_MIN_DAYS = 5
-# The Explained label. gpt-6-sol passed the accuracy check on 2026-12-27. Run
-# scripts/eval_explanations.py again for a new coach model or changed instructions.
+# Coach models that passed scripts/eval_explanations.py (gpt-6-sol: 2026-12-27).
+# Run it again for a new coach model or changed instructions.
+CHECKED_COACHES = frozenset({"gpt-6-sol"})
+# The Explained label. coach.py turns it on at the start for a checked coach.
 # When it is off, explanations move memory and dates, but no state or percentage.
-EXPLAINED_RELEASED = True
+EXPLAINED_RELEASED = False
 
 # Best evidence first: on equal weights, the earlier key wins.
 EVIDENCE_WEIGHT: dict[str, float] = {

@@ -30,7 +30,7 @@ Ask as many questions as you like. Questions and hints never cost anything.
 | Verified | You did both |
 | Interview-ready | You recalled it on your own at least 5 days later |
 
-The coach decides if an explanation is correct, and it can be wrong. `gpt-6-sol` passed an accuracy check on 2026-12-27 ([results](docs/superpowers/plans/2026-12-26-phase-2-accuracy-results.md)). If you use another model, run `scripts/eval_explanations.py` first (paid).
+The coach decides if an explanation is correct, and it can be wrong. `gpt-6-sol` passed an accuracy check on 2026-12-27 ([results](docs/superpowers/plans/2026-12-26-phase-2-accuracy-results.md)). With any other model, including the default `claude-sonnet-5`, the **Explained** and **Verified** states stay off. Your explanations are still saved. To turn the states on, run `scripts/eval_explanations.py` with that model (paid). If it passes, add the model to `CHECKED_COACHES` in `dsa_coach/domain/credit.py`.
 
 - After a session, a card says what you showed and what comes next. It uses only stored evidence.
 - If you are stuck, the coach can ask if you want to revisit the problem tomorrow. Only you decide.
