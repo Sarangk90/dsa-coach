@@ -612,6 +612,7 @@ def test_prompts_ask_for_one_efficient_solution():
         assert "brute force" in text
         assert "need not be the fastest" in text  # O(n log n) is enough
         assert "all subsets" in text  # exhaustive search can be the best answer
+        assert "same subproblem" in text  # exponential recursion is a brute force
         assert "also in a later message" in text
 
 
