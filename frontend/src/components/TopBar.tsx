@@ -18,6 +18,8 @@ interface TopBarProps {
   view: SurfaceView;
   onChangeView: (view: SurfaceView) => void;
   dueCount: number;
+  /** False until the session has loaded: it decides if the Workbench is open. */
+  sessionReady: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   hasTrace: boolean;
@@ -44,6 +46,7 @@ export function TopBar({
   view,
   onChangeView,
   dueCount,
+  sessionReady,
   drawerOpen,
   onToggleDrawer,
   hasTrace,
@@ -188,7 +191,11 @@ export function TopBar({
                 <EyeOff size={16} aria-hidden />
                 {blindMode ? "Blind On" : "Blind"}
               </button>
-              <button onClick={act(onToggleDrawer)} aria-expanded={drawerOpen}>
+              <button
+                disabled={!sessionReady}
+                onClick={act(onToggleDrawer)}
+                aria-expanded={drawerOpen}
+              >
                 {hasTrace && !drawerOpen ? (
                   <Sparkles size={16} aria-hidden />
                 ) : (

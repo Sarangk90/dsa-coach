@@ -1050,6 +1050,7 @@ export function App() {
         view={view}
         onChangeView={setView}
         dueCount={dashboardQuery.data?.review_batch.today.length ?? 0}
+        sessionReady={Boolean(activeSession)}
         drawerOpen={drawerOpen}
         onToggleDrawer={() => {
           if (activeSession) drawerPreference(activeSession.id, drawerOpen ? "closed" : drawerTab);

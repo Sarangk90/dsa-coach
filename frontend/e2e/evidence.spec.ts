@@ -166,6 +166,26 @@ test("a blind review hides the pattern, keeps the last run, and a miss shows the
   await expect(problem).toContainText("Coded");
 });
 
+test("Workbench waits for the session, so a click is not lost", async ({ page }) => {
+  await page.goto("/");
+  const { id } = await call(page, "/api/sessions", {
+    mode: "reviewing",
+    quest_id: "arrays_hashing_subarray_sum_equals_k",
+    blind_mode: true,
+  });
+  let load = () => {};
+  const held = new Promise<void>((resolve) => (load = resolve));
+  await page.route("**/api/sessions/" + id + "/messages", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/?view=coach&session=" + id);
+  await expect(button(page, "Workbench")).toBeDisabled();
+  load();
+  await button(page, "Workbench").click();
+  await expect(page.getByTestId("python-code-editor")).toContainText("def subarray_sum");
+});
+
 test("I know this plans a check and claims nothing", async ({ page }) => {
   await page.goto("/");
   await startReview(page, "arrays_hashing_subarray_sum_equals_k");
