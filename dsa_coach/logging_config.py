@@ -91,7 +91,7 @@ def get_logger(name: str) -> logging.Logger:
     """Get a logger for a specific module.
 
     Args:
-        name: Module name (e.g., "tools.consolidated", "agent.sdk_agent")
+        name: Module name (e.g., "tools.session_quest", "agent.sdk_agent")
 
     Returns:
         Logger instance

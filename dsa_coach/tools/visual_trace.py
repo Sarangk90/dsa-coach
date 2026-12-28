@@ -105,7 +105,6 @@ class VisualTraceInput(BaseModel):
         "Workbench Trace drawer. Use for sliding windows, two pointers, binary search, "
         "DP tables/grids, BFS/DFS/topo-sort graphs, or linked-list pointer manipulation."
     ),
-    category="consolidated",
     args_schema=VisualTraceInput,
 )
 async def show_visual_trace(

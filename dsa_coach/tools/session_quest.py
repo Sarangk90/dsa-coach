@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..curriculum import get_pattern_name
+from ..curriculum import (
+    SELECTABLE_CURRICULUM_MODES,
+    find_quest,
+    find_similar_quests,
+    get_all_quests_for_pattern,
+    get_pattern_name,
+    normalize_pattern_id,
+    normalize_quest_id,
+)
 from ..logging_config import ToolLogger
 from ..services.attempts import finish_attempt, session_attempt
 from ..services.dashboard_service import get_pattern_standings
@@ -12,14 +20,8 @@ from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .evidence import finish_message
 from .quest_helpers import (
-    SELECTABLE_CURRICULUM_MODES,
-    _find_quest,
-    _find_similar_quests,
     _get_active_mode,
-    _get_all_quests_for_pattern,
     _get_solutions_dir,
-    _normalize_pattern_id,
-    _normalize_quest_id,
     _recommend_next_quest,
     _resolve_session,
     _set_active_mode,
@@ -39,7 +41,6 @@ async def _pattern_score(
 @tool(
     name="get_dashboard",
     description="Get comprehensive session state including profile, current quest, weak patterns, and due reviews. Use at session start.",
-    category="consolidated",
 )
 async def get_dashboard(
     db: Database,
@@ -58,9 +59,7 @@ async def get_dashboard(
         - alerts: Important notifications (reviews due, etc.)
     """
     # Get profile
-    profile = await getattr(db, "get_profile_or_default", db.get_or_create_profile)(
-        user_id
-    )
+    profile = await db.get_profile_or_default(user_id)
 
     # Get session state
     session = await _resolve_session(db, user_id, session_id)
@@ -69,7 +68,7 @@ async def get_dashboard(
     )
     current_quest = None
     if session and session.current_quest:
-        quest = _find_quest(session.current_quest)
+        quest = find_quest(session.current_quest)
         if quest:
             current_quest = {
                 "id": session.current_quest,
@@ -144,7 +143,6 @@ async def get_dashboard(
         "Always pass `quest_id` (e.g. 'two_sum' or 'Two Sum') when targeting a specific "
         "problem — omitting `quest_id` assigns the next recommended problem."
     ),
-    category="consolidated",
 )
 async def start_quest(
     db: Database,
@@ -177,11 +175,11 @@ async def start_quest(
     # Determine which quest to assign
     if quest_id:
         # Normalize and find specific quest (aliases resolve to canonical IDs)
-        quest_id = _normalize_quest_id(quest_id)
-        quest = _find_quest(quest_id, active_mode)
+        quest_id = normalize_quest_id(quest_id)
+        quest = find_quest(quest_id, active_mode)
         if not quest:
             # Try to find similar quests to suggest
-            suggestions = _find_similar_quests(quest_id)
+            suggestions = find_similar_quests(quest_id)
             error_msg = f"Quest '{quest_id}' not found in curriculum."
             if suggestions:
                 error_msg += f" Did you mean: {', '.join(suggestions[:3])}?"
@@ -193,8 +191,8 @@ async def start_quest(
         quest_id = quest["id"]
     elif pattern_id:
         # Get next uncompleted for pattern
-        pattern_id = _normalize_pattern_id(pattern_id)
-        all_quests = _get_all_quests_for_pattern(pattern_id, active_mode)
+        pattern_id = normalize_pattern_id(pattern_id)
+        all_quests = get_all_quests_for_pattern(pattern_id, active_mode)
         if not all_quests:
             return ToolResult(
                 success=False,
@@ -207,7 +205,7 @@ async def start_quest(
         unsolved = [q["id"] for q in all_quests if q["id"] not in solved]
         # A missed problem returns as a review, so an untried one comes first.
         unsolved.sort(key=lambda quest_id: quest_id in tried)
-        quest = _find_quest(unsolved[0], active_mode) if unsolved else None
+        quest = find_quest(unsolved[0], active_mode) if unsolved else None
 
         if not quest:
             return ToolResult(
@@ -238,16 +236,11 @@ async def start_quest(
         session and (session.metadata or {}).get("blind_mode", False)
     )
     if session:
-        if hasattr(db, "update_session_focus"):
-            await db.update_session_focus(
-                session.id,
-                current_quest=quest_id,
-                current_pattern=quest.get("pattern"),
-            )
-        else:
-            session.current_quest = quest_id
-            session.current_pattern = quest.get("pattern")
-            await db.update_session(session)
+        await db.update_session_focus(
+            session.id,
+            current_quest=quest_id,
+            current_pattern=quest.get("pattern"),
+        )
     else:
         session = await db.create_session(
             user_id=user_id,
@@ -299,7 +292,6 @@ async def start_quest(
         "the student explained and coded, so you cannot choose it. If the result "
         "says that something is missing, ask only for that."
     ),
-    category="consolidated",
 )
 async def complete_quest(
     db: Database,
@@ -321,7 +313,7 @@ async def complete_quest(
         return ToolResult(success=False, error=error_msg)
     if session.metadata.get("review_queue"):
         return ToolResult(success=False, error="Use record_review in a review.")
-    quest = _find_quest(session.current_quest)
+    quest = find_quest(session.current_quest)
     if not quest:
         error_msg = f"Quest '{session.current_quest}' not found in curriculum"
         log.error(error_msg)
@@ -360,7 +352,6 @@ async def complete_quest(
         "not in breadth). Affects which problems are recommended/listed. "
         "Completed problems and spaced-repetition reviews carry across both tracks."
     ),
-    category="consolidated",
 )
 async def set_curriculum_mode(
     db: Database,

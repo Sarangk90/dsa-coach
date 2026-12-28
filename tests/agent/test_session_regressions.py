@@ -32,7 +32,7 @@ async def test_get_messages_for_llm_keeps_thinking_block_when_signature_present(
     test_db,
 ):
     manager = SessionManager(test_db)
-    await manager.start_or_resume()
+    await manager.start()
 
     await manager.add_user_message("Teach me two pointers")
     await manager.add_assistant_message(
@@ -54,7 +54,7 @@ async def test_get_messages_for_llm_keeps_thinking_block_when_signature_present(
 @pytest.mark.asyncio
 async def test_get_messages_for_llm_falls_back_to_plain_assistant_text(test_db):
     manager = SessionManager(test_db)
-    await manager.start_or_resume()
+    await manager.start()
     await manager.add_assistant_message(
         "Plain response",
         thinking="missing signature branch",
@@ -68,7 +68,7 @@ async def test_get_messages_for_llm_falls_back_to_plain_assistant_text(test_db):
 @pytest.mark.asyncio
 async def test_resume_by_id_loads_history_and_formats_tool_results_for_context(test_db):
     first = SessionManager(test_db, user_id="u1")
-    session = await first.start_or_resume()
+    session = await first.start()
     await first.add_user_message("hello")
     await first.add_assistant_message("hi there")
     await first.add_tool_result("get_dashboard", '{"ok": true}')

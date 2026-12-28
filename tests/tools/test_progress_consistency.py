@@ -10,7 +10,7 @@ from dsa_coach.curriculum import load_all_problems
 from dsa_coach.services.dashboard_service import get_pattern_standings
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import get_pattern_details
+from dsa_coach.tools.pattern_learning import get_pattern_details
 
 GRAPH_QUESTS = [
     "graphs_number_of_islands",

@@ -102,7 +102,6 @@ async def finish_message(db: Database, result: FinishResult) -> ToolResult:
         "single hints, or naming a data structure. It costs the student nothing. "
         "They can recall the solution on their own from tomorrow."
     ),
-    category="consolidated",
     args_schema=ShowSolutionInput,
 )
 async def show_solution(
@@ -137,7 +136,6 @@ async def show_solution(
         "answers count. Do not record a guess, a question, 'I get it', or something "
         "that you said and the student only agreed to."
     ),
-    category="consolidated",
     args_schema=RecordExplanationInput,
 )
 async def record_explanation(
@@ -195,7 +193,6 @@ async def record_explanation(
         "the student wants to stop. It records nothing: only the student can decide. "
         "Never say that a miss is recorded."
     ),
-    category="consolidated",
     args_schema=SuggestMissInput,
 )
 async def suggest_miss(

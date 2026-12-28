@@ -11,7 +11,7 @@ import pytest_asyncio
 
 from dsa_coach.services.dashboard_service import get_pattern_standings
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import complete_quest, start_quest
+from dsa_coach.tools.session_quest import complete_quest, start_quest
 from tests.attempt_helpers import prove
 
 

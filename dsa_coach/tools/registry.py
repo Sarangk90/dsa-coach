@@ -78,7 +78,6 @@ class RegisteredTool(BaseModel):
 
     name: str
     description: str
-    category: str
     func: Callable = Field(exclude=True)
     parameters_schema: dict = Field(default_factory=dict)
     args_schema: type[BaseModel] | None = Field(default=None, exclude=True)
@@ -113,7 +112,6 @@ def _extract_param_descriptions(doc: str | None) -> dict[str, str]:
 def tool(
     name: str | None = None,
     description: str | None = None,
-    category: str = "general",
     args_schema: type[BaseModel] | None = None,
 ) -> Callable:
     """
@@ -133,7 +131,7 @@ def tool(
             )
         else:
             # Build parameter schema from type hints
-            hints = get_type_hints(func) if hasattr(func, "__annotations__") else {}
+            hints = get_type_hints(func)
             sig = inspect.signature(func)
             param_docs = _extract_param_descriptions(func.__doc__)
 
@@ -206,7 +204,6 @@ def tool(
         registered = RegisteredTool(
             name=tool_name,
             description=tool_description.strip(),
-            category=category,
             func=func,
             parameters_schema=parameters_schema,
             args_schema=args_schema,
@@ -283,24 +280,13 @@ class ToolRegistry:
                 error=f"Tool execution failed: {str(e)}",
             )
 
-    def to_anthropic_tools(
-        self,
-        consolidated_only: bool = False,
-    ) -> list[dict]:
-        """Convert registered tools to Anthropic tool format.
-
-        Args:
-            consolidated_only: If True, only include consolidated tools
-        """
-        tools = []
-        for registered in self._tools.values():
-            if consolidated_only and registered.category != "consolidated":
-                continue
-            tools.append(
-                {
-                    "name": registered.name,
-                    "description": registered.description,
-                    "input_schema": registered.parameters_schema,
-                }
-            )
-        return tools
+    def to_anthropic_tools(self) -> list[dict]:
+        """Convert registered tools to Anthropic tool format."""
+        return [
+            {
+                "name": registered.name,
+                "description": registered.description,
+                "input_schema": registered.parameters_schema,
+            }
+            for registered in self._tools.values()
+        ]

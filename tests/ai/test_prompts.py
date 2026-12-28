@@ -9,6 +9,8 @@ import pytest
 from dsa_coach.ai import prompts
 from dsa_coach.ai import student_context as student_context_mod
 from dsa_coach.services.dashboard_service import PatternStanding
+from dsa_coach.storage.db import Database
+from dsa_coach.storage.models import QuestCompletion, Session
 
 
 def test_format_mastery_snapshot_sorts_and_labels_levels():
@@ -17,7 +19,7 @@ def test_format_mastery_snapshot_sorts_and_labels_levels():
         PatternStanding("arrays_hashing", 6, 6, 6, 3, 85, True),
     ]
 
-    formatted = prompts._format_mastery_snapshot(patterns)  # noqa: SLF001
+    formatted = student_context_mod._format_mastery_snapshot(patterns)  # noqa: SLF001
     lines = formatted.splitlines()
 
     assert lines == [
@@ -26,35 +28,36 @@ def test_format_mastery_snapshot_sorts_and_labels_levels():
     ]
 
 
-def test_format_helpers_cover_none_and_mixed_input_shapes():
-    assert prompts._format_current_session(None) == "No active session."  # noqa: SLF001
+def test_format_helpers():
+    assert student_context_mod._format_current_session(None) == "No active session."  # noqa: SLF001
 
-    session = SimpleNamespace(
+    session = Session(
+        id="s",
         session_type="practice",
         current_pattern="sliding_window",
         current_quest="q1",
     )
-    current = prompts._format_current_session(session)  # noqa: SLF001
+    current = student_context_mod._format_current_session(session)  # noqa: SLF001
     assert "Type: practice" in current
     assert "Pattern: Sliding Window" in current
     assert "Quest: q1" in current
 
-    mistakes = prompts._format_mistakes(  # noqa: SLF001
+    mistakes = student_context_mod._format_mistakes(  # noqa: SLF001
         [{"type": "off_by_one", "count": 3, "patterns": ["arrays_hashing"]}]
     )
     assert "Off By One (x3)" in mistakes
 
-    due = prompts._format_due_reviews(  # noqa: SLF001
+    due = student_context_mod._format_due_reviews(  # noqa: SLF001
         [
-            SimpleNamespace(quest_id="q1", pattern_id="graphs"),
-            {"quest_id": "q2", "pattern_id": "trees"},
+            QuestCompletion(id="1", quest_id="q1", pattern_id="graphs"),
+            QuestCompletion(id="2", quest_id="q2", pattern_id="trees"),
         ]
     )
     assert "q1 (Graphs)" in due
     assert "q2 (Trees)" in due
 
     assert (
-        prompts._get_current_slice(  # noqa: SLF001
+        student_context_mod._get_current_slice(  # noqa: SLF001
             {
                 "slice-1": {"done": 2, "total": 2},
                 "slice-2": {"done": 1, "total": 3},
@@ -76,7 +79,7 @@ async def test_compute_slice_progress_handles_missing_file(monkeypatch, tmp_path
         async def get_completed_quests(self, _user_id):
             return []
 
-    result = await prompts._compute_slice_progress(FakeDB(), "u1")  # noqa: SLF001
+    result = await student_context_mod._compute_slice_progress(FakeDB(), "u1")  # noqa: SLF001
     assert result == {
         "slice-1": {"total": 0, "done": 0},
         "slice-2": {"total": 0, "done": 0},
@@ -122,49 +125,14 @@ async def test_compute_slice_progress_reads_slice_tags(monkeypatch, tmp_path):
                 SimpleNamespace(quest_id="q_slice_2", success=False),
             ]
 
-    result = await prompts._compute_slice_progress(FakeDB(), "u1")  # noqa: SLF001
+    result = await student_context_mod._compute_slice_progress(FakeDB(), "u1")  # noqa: SLF001
     assert result["slice-1"] == {"total": 1, "done": 1}
     assert result["slice-2"] == {"total": 1, "done": 0}
     assert result["slice-3"] == {"total": 0, "done": 0}
 
 
 @pytest.mark.asyncio
-async def test_build_student_context_includes_key_sections(monkeypatch):
-    class FakeDB:
-        async def get_or_create_profile(self, _user_id):
-            return SimpleNamespace(name="Alice")
-
-        async def get_due_reviews(self, _user_id):
-            return [SimpleNamespace(quest_id="q1", pattern_id="graphs")]
-
-        async def get_recent_mistakes(self, _user_id, limit=5):
-            return []
-
-        async def get_recurring_mistake_types(self, _user_id):
-            return [{"type": "edge_case", "count": 2, "patterns": ["graphs"]}]
-
-        async def get_struggling_concepts(self, _user_id):
-            return [{"pattern_id": "graphs", "concept": "cycle detection"}]
-
-        async def get_mastered_concepts(self, _user_id):
-            return [{"pattern_id": "arrays_hashing", "concept": "hash map lookup"}]
-
-        async def get_recent_milestones(self, _user_id, days=7):
-            return [{"description": "Mastered Arrays", "achieved_at": "2026-02-01"}]
-
-        async def get_latest_session(self, _user_id):
-            return SimpleNamespace(
-                session_type="practice",
-                current_pattern="graphs",
-                current_quest="q1",
-            )
-
-        async def get_weekly_activity(self, _user_id):
-            return {
-                "problems_solved": 4,
-                "patterns": ["graphs", "arrays_hashing"],
-            }
-
+async def test_build_student_context_includes_key_sections(monkeypatch, tmp_path):
     async def fake_standings(*_args):
         return {"graphs": PatternStanding("graphs", 9, 14, 0, 0, 65, False)}
 
@@ -181,8 +149,23 @@ async def test_build_student_context_includes_key_sections(monkeypatch):
         student_context_mod, "_compute_slice_progress", fake_slice_progress
     )
 
-    context = await prompts.build_student_context(FakeDB(), "u1")
-    assert "YOUR STUDENT: Alice" in context
+    async with Database(tmp_path / "context.db") as db:
+        for _ in range(2):
+            await db.add_mistake("u1", "q1", "graphs", "edge_case", "Empty graph")
+        await db.create_session(
+            user_id="u1",
+            session_type="practice",
+            current_pattern="graphs",
+            current_quest="q1",
+        )
+
+        async def milestones(_user_id, days=7):
+            return [{"description": "Mastered Arrays", "achieved_at": "2026-02-01"}]
+
+        monkeypatch.setattr(db, "get_recent_milestones", milestones)
+        context = await student_context_mod.build_student_context(db, "u1")
+    assert "YOUR STUDENT: DSA Learner" in context
+    assert "Quest: q1" in context
     assert "Current Focus: SLICE-2" in context
     assert "Mastered Arrays (2026-02-01)" in context
     assert "edge_case".replace("_", " ").title() in context
@@ -215,28 +198,12 @@ def test_system_prompt_has_tool_call_discipline_guardrail():
     assert "call the tool first" in lowered
 
 
-def test_get_agent_system_prompt_prioritizes_student_context_then_dashboard():
-    custom = prompts.get_agent_system_prompt(
+def test_the_student_context_wins_over_the_dashboard():
+    blocks = prompts.get_agent_system_blocks(
         dashboard_state={"profile": {"name": "Ignored"}},
         student_context="CUSTOM STUDENT CONTEXT",
     )
-    assert custom.endswith("CUSTOM STUDENT CONTEXT")
-
-    dashboard = prompts.get_agent_system_prompt(
-        dashboard_state={
-            "profile": {
-                "name": "Bob",
-                "quests_completed": 9,
-                "created_at": "2026-01-01",
-            },
-            "current_quest": {"title": "Two Sum"},
-            "alerts": [{"type": "review"}],
-        },
-        student_context=None,
-    )
-    assert "CURRENT SESSION CONTEXT" in dashboard
-    assert "User: Bob" in dashboard
-    assert "Current Quest: Two Sum" in dashboard
+    assert blocks[-1]["text"] == "CUSTOM STUDENT CONTEXT"
 
 
 def test_get_agent_system_blocks_returns_cache_tagged_static_and_dynamic_blocks():
@@ -261,7 +228,7 @@ def test_get_agent_system_blocks_falls_back_to_dashboard_state():
             "profile": {
                 "name": "Bob",
                 "quests_completed": 9,
-                "created_at": "2026-01-01",
+                "member_since": "2026-03-15T09:00:00",
             },
             "current_quest": {"title": "Two Sum"},
             "alerts": [{"type": "review"}],
@@ -272,6 +239,7 @@ def test_get_agent_system_blocks_falls_back_to_dashboard_state():
     assert len(blocks) == 2
     assert "CURRENT SESSION CONTEXT" in blocks[1]["text"]
     assert "User: Bob" in blocks[1]["text"]
+    assert "Member Since: 2026-03-15" in blocks[1]["text"]
     assert "Current Quest: Two Sum" in blocks[1]["text"]
     assert blocks[1]["cache_control"] == {"type": "ephemeral"}
 
@@ -284,22 +252,9 @@ def test_get_agent_system_blocks_omits_dynamic_block_when_no_context():
     assert blocks[0]["cache_control"] == {"type": "ephemeral"}
 
 
-def test_get_agent_system_blocks_content_matches_flat_prompt():
-    """Blocks joined with a blank line must equal get_agent_system_prompt's output.
-
-    Both functions share the same dynamic-context logic; this guards against
-    the two representations drifting apart.
-    """
-    kwargs = {"dashboard_state": None, "student_context": "SOME CONTEXT"}
-    blocks = prompts.get_agent_system_blocks(**kwargs)
-    flat = prompts.get_agent_system_prompt(**kwargs)
-
-    assert "\n\n".join(b["text"] for b in blocks) == flat
-
-
 def test_format_activity_reads_db_get_weekly_activity_keys():
     """Regression: db.get_weekly_activity returns 'patterns'."""
-    formatted = prompts._format_activity(  # noqa: SLF001
+    formatted = student_context_mod._format_activity(  # noqa: SLF001
         {
             "sessions": 3,
             "problems_solved": 5,
@@ -307,20 +262,3 @@ def test_format_activity_reads_db_get_weekly_activity_keys():
         }
     )
     assert formatted == "Problems: 5 | Patterns: Graphs, Sliding Window"
-
-
-def test_fallback_dashboard_context_reads_member_since_key():
-    """Regression: get_dashboard returns profile['member_since'], not 'created_at'."""
-    prompt = prompts.get_agent_system_prompt(
-        dashboard_state={
-            "profile": {
-                "name": "Ada",
-                "quests_completed": 4,
-                "member_since": "2026-03-15T09:00:00",
-            },
-            "current_quest": None,
-            "alerts": [],
-        },
-        student_context=None,
-    )
-    assert "Member Since: 2026-03-15" in prompt

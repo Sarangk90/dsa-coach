@@ -9,7 +9,6 @@ convention (see dsa_coach/domain/review_scheduling.py).
 from __future__ import annotations
 
 from datetime import date
-from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +19,7 @@ from dsa_coach.ai.student_context import (
     _format_today_line,
 )
 from dsa_coach.services.dashboard_service import PatternStanding
+from dsa_coach.storage.db import Database
 
 
 def _pattern(pattern_id: str, progress: int):
@@ -154,43 +154,6 @@ def test_interview_mode_line_is_a_single_line():
 # --- build_student_context wiring: computed lines only appear for v2 ---
 
 
-class _FakeDB:
-    def __init__(self, interview_date: str | None = None, current_pattern="graphs"):
-        self._interview_date = interview_date
-        self._current_pattern = current_pattern
-
-    async def get_or_create_profile(self, _user_id):
-        return SimpleNamespace(name="Alice", interview_date=self._interview_date)
-
-    async def get_due_reviews(self, _user_id):
-        return []
-
-    async def get_recent_mistakes(self, _user_id, limit=5):
-        return []
-
-    async def get_recurring_mistake_types(self, _user_id):
-        return []
-
-    async def get_struggling_concepts(self, _user_id):
-        return []
-
-    async def get_mastered_concepts(self, _user_id):
-        return []
-
-    async def get_recent_milestones(self, _user_id, days=7):
-        return []
-
-    async def get_latest_session(self, _user_id):
-        return SimpleNamespace(
-            session_type="practice",
-            current_pattern=self._current_pattern,
-            current_quest="q1",
-        )
-
-    async def get_weekly_activity(self, _user_id):
-        return {}
-
-
 async def _fake_standings(*_args):
     return {"graphs": _pattern("graphs", 65)}
 
@@ -205,15 +168,16 @@ async def _fake_slice_progress(_db, _user_id):
 
 @pytest.mark.asyncio
 async def test_build_student_context_always_includes_today_and_adaptive_guidance(
-    monkeypatch,
+    monkeypatch, tmp_path
 ):
     monkeypatch.setattr(
         student_context_mod, "_compute_slice_progress", _fake_slice_progress
     )
     monkeypatch.setattr(student_context_mod, "get_pattern_standings", _fake_standings)
-    context = await student_context_mod.build_student_context(
-        _FakeDB(interview_date="2026-03-01", current_pattern="graphs"), "u1"
-    )
+    async with Database(tmp_path / "context.db") as db:
+        await db.set_interview_date("u1", "2026-03-01")
+        await db.create_session(user_id="u1", current_pattern="graphs")
+        context = await student_context_mod.build_student_context(db, "u1")
     assert "Today: " in context
     assert "SCAFFOLDING: PROFICIENT" in context
     assert "INTERVIEW MODE:" in context

@@ -18,22 +18,19 @@ import pytest_asyncio
 from dsa_coach.curriculum import (
     CURRICULUM_MODES,
     SELECTABLE_CURRICULUM_MODES,
+    find_quest,
     get_curriculum_data,
     load_all_problems,
 )
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import (
+from dsa_coach.tools.progress_review import record_review, review_code
+from dsa_coach.tools.quest_helpers import _get_active_mode
+from dsa_coach.tools.registry import ToolRegistry
+from dsa_coach.tools.session_quest import (
     complete_quest,
-    record_review,
-    review_code,
     set_curriculum_mode,
     start_quest,
 )
-from dsa_coach.tools.quest_helpers import (
-    _find_quest,
-    _get_active_mode,
-)
-from dsa_coach.tools.registry import ToolRegistry
 from tests.attempt_helpers import prove
 
 # A problem that exists ONLY in neetcode_150 (additive), never in fast_track.
@@ -53,7 +50,7 @@ async def test_db(tmp_path: Path):
 
 def test_find_quest_resolves_neetcode_only_problem():
     """A neetcode-only problem must resolve via the cross-mode lookup."""
-    quest = _find_quest(NEETCODE_ONLY_QUEST)
+    quest = find_quest(NEETCODE_ONLY_QUEST)
     assert quest is not None
     assert quest["id"] == NEETCODE_ONLY_QUEST
     assert quest["pattern_id"] == NEETCODE_ONLY_PATTERN

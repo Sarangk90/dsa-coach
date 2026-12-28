@@ -1,10 +1,4 @@
-"""Quest and curriculum helper functions for DSA Coach tools.
-
-Pure curriculum lookup and canonicalization functions live in
-``dsa_coach.curriculum`` so storage/service layers don't depend on ``tools``;
-they are re-exported under their historical ``_``-prefixed names here for
-backward compatibility.
-"""
+"""What the tools share: the active session, its track and the next problem."""
 
 from __future__ import annotations
 
@@ -13,67 +7,14 @@ from typing import TYPE_CHECKING
 
 from .. import paths
 from ..curriculum import (
-    CURRICULUM_MODES,
     DEFAULT_CURRICULUM_MODE,
     SELECTABLE_CURRICULUM_MODES,
-    _iter_problems,
-    _quest_result,
-    _tokenize,
-)
-from ..curriculum import (
-    find_quest as _find_quest,
-)
-from ..curriculum import (
-    find_similar_quests as _find_similar_quests,
-)
-from ..curriculum import (
-    get_all_quests_for_pattern as _get_all_quests_for_pattern,
-)
-from ..curriculum import (
-    get_pattern_concepts as _get_pattern_concepts,
-)
-from ..curriculum import (
-    get_pattern_from_curriculum as _get_pattern_from_curriculum,
-)
-from ..curriculum import (
-    mode_search_order as _mode_search_order,
-)
-from ..curriculum import (
-    normalize_pattern_id as _normalize_pattern_id,
-)
-from ..curriculum import (
-    normalize_quest_id as _normalize_quest_id,
-)
-from ..curriculum import (
-    resolve_canonical_quest_id as _resolve_canonical_quest_id,
+    find_quest,
 )
 from ..services.dashboard_service import next_new_problem
 
 if TYPE_CHECKING:
     from ..storage.db import Database
-
-__all__ = [
-    "CURRICULUM_MODES",
-    "DEFAULT_CURRICULUM_MODE",
-    "SELECTABLE_CURRICULUM_MODES",
-    "_find_quest",
-    "_find_similar_quests",
-    "_get_active_mode",
-    "_get_all_quests_for_pattern",
-    "_get_pattern_concepts",
-    "_get_pattern_from_curriculum",
-    "_get_solutions_dir",
-    "_iter_problems",
-    "_mode_search_order",
-    "_normalize_pattern_id",
-    "_normalize_quest_id",
-    "_quest_result",
-    "_recommend_next_quest",
-    "_resolve_canonical_quest_id",
-    "_resolve_session",
-    "_set_active_mode",
-    "_tokenize",
-]
 
 
 async def _resolve_session(
@@ -134,7 +75,7 @@ async def _recommend_next_quest(
     found = next_new_problem(await db.get_completed_quests(user_id), mode)
     if not found:
         return None
-    return _find_quest(found["problem_id"], mode or DEFAULT_CURRICULUM_MODE)
+    return find_quest(found["problem_id"], mode or DEFAULT_CURRICULUM_MODE)
 
 
 def _get_solutions_dir() -> Path:
