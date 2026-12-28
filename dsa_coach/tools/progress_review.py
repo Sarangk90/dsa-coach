@@ -6,7 +6,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from ..curriculum import get_pattern_name, get_problem_name
+from ..curriculum import (
+    find_quest,
+    get_pattern_name,
+    get_problem_name,
+    normalize_quest_id,
+    resolve_canonical_quest_id,
+)
 from ..domain.credit import has_implementation
 from ..domain.review_scheduling import anchor_relative_interval
 from ..services.attempts import (
@@ -19,19 +25,13 @@ from ..services.practice import current, review
 from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .evidence import finish_message
-from .quest_helpers import (
-    _find_quest,
-    _get_solutions_dir,
-    _normalize_quest_id,
-    _resolve_canonical_quest_id,
-)
+from .quest_helpers import _get_solutions_dir
 from .registry import ToolResult, tool
 
 
 @tool(
     name="get_progress_summary",
     description="Get comprehensive progress including recent activity and due reviews.",
-    category="consolidated",
 )
 async def get_progress_summary(
     db: Database,
@@ -119,7 +119,6 @@ async def get_progress_summary(
         "next_review_in_days (days from today, e.g. 1 for tomorrow) only if "
         "the student explicitly asks for a specific timing."
     ),
-    category="consolidated",
 )
 async def record_review(
     db: Database,
@@ -158,7 +157,7 @@ async def record_review(
         assert outcome is not None
         return await finish_message(db, outcome)
 
-    canonical = _resolve_canonical_quest_id(quest_id)
+    canonical = resolve_canonical_quest_id(quest_id)
     if not await db.get_quest_completion(user_id, canonical):
         return ToolResult(
             success=False, error=f"Quest '{canonical}' not found in completions"
@@ -195,7 +194,6 @@ async def record_review(
         "next week') - not after they've actually practiced it (use "
         "record_review for that)."
     ),
-    category="consolidated",
 )
 async def reschedule_review(
     db: Database,
@@ -218,7 +216,7 @@ async def reschedule_review(
             error="next_review_in_days must be 0 or greater",
         )
 
-    quest_id = _resolve_canonical_quest_id(quest_id)
+    quest_id = resolve_canonical_quest_id(quest_id)
 
     async with db.transaction():
         completion = await db.get_quest_completion(user_id, quest_id)
@@ -295,7 +293,6 @@ async def _record_saved_solution(
 @tool(
     name="manage_solution",
     description="Create, read, or list solution files.",
-    category="consolidated",
 )
 async def manage_solution(
     db: Database,
@@ -355,8 +352,8 @@ async def manage_solution(
             error=f"quest_id is required for action '{action}'",
         )
 
-    quest_id = _normalize_quest_id(quest_id)
-    quest = _find_quest(quest_id)
+    quest_id = normalize_quest_id(quest_id)
+    quest = find_quest(quest_id)
     if not quest:
         return ToolResult(
             success=False,
@@ -429,7 +426,6 @@ async def manage_solution(
 @tool(
     name="review_code",
     description="Get context for reviewing submitted code against a quest.",
-    category="consolidated",
 )
 async def review_code(
     db: Database,
@@ -444,8 +440,8 @@ async def review_code(
     :param quest_id: The quest the code is for
     :return: Review context
     """
-    quest_id = _normalize_quest_id(quest_id)
-    quest = _find_quest(quest_id)
+    quest_id = normalize_quest_id(quest_id)
+    quest = find_quest(quest_id)
     if not quest:
         return ToolResult(
             success=False,

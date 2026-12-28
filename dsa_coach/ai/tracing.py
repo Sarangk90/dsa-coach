@@ -3,9 +3,7 @@
 Wraps Anthropic/OpenAI calls as Langfuse "generation" observations so prompts,
 responses, token usage, and cost are inspectable in the Langfuse UI. Fully
 optional: gracefully disabled (no-ops) when the `langfuse` package isn't
-installed or `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` aren't set, mirroring
-the fallback pattern used by the Obsidian MCP integration
-(see `dsa_coach/mcp/client.py`).
+installed or `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` aren't set.
 """
 
 from __future__ import annotations

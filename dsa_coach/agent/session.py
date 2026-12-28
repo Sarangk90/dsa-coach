@@ -34,30 +34,9 @@ class SessionManager:
         """Get message history for LLM context."""
         return self._messages
 
-    async def start_or_resume(
-        self,
-        session_type: str = "general",
-        pattern_id: str | None = None,
-    ) -> Session:
-        """
-        Start a new session.
-
-        Args:
-            session_type: Type of session (general, learn, practice)
-            pattern_id: Optional pattern to focus on
-
-        Returns:
-            The new session
-
-        Note:
-            Use /resume command to manually resume a previous session.
-        """
-        # Always create a fresh session - use /resume to continue old ones
-        self._current_session = await self.db.create_session(
-            user_id=self.user_id,
-            session_type=session_type,
-            current_pattern=pattern_id,
-        )
+    async def start(self) -> Session:
+        """Start a new session. ``resume_by_id`` continues an old one."""
+        self._current_session = await self.db.create_session(user_id=self.user_id)
         self._messages = []
         return self._current_session
 
@@ -110,7 +89,7 @@ class SessionManager:
     ) -> Message:
         """Add a user message to the session."""
         if not self._current_session:
-            raise RuntimeError("No active session. Call start_or_resume first.")
+            raise RuntimeError("No active session. Call start first.")
 
         # HTTP turns are already bound by snapshot(). Direct SDK calls also
         # need durable attempt identity to survive reload and question changes.
@@ -170,7 +149,7 @@ class SessionManager:
     ) -> Message:
         """Add an assistant message to the session."""
         if not self._current_session:
-            raise RuntimeError("No active session. Call start_or_resume first.")
+            raise RuntimeError("No active session. Call start first.")
 
         message = await self.db.add_message(
             session_id=self._current_session.id,
@@ -405,7 +384,7 @@ class SessionManager:
         return coalesced
 
     async def resume_by_id(self, session_id: str) -> Session | None:
-        """Resume a specific session by ID (for /resume command).
+        """Resume a specific session by ID.
 
         - Fetches session from DB
         - Loads full message history

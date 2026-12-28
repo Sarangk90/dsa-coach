@@ -1,51 +1,16 @@
-"""System prompts and context builders (re-export facade).
+"""The system prompt of the coach: a fixed core and a part that changes each turn.
 
-Actual implementations live in:
-- system_prompt.py: COACH_AGENT_SYSTEM_PROMPT (canonical prompt)
-- student_context.py: build_student_context + format helpers
+The core is ``skills/core.md``. The other part has the active skills
+(``skill_router``) and the data of the student (``student_context``).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from .skill_router import compose_active_skills
-from .student_context import (
-    _compute_return_guidance,
-    _compute_slice_progress,
-    _compute_time_budget_line,
-    _format_activity,
-    _format_concepts,
-    _format_current_session,
-    _format_due_reviews,
-    _format_mastery_snapshot,
-    _format_mistakes,
-    _format_slice_progress,
-    _format_wins,
-    _get_current_slice,
-    build_student_context,
-)
-from .system_prompt import COACH_AGENT_SYSTEM_PROMPT
+from .skill_router import compose_active_skills, load_core_prompt
 
-__all__ = [
-    "COACH_AGENT_SYSTEM_PROMPT",
-    "build_student_context",
-    "get_agent_system_prompt",
-    "get_agent_system_blocks",
-    # Private helpers re-exported for test access
-    "_compute_return_guidance",
-    "_compute_slice_progress",
-    "_compute_time_budget_line",
-    "_format_activity",
-    "_format_concepts",
-    "_format_current_session",
-    "_format_due_reviews",
-    "_format_mastery_snapshot",
-    "_format_mistakes",
-    "_format_slice_progress",
-    "_format_wins",
-    "_get_current_slice",
-]
+COACH_AGENT_SYSTEM_PROMPT = load_core_prompt()
 
 
 def _build_dynamic_context_text(
@@ -67,7 +32,7 @@ def _build_dynamic_context_text(
         current = dashboard_state.get("current_quest")
         alerts = dashboard_state.get("alerts", [])
 
-        member_since = profile.get("member_since") or profile.get("created_at") or "N/A"
+        member_since = profile.get("member_since") or "N/A"
         parts.append(
             f"""## CURRENT SESSION CONTEXT
 - User: {profile.get("name", "Unknown")}
@@ -79,20 +44,6 @@ def _build_dynamic_context_text(
         )
 
     return "\n\n".join(parts)
-
-
-def get_agent_system_prompt(
-    dashboard_state: dict | None = None,
-    student_context: str | None = None,
-    active_skills: list[str] | None = None,
-) -> str:
-    """Flat-string form of the system prompt (used for OpenAI)."""
-    dynamic = _build_dynamic_context_text(
-        dashboard_state, student_context, active_skills=active_skills
-    )
-    if not dynamic:
-        return COACH_AGENT_SYSTEM_PROMPT
-    return f"{COACH_AGENT_SYSTEM_PROMPT}\n\n{dynamic}"
 
 
 def get_agent_system_blocks(

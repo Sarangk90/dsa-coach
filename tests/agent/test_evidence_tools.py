@@ -17,7 +17,7 @@ from dsa_coach.services.attempts import (
 )
 from dsa_coach.services.practice import practice_activity, slot
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import manage_solution
+from dsa_coach.tools.progress_review import manage_solution
 from dsa_coach.tools.registry import ToolRegistry
 from tests.attempt_helpers import (
     SOLUTION,

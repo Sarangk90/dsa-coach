@@ -10,7 +10,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import reschedule_review
+from dsa_coach.tools.progress_review import reschedule_review
 
 
 @pytest_asyncio.fixture

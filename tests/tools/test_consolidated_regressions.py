@@ -1,4 +1,4 @@
-"""High-value regression tests for consolidated workflow tools."""
+"""High-value regression tests for the workflow tools."""
 
 from __future__ import annotations
 
@@ -8,18 +8,14 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import get_all_quests_for_pattern
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools import progress_review as progress_review_mod
-from dsa_coach.tools.consolidated import (
-    get_teaching_context,
-    manage_solution,
-    record_learning,
-    record_review,
-    start_quest,
-)
-from dsa_coach.tools.quest_helpers import _get_all_quests_for_pattern
+from dsa_coach.tools.pattern_learning import get_teaching_context, record_learning
+from dsa_coach.tools.progress_review import manage_solution, record_review
 from dsa_coach.tools.registry import ToolRegistry
+from dsa_coach.tools.session_quest import start_quest
 from tests.attempt_helpers import prove
 
 
@@ -72,7 +68,7 @@ async def test_start_quest_updates_existing_session_instead_of_creating_new(
 async def test_start_quest_pattern_mode_reports_all_completed(test_db: Database):
     user_id = "test_user"
     pattern_id = "arrays_hashing"
-    all_quests = _get_all_quests_for_pattern(pattern_id)
+    all_quests = get_all_quests_for_pattern(pattern_id)
     assert all_quests, "Expected seeded curriculum to include arrays_hashing quests"
 
     for quest in all_quests:

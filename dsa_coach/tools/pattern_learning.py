@@ -9,26 +9,25 @@ from ..constants import (
     VALID_MISTAKE_TYPES,
     VALID_STUDENT_RESPONSES,
 )
-from ..curriculum import get_curriculum_data
+from ..curriculum import (
+    get_all_quests_for_pattern,
+    get_curriculum_data,
+    get_pattern_concepts,
+    get_pattern_from_curriculum,
+    normalize_pattern_id,
+    resolve_canonical_quest_id,
+)
 from ..logging_config import ToolLogger
 from ..services.dashboard_service import get_pattern_standings
 from ..storage.db import Database
 from ..storage.models import ConceptUnderstanding
-from .quest_helpers import (
-    _get_all_quests_for_pattern,
-    _get_pattern_concepts,
-    _get_pattern_from_curriculum,
-    _normalize_pattern_id,
-    _resolve_canonical_quest_id,
-    _resolve_session,
-)
+from .quest_helpers import _resolve_session
 from .registry import ToolResult, tool
 
 
 @tool(
     name="list_patterns",
     description="List all patterns with progress. Use sort_by='progress' to find weak patterns.",
-    category="consolidated",
 )
 async def list_patterns(
     db: Database,
@@ -56,7 +55,7 @@ async def list_patterns(
 
         practised = last_practised.get(pattern_id)
         standing = standings.get(pattern_id)
-        all_quests = _get_all_quests_for_pattern(pattern_id, mode)
+        all_quests = get_all_quests_for_pattern(pattern_id, mode)
 
         result.append(
             {
@@ -93,7 +92,6 @@ async def list_patterns(
 @tool(
     name="get_pattern_details",
     description="Get detailed pattern view including syllabus, quests, concept understanding, and teaching history.",
-    category="consolidated",
 )
 async def get_pattern_details(
     db: Database,
@@ -108,9 +106,9 @@ async def get_pattern_details(
     :param mode: Curriculum track - 'fast_track' (breadth) or 'neetcode_150' (depth)
     :return: Pattern details with syllabus, quests, understanding state, teaching history
     """
-    pattern_id = _normalize_pattern_id(pattern_id)
+    pattern_id = normalize_pattern_id(pattern_id)
 
-    pattern_meta = _get_pattern_from_curriculum(pattern_id, mode)
+    pattern_meta = get_pattern_from_curriculum(pattern_id, mode)
     if not pattern_meta:
         return ToolResult(
             success=False,
@@ -124,7 +122,7 @@ async def get_pattern_details(
     concepts_map = {c.concept: c.understood for c in concepts_understanding}
 
     # Get all quests for this pattern
-    all_quests = _get_all_quests_for_pattern(pattern_id, mode)
+    all_quests = get_all_quests_for_pattern(pattern_id, mode)
 
     # Get quest completion status
     completed_quests = await db.get_completed_quests(user_id, pattern_id)
@@ -190,7 +188,6 @@ async def get_pattern_details(
 @tool(
     name="diagnose_understanding",
     description="Assess user's understanding of a pattern. Returns concepts with gaps and diagnosis prompts.",
-    category="consolidated",
 )
 async def diagnose_understanding(
     db: Database,
@@ -203,9 +200,9 @@ async def diagnose_understanding(
     :param pattern_id: The pattern to diagnose
     :return: Concepts, gaps, and diagnosis prompts
     """
-    pattern_id = _normalize_pattern_id(pattern_id)
+    pattern_id = normalize_pattern_id(pattern_id)
 
-    concepts = _get_pattern_concepts(pattern_id)
+    concepts = get_pattern_concepts(pattern_id)
     if not concepts:
         return ToolResult(
             success=False,
@@ -248,7 +245,6 @@ async def diagnose_understanding(
 @tool(
     name="record_learning",
     description="Record any learning event: mistakes or concepts understood/taught. Single unified tool for all learning tracking.",
-    category="consolidated",
 )
 async def record_learning(
     db: Database,
@@ -281,7 +277,7 @@ async def record_learning(
         type=type, pattern_id=pattern_id, concept=concept, mistake_type=mistake_type
     )
 
-    pattern_id = _normalize_pattern_id(pattern_id)
+    pattern_id = normalize_pattern_id(pattern_id)
 
     if type == "mistake":
         # Record a mistake
@@ -293,7 +289,7 @@ async def record_learning(
             session = await _resolve_session(db, user_id, session_id)
             quest_id = session.current_quest if session else "unknown"
         elif quest_id != "unknown":
-            quest_id = _resolve_canonical_quest_id(quest_id)
+            quest_id = resolve_canonical_quest_id(quest_id)
 
         mistake_id = await db.add_mistake(
             user_id=user_id,
@@ -421,7 +417,6 @@ async def record_learning(
 @tool(
     name="get_teaching_context",
     description="Get read-only context for teaching including history, recent mistakes, and focus areas.",
-    category="consolidated",
 )
 async def get_teaching_context(
     db: Database,
@@ -434,7 +429,7 @@ async def get_teaching_context(
     :param pattern_id: The pattern to get context for
     :return: Teaching history, mistakes, gaps, and recommendations
     """
-    pattern_id = _normalize_pattern_id(pattern_id)
+    pattern_id = normalize_pattern_id(pattern_id)
 
     # Get teaching history
     teaching_history = await db.get_teaching_history(user_id, pattern_id)
@@ -464,7 +459,7 @@ async def get_teaching_context(
     recurring = await db.get_recurring_mistake_types(user_id)
 
     # Get concept gaps
-    all_concepts = _get_pattern_concepts(pattern_id)
+    all_concepts = get_pattern_concepts(pattern_id)
     existing = await db.get_pattern_concepts(user_id, pattern_id)
     understood_concepts = {c.concept for c in existing if c.understood}
     gaps = [c for c in all_concepts if c not in understood_concepts]

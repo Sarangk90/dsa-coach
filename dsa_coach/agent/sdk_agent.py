@@ -1,7 +1,6 @@
 """Core AI coaching agent for DSA Coach.
 
-Handles tool orchestration loop, extended thinking with signature replay,
-workflow state management, and optional MCP Obsidian integration.
+Runs the tool loop, replays signed thinking and keeps the workflow state.
 """
 
 from __future__ import annotations
@@ -25,8 +24,9 @@ from ..ai.client import (
 )
 from ..ai.formatting import ToolResult as LLMToolResult
 from ..ai.formatting import format_tool_result_for_anthropic
-from ..ai.prompts import build_student_context, get_agent_system_blocks
+from ..ai.prompts import get_agent_system_blocks
 from ..ai.skill_router import select_skills
+from ..ai.student_context import build_student_context
 from ..ai.tracing import traced_turn
 from ..services.practice import current as practice_item
 from ..services.practice import practice_activity
@@ -48,8 +48,7 @@ class AgentStreamEvent:
 class SDKCoachAgent:
     """AI-powered DSA coaching agent.
 
-    Orchestrates consolidated workflow tools, workflow state transitions,
-    extended thinking replay, and optional MCP tools.
+    Runs the workflow tools, the workflow state and the replay of thinking.
     """
 
     def __init__(
@@ -71,20 +70,26 @@ class SDKCoachAgent:
         self._dashboard_state: dict | None = None
         self._student_context: str | None = None
         self._has_friction: bool = False
+        self._fading: str | None = None
         self._latest_user_message: str = ""
         self._turn_started_at: datetime = datetime.now()
         self._token_usage: TokenUsage | None = None
+
+    @property
+    def _active(self) -> Session | None:
+        """The loaded session."""
+        return self.session.session
 
     async def initialize(self, *, session_id: str | None = None) -> None:
         """Initialize the agent, starting a fresh session or resuming ``session_id``."""
         if session_id:
             resumed = await self.session.resume_by_id(session_id)
             if resumed is None:
-                await self.session.start_or_resume()
+                await self.session.start()
         else:
-            await self.session.start_or_resume()
+            await self.session.start()
 
-        await self._refresh_student_context()
+        await self.refresh_student_context()
 
         # Initialize token usage tracking
         context_limit = 200_000 if active_provider() == "anthropic" else 128_000
@@ -102,7 +107,7 @@ class SDKCoachAgent:
             context_limit = 200_000 if active_provider() == "anthropic" else 128_000
             self._token_usage = TokenUsage(context_limit=context_limit)
         self.sync_workflow_from_session()
-        await self._refresh_student_context()
+        await self.refresh_student_context()
         return resumed
 
     async def set_mode(
@@ -125,7 +130,7 @@ class SDKCoachAgent:
         if time_budget_mins is not None:
             self.workflow.state.metadata["time_budget_mins"] = time_budget_mins
 
-        active = getattr(self.session, "session", None)
+        active = self._active
         if active is not None:
             session_type_map = {
                 SessionMode.GREETING: "general",
@@ -134,19 +139,18 @@ class SDKCoachAgent:
                 SessionMode.REVIEWING: "review",
                 SessionMode.SIMULATING: "mock",
             }
-            if hasattr(self.db, "update_session_focus"):
-                refreshed = await self.db.update_session_focus(
-                    active.id,
-                    current_pattern=(
-                        pattern_id if pattern_id is not None else active.current_pattern
-                    ),
-                    current_quest=(
-                        quest_id if quest_id is not None else active.current_quest
-                    ),
-                    session_type=session_type_map.get(mode, active.session_type),
-                )
-                if refreshed is not None:
-                    self.session._current_session = refreshed  # noqa: SLF001
+            refreshed = await self.db.update_session_focus(
+                active.id,
+                current_pattern=(
+                    pattern_id if pattern_id is not None else active.current_pattern
+                ),
+                current_quest=(
+                    quest_id if quest_id is not None else active.current_quest
+                ),
+                session_type=session_type_map.get(mode, active.session_type),
+            )
+            if refreshed is not None:
+                self.session._current_session = refreshed  # noqa: SLF001
 
             patch = dict(self.workflow.state.to_dict())
             if blind_mode is not None:
@@ -155,29 +159,21 @@ class SDKCoachAgent:
                 patch["time_budget_mins"] = time_budget_mins
             await self._persist_workflow_state(extra_patch=patch)
 
-        await self._refresh_student_context()
+        await self.refresh_student_context()
         return self.workflow.state
 
     def sync_workflow_from_session(self) -> None:
         """Restore workflow state from the currently active session's metadata."""
-        active = getattr(self.session, "session", None)
+        active = self._active
         if active and active.metadata:
             with contextlib.suppress(Exception):
                 self.workflow.state = WorkflowState.from_dict(active.metadata)
         else:
             self.workflow.state = WorkflowState()
 
-    async def close(self) -> None:
-        """Clean up external agent resources."""
-        return
-
-    async def refresh_student_context(self) -> None:
-        """Refresh the comprehensive student context for system prompt."""
-        await self._refresh_student_context()
-
     def _is_blind_mode(self) -> bool:
         """Return True when the active session or workflow state has Blind Mode enabled."""
-        active = getattr(self.session, "session", None)
+        active = self._active
         return bool(
             (active and (active.metadata or {}).get("blind_mode"))
             or self.workflow.state.metadata.get("blind_mode")
@@ -192,10 +188,10 @@ class SDKCoachAgent:
 
     def _active_session_id(self) -> str | None:
         """Return the active session ID if a session is loaded."""
-        active = getattr(self.session, "session", None)
+        active = self._active
         return active.id if active else None
 
-    async def _refresh_student_context(self) -> None:
+    async def refresh_student_context(self) -> None:
         """Refresh the comprehensive student context and friction signals for skill routing."""
         try:
             self._student_context = await build_student_context(
@@ -227,7 +223,7 @@ class SDKCoachAgent:
 
     async def _refresh_dashboard(self) -> None:
         """Refresh the dashboard state for context."""
-        from ..tools.consolidated import get_dashboard
+        from ..tools.session_quest import get_dashboard
 
         result = await get_dashboard(
             self.db, self.user_id, session_id=self._active_session_id()
@@ -240,42 +236,35 @@ class SDKCoachAgent:
     ) -> None:
         """Merge current workflow state into the active session's metadata.
 
-        Uses targeted ``update_session_metadata`` when available so stale in-memory
-        ``current_quest`` / ``current_pattern`` fields never overwrite tool updates
-        like ``start_quest``.
+        Writes only the metadata, so stale in-memory ``current_quest`` /
+        ``current_pattern`` fields never overwrite tool updates like ``start_quest``.
         """
         try:
-            target = getattr(self.session, "session", None)
+            target = self._active
             if target is None:
                 target = await self.db.get_latest_session(self.user_id)
             if target:
                 patch = dict(self.workflow.state.to_dict())
                 if extra_patch:
                     patch.update(extra_patch)
-                if hasattr(self.db, "update_session_metadata"):
-                    updated = await self.db.update_session_metadata(target.id, patch)
-                    if updated is not None:
-                        target.metadata = updated.metadata
-                        target.current_pattern = updated.current_pattern
-                        target.current_quest = updated.current_quest
-                        target.session_type = updated.session_type
-                else:
-                    merged = dict(target.metadata or {})
-                    merged.update(patch)
-                    target.metadata = merged
-                    await self.db.update_session(target)
+                updated = await self.db.update_session_metadata(target.id, patch)
+                if updated is not None:
+                    target.metadata = updated.metadata
+                    target.current_pattern = updated.current_pattern
+                    target.current_quest = updated.current_quest
+                    target.session_type = updated.session_type
         except Exception:
             pass  # Don't fail on state persistence
 
     def _time_budget_mins(self) -> int | None:
-        active = getattr(self.session, "session", None)
+        active = self._active
         raw = (
             (active.metadata or {}).get("time_budget_mins") if active else None
         ) or self.workflow.state.metadata.get("time_budget_mins")
         return int(raw) if isinstance(raw, int) else None
 
     def _relearning(self) -> bool:
-        s = getattr(self.session, "session", None)
+        s = self._active
         return bool(
             s
             and not s.metadata.get("mock_started_at")
@@ -297,7 +286,7 @@ class SDKCoachAgent:
 
     def get_system_prompt(self) -> list[dict]:
         """Get the system prompt as cache_control-tagged blocks with active skills & context."""
-        s = getattr(self.session, "session", None)
+        s = self._active
         meta = s.metadata if s else {}
         if meta.get("mock_started_at"):
             from ..curriculum import get_problem_name
@@ -337,7 +326,7 @@ class SDKCoachAgent:
                 }
             )
         if (
-            getattr(self, "_fading", None)
+            self._fading
             and not meta.get("review_queue")
             and self.workflow.state.message_count <= 1
         ):
@@ -394,15 +383,13 @@ class SDKCoachAgent:
 
     def get_tools_for_llm(self) -> list[dict]:
         """Get mode-aligned tool definitions for the active workflow state."""
-        if getattr(self.session, "session", None) and self.session.session.metadata.get(
-            "mock_started_at"
-        ):
+        session = self._active
+        if session and session.metadata.get("mock_started_at"):
             return []
         allowed = self.workflow.get_available_tools()
         all_tools = self.tools.to_anthropic_tools()
         scoped = [t for t in all_tools if t["name"] in allowed]
         available = scoped or all_tools
-        session = getattr(self.session, "session", None)
         if session and (item := practice_item(session)):
             teaching = item.get("activity") == "relearning"
             available = [
@@ -423,8 +410,8 @@ class SDKCoachAgent:
 
     async def _set_turn_status(self, turn_id: str, status: str) -> None:
         """Persist turn status in session metadata for disconnect recovery."""
-        active = getattr(self.session, "session", None)
-        if active is None or not hasattr(self.db, "update_session_metadata"):
+        active = self._active
+        if active is None:
             return
         turn_statuses = dict((active.metadata or {}).get("turn_statuses") or {})
         turn_statuses[turn_id] = status
@@ -450,7 +437,7 @@ class SDKCoachAgent:
         from ..ai.client import stream_ai_response_with_tools
 
         resolved_turn_id = turn_id or str(uuid.uuid4())
-        current_session = getattr(self.session, "session", None)
+        current_session = self._active
         session_id = current_session.id if current_session else None
 
         yield AgentStreamEvent(
@@ -574,11 +561,11 @@ class SDKCoachAgent:
                         tool_results,
                         tool_errors,
                         raw_results,
-                    ) = await self._execute_tool_calls_with_hooks_detailed(
+                    ) = await self._execute_tool_calls(
                         response.tool_calls, turn_id=resolved_turn_id
                     )
                     # Refresh student context immediately so subsequent tool iterations see mutations.
-                    await self._refresh_student_context()
+                    await self.refresh_student_context()
 
                     tool_calls_made.extend(
                         [
@@ -729,7 +716,7 @@ class SDKCoachAgent:
                     )
 
                 if tool_calls_made:
-                    await self._refresh_student_context()
+                    await self.refresh_student_context()
 
                 await self._set_turn_status(resolved_turn_id, "completed")
                 yield AgentStreamEvent(
@@ -775,7 +762,7 @@ class SDKCoachAgent:
                     data={"turn_id": resolved_turn_id, "message": str(e)},
                 )
 
-    async def _execute_tool_calls_with_hooks_detailed(
+    async def _execute_tool_calls(
         self, tool_calls: list, *, turn_id: str | None = None
     ) -> tuple[list, list[dict], list[ToolResult]]:
         """Execute tool calls with workflow hooks and return raw ToolResults too."""
@@ -784,12 +771,9 @@ class SDKCoachAgent:
         raw_results: list[ToolResult] = []
 
         for tc in tool_calls:
-            if isinstance(self.session, SessionManager):
-                await self.session.add_tool_call(
-                    tc.name, tc.arguments, tool_use_id=tc.id, turn_id=turn_id
-                )
-            else:
-                await self.session.add_tool_call(tc.name, tc.arguments)
+            await self.session.add_tool_call(
+                tc.name, tc.arguments, tool_use_id=tc.id, turn_id=turn_id
+            )
 
             kwargs = {
                 **tc.arguments,
@@ -803,7 +787,7 @@ class SDKCoachAgent:
             }
 
             try:
-                active = getattr(self.session, "session", None)
+                active = self._active
                 if active and active.metadata.get("mock_started_at"):
                     raise ValueError("Interview tools disabled")
                 item = practice_item(active) if active else None
@@ -871,18 +855,13 @@ class SDKCoachAgent:
                     )
                 )
 
-                if isinstance(self.session, SessionManager):
-                    await self.session.add_tool_result(
-                        tc.name,
-                        content,
-                        is_error=not result.success,
-                        tool_use_id=tc.id,
-                        turn_id=turn_id,
-                    )
-                else:
-                    await self.session.add_tool_result(
-                        tc.name, content, is_error=not result.success
-                    )
+                await self.session.add_tool_result(
+                    tc.name,
+                    content,
+                    is_error=not result.success,
+                    tool_use_id=tc.id,
+                    turn_id=turn_id,
+                )
 
                 # === WORKFLOW HOOK: Update state based on tool ===
                 await self._apply_workflow_hook(tc.name, result)
@@ -898,18 +877,13 @@ class SDKCoachAgent:
                         is_error=True,
                     )
                 )
-                if isinstance(self.session, SessionManager):
-                    await self.session.add_tool_result(
-                        tc.name,
-                        error_msg,
-                        is_error=True,
-                        tool_use_id=tc.id,
-                        turn_id=turn_id,
-                    )
-                else:
-                    await self.session.add_tool_result(
-                        tc.name, error_msg, is_error=True
-                    )
+                await self.session.add_tool_result(
+                    tc.name,
+                    error_msg,
+                    is_error=True,
+                    tool_use_id=tc.id,
+                    turn_id=turn_id,
+                )
 
         return results, errors_for_ui, raw_results
 
@@ -923,11 +897,9 @@ class SDKCoachAgent:
         if tool_name == "start_quest":
             qid = str(data.get("quest_id") or "")
             existing = (
-                await self.db.get_quest_completion(self.user_id, qid)
-                if qid and hasattr(self.db, "get_quest_completion")
-                else None
+                await self.db.get_quest_completion(self.user_id, qid) if qid else None
             )
-            active = getattr(self.session, "session", None)
+            active = self._active
             if active and active.metadata.get("review_queue"):
                 return
             self.workflow.start_quest(
@@ -969,13 +941,7 @@ class SDKCoachAgent:
         greeting_parts = []
 
         name = profile.get("name", "there")
-        blind_mode = bool(
-            (
-                getattr(self.session, "session", None)
-                and self.session.session.metadata.get("blind_mode")
-            )
-            or self.workflow.state.metadata.get("blind_mode")
-        )
+        blind_mode = self._is_blind_mode()
 
         greeting_parts.append(f"Hey {name}! Ready to level up?")
 
@@ -1109,13 +1075,7 @@ class SDKCoachAgent:
         ):
             opening_message = "Your interview is close. Try a timed mock or a targeted recall question."
 
-        blind_mode = bool(
-            (
-                getattr(self.session, "session", None)
-                and self.session.session.metadata.get("blind_mode")
-            )
-            or self.workflow.state.metadata.get("blind_mode")
-        )
+        blind_mode = self._is_blind_mode()
 
         suggested_actions: list[dict[str, Any]] = []
         if plan_titles:
@@ -1136,9 +1096,7 @@ class SDKCoachAgent:
         raw_current_quest = data.get("current_quest")
         current_quest_out: dict[str, Any] | None = None
         if raw_current_quest:
-            resolved_qid = raw_current_quest.get("quest_id") or raw_current_quest.get(
-                "id"
-            )
+            resolved_qid = raw_current_quest["id"]
             current_quest_out = (
                 {
                     "quest_id": resolved_qid,

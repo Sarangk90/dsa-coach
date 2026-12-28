@@ -1,11 +1,8 @@
-"""Tools module for DSA Coach agent.
+"""Tools of the coach. The import of a module registers its tools, in this order."""
 
-Only consolidated workflow-level tools are supported.
-"""
-
-# Import consolidated tools to register all supported tool definitions.
 from . import (
-    consolidated,
+    curriculum_overview,
+    evidence,
     pattern_learning,
     progress_review,
     session_quest,
@@ -17,9 +14,10 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "tool",
-    "consolidated",
-    "session_quest",
+    "curriculum_overview",
+    "evidence",
     "pattern_learning",
     "progress_review",
+    "session_quest",
     "visual_trace",
 ]
