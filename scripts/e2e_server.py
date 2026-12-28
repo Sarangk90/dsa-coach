@@ -39,7 +39,7 @@ _SCRIPTED_TOOLS: dict[str, list[tuple[str, dict]]] = {
 
 
 async def _mock_stream_ai_response_with_tools(
-    messages, system_prompt, tools, max_tokens=4096, enable_thinking=None, config=None
+    messages, system_prompt, tools, max_tokens=4096, config=None
 ):
     """Deterministic streaming responder supporting thinking, prose, and visual traces."""
     last_msg = messages[-1] if messages else {}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from typing import Any
@@ -144,10 +143,9 @@ async def extract_session_takeaways(
             f"{m.role.upper()}: {m.content[:600]}" for m in dialogue[-12:]
         )
         try:
-            raw = await asyncio.to_thread(
-                get_ai_response,
-                user_message=f"Pattern: {pattern_id}\n\nTranscript:\n{transcript}",
-                system_prompt=_DISTILL_SYSTEM_PROMPT,
+            raw = await get_ai_response(
+                f"Pattern: {pattern_id}\n\nTranscript:\n{transcript}",
+                _DISTILL_SYSTEM_PROMPT,
                 max_tokens=400,
             )
             extracted_items = _parse_llm_items(raw)

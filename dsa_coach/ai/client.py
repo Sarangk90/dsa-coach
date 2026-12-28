@@ -1,6 +1,7 @@
-"""LLM client abstraction for AI mentorship.
+"""LLM client for Anthropic and OpenAI.
 
-Supports both synchronous and async calls, with tool calling for agent mode.
+Every call streams. ``stream_ai_response_with_tools`` is the only way to a
+provider, and ``get_ai_response`` reads one whole answer from it.
 """
 
 from __future__ import annotations
@@ -8,19 +9,16 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .formatting import (
-    ToolResult,
     _convert_messages_to_openai,
     _convert_messages_to_openai_responses,
     _convert_tools_to_openai,
     _convert_tools_to_openai_responses,
     _flatten_system_blocks,
     _with_single_cache_breakpoint,
-    format_tool_result_for_anthropic,
-    format_tool_result_for_openai,
 )
 from .tracing import traced_generation
 
@@ -83,7 +81,7 @@ OPENAI_REASONING_SUMMARY = os.getenv("OPENAI_REASONING_SUMMARY", "auto")
 THINKING_BUDGET = int(os.getenv("THINKING_BUDGET", "10000"))
 THINKING_EFFORT = os.getenv("THINKING_EFFORT")  # "low"/"medium"/"high"/"xhigh"/"max"
 
-DEFAULT_MAX_TOKENS = 4096  # Raised from 4096. (20k is possible for high-context models like Claude 2/3 and GPT-4o)
+DEFAULT_MAX_TOKENS = 4096
 
 
 def _anthropic_headers() -> dict[str, str] | None:
@@ -93,11 +91,10 @@ def _anthropic_headers() -> dict[str, str] | None:
 
 @dataclass
 class LLMConfig:
-    """Per-call LLM configuration overriding module/env defaults."""
+    """Settings of one call. ``None`` means the default from the environment."""
 
     provider: str | None = None
     model: str | None = None
-    max_tokens: int = DEFAULT_MAX_TOKENS
     enable_thinking: bool | None = None
     thinking_budget: int | None = None
     thinking_effort: str | None = None
@@ -106,19 +103,6 @@ class LLMConfig:
     openai_reasoning_summary: str | None = None
     api_key: str | None = None
     base_url: str | None = None
-
-    @classmethod
-    def from_env(cls) -> LLMConfig:
-        """Build an LLMConfig snapshot from current module/env defaults."""
-        return cls(
-            provider=PREFERRED_PROVIDER,
-            max_tokens=DEFAULT_MAX_TOKENS,
-            thinking_budget=THINKING_BUDGET,
-            thinking_effort=THINKING_EFFORT,
-            openai_reasoning_effort=OPENAI_REASONING_EFFORT,
-            openai_api_mode=OPENAI_API_MODE,
-            openai_reasoning_summary=OPENAI_REASONING_SUMMARY or None,
-        )
 
 
 NO_PROVIDER = (
@@ -148,17 +132,42 @@ def active_provider(config: LLMConfig | None = None) -> str | None:
     return next((name for name, ok in ready.items() if ok), None)
 
 
+def _with_defaults(config: LLMConfig | None, provider: str) -> LLMConfig:
+    """Return the settings for a call to ``provider``, with every default filled in."""
+    cfg = config or LLMConfig()
+    is_openai = provider == "openai"
+
+    def pick(value: Any, default: Any) -> Any:
+        return default if value is None else value
+
+    budget = pick(cfg.thinking_budget, THINKING_BUDGET)
+    return LLMConfig(
+        provider=provider,
+        model=cfg.model or (OPENAI_MODEL if is_openai else ANTHROPIC_MODEL),
+        api_key=cfg.api_key or (OPENAI_API_KEY if is_openai else ANTHROPIC_API_KEY),
+        base_url=cfg.base_url or (OPENAI_BASE_URL if is_openai else None),
+        enable_thinking=pick(cfg.enable_thinking, budget > 0),
+        thinking_budget=budget,
+        thinking_effort=pick(cfg.thinking_effort, THINKING_EFFORT),
+        openai_reasoning_effort=pick(
+            cfg.openai_reasoning_effort, OPENAI_REASONING_EFFORT
+        ),
+        openai_api_mode=cfg.openai_api_mode or OPENAI_API_MODE,
+        openai_reasoning_summary=pick(
+            cfg.openai_reasoning_summary, OPENAI_REASONING_SUMMARY
+        ),
+    )
+
+
 def active_model() -> str | None:
     """Return the model that answers in the chat with the current settings."""
-    models = {"anthropic": ANTHROPIC_MODEL, "openai": OPENAI_MODEL}
-    return models.get(active_provider() or "")
+    provider = active_provider()
+    return _with_defaults(None, provider).model if provider else None
 
 
 def teaching_config(config: LLMConfig | None) -> LLMConfig:
     """Scope example verification to this request, preserving provider opt-outs."""
-    from dataclasses import replace
-
-    cfg = config or LLMConfig.from_env()
+    cfg = config or LLMConfig()
     if (active_provider(cfg) or cfg.provider) != "openai":
         # Anthropic already enables adaptive thinking for positive budgets.
         return cfg
@@ -197,7 +206,6 @@ class LLMResponse:
     content: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop_reason: str = "end_turn"
-    raw_response: Any = None
     # Token usage from API response
     input_tokens: int = 0
     output_tokens: int = 0
@@ -272,471 +280,85 @@ def check_ai_available() -> tuple[bool, str]:
     return True, f"{name} API available"
 
 
-def call_openai(messages: list[dict], max_tokens: int = 1000) -> str:
-    """Call OpenAI API.
-
-    Args:
-        messages: List of message dicts with role and content
-        max_tokens: Maximum tokens in response
-
-    Returns:
-        Response text
-
-    Raises:
-        RuntimeError: If OpenAI is not available
-    """
-    if not OPENAI_AVAILABLE or not OPENAI_API_KEY:
-        raise RuntimeError(
-            "OpenAI not available. Install openai and set OPENAI_API_KEY."
-        )
-
-    client = openai.OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
-
-    response = client.chat.completions.create(
-        model=OPENAI_MODEL,
-        messages=messages,
-        max_completion_tokens=max_tokens,
-    )
-
-    return response.choices[0].message.content
+def _is_on(setting: str | None) -> bool:
+    return bool(setting) and str(setting).lower() != "off"
 
 
-def call_anthropic(messages: list[dict], system: str, max_tokens: int = 1000) -> str:
-    """Call Anthropic API.
-
-    Args:
-        messages: List of message dicts (user/assistant only)
-        system: System prompt
-        max_tokens: Maximum tokens in response
-
-    Returns:
-        Response text
-
-    Raises:
-        RuntimeError: If Anthropic is not available
-    """
-    if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
-        raise RuntimeError(
-            "Anthropic not available. Install anthropic and set ANTHROPIC_API_KEY."
-        )
-
-    client = anthropic.Anthropic(
-        api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
-    )
-
-    response = client.messages.create(
-        model=ANTHROPIC_MODEL, max_tokens=max_tokens, system=system, messages=messages
-    )
-
-    return response.content[0].text
+def _parse_arguments(raw: str) -> dict[str, Any]:
+    """Read the arguments of a tool call. Broken JSON gives no arguments."""
+    try:
+        return json.loads(raw.strip() or "{}")
+    except json.JSONDecodeError:
+        return {}
 
 
-def get_ai_response(
-    user_message: str,
-    system_prompt: str,
-    max_tokens: int = 1000,
-    conversation_history: list[dict] | None = None,
-) -> str:
-    """Get AI response from configured LLM provider.
-
-    Args:
-        user_message: User's message
-        system_prompt: System prompt for context
-        max_tokens: Maximum tokens in response
-        conversation_history: Optional previous messages for context
-
-    Returns:
-        AI response text
-
-    Raises:
-        RuntimeError: If no LLM provider is available
-    """
-    # Build messages list
-    if conversation_history:
-        messages = conversation_history + [{"role": "user", "content": user_message}]
-    else:
-        messages = [{"role": "user", "content": user_message}]
-
-    provider = active_provider()
-    if provider == "anthropic":
-        return call_anthropic(
-            messages=messages, system=system_prompt, max_tokens=max_tokens
-        )
-    if provider == "openai":
-        # OpenAI needs system message in messages list
-        openai_messages = [{"role": "system", "content": system_prompt}] + messages
-        return call_openai(messages=openai_messages, max_tokens=max_tokens)
-
-    raise RuntimeError(NO_PROVIDER)
-
-
-# ==================== Async API with Tool Calling ====================
-
-
-def _build_thinking_kwargs(use_thinking: bool) -> dict[str, Any]:
-    """Build the `thinking`/`output_config` kwargs for an Anthropic request.
-
-    Always uses adaptive thinking (Claude decides when/how much to think), which all
-    current models support. `output_config.effort` optionally guides thinking depth.
-    """
-    if not use_thinking:
-        return {"thinking": {"type": "disabled"}}
-    kwargs: dict[str, Any] = {"thinking": {"type": "adaptive"}}
-    if THINKING_EFFORT:
-        kwargs["output_config"] = {"effort": THINKING_EFFORT}
-    return kwargs
-
-
-async def call_anthropic_with_tools(
-    messages: list[dict],
-    system: str | list[dict[str, Any]],
-    tools: list[dict],
-    max_tokens: int = 4096,
-    enable_thinking: bool | None = None,
-) -> LLMResponse:
-    """
-    Call Anthropic API asynchronously with tool calling support and extended thinking.
-
-    Args:
-        messages: List of message dicts (user/assistant only)
-        system: System prompt, either a plain string or a list of content
-                blocks (e.g. from get_agent_system_blocks()). Blocks are
-                passed straight through so any cache_control breakpoints
-                reach the API unchanged.
-        tools: List of tool definitions in Anthropic format
-        max_tokens: Maximum tokens in response
-        enable_thinking: Override for extended thinking. None uses THINKING_BUDGET,
-                         False disables thinking (for continuation calls).
-
-    Returns:
-        LLMResponse with content, tool calls, and optional thinking
-    """
-    if not ANTHROPIC_AVAILABLE or not ANTHROPIC_API_KEY:
-        raise RuntimeError(
-            "Anthropic not available. Install anthropic and set ANTHROPIC_API_KEY."
-        )
-
-    # Determine if thinking should be enabled for this call
-    use_thinking = THINKING_BUDGET > 0 if enable_thinking is None else enable_thinking
-
-    # max_tokens is a hard cap on thinking + response combined; give thinking room to
-    # work using THINKING_BUDGET as a sizing heuristic, plus a buffer for the response.
-    effective_max_tokens = max_tokens
-    if use_thinking and THINKING_BUDGET > 0:
-        effective_max_tokens = max(max_tokens, THINKING_BUDGET + DEFAULT_MAX_TOKENS)
-
-    # Cache the growing conversation history too: the tool-orchestration loop
-    # resends the same messages prefix on every iteration, so this is at
-    # least as valuable as caching the system prompt.
-    cached_messages = _with_single_cache_breakpoint(messages)
-
-    kwargs: dict[str, Any] = {
-        "model": ANTHROPIC_MODEL,
-        "max_tokens": effective_max_tokens,
-        "system": system,
-        "messages": cached_messages,
-    }
-
-    if tools:
-        kwargs["tools"] = tools
-
-    kwargs.update(_build_thinking_kwargs(use_thinking))
-
-    with traced_generation(
-        name="anthropic-chat",
-        provider="anthropic",
-        model=ANTHROPIC_MODEL,
-        input_data={"system": system, "messages": cached_messages},
-        metadata={
-            "thinking_enabled": use_thinking,
-            "thinking_effort": THINKING_EFFORT,
-            "tool_count": len(tools) if tools else 0,
+def _complete(generation: Any, response: LLMResponse) -> StreamChunk:
+    """Send the whole answer to the trace, and return the last chunk of a stream."""
+    generation.update(
+        output={
+            "content": response.content,
+            "thinking": response.thinking,
+            "tool_calls": [
+                {"name": tc.name, "arguments": tc.arguments}
+                for tc in response.tool_calls
+            ],
         },
-    ) as generation:
-        async with anthropic.AsyncAnthropic(
-            api_key=ANTHROPIC_API_KEY, default_headers=_anthropic_headers()
-        ) as client:
-            response = await client.messages.create(**kwargs)
-
-        usage = response.usage
-        input_tokens = usage.input_tokens if usage else 0
-        output_tokens = usage.output_tokens if usage else 0
-        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0 if usage else 0
-        cache_creation = (
-            getattr(usage, "cache_creation_input_tokens", 0) or 0 if usage else 0
-        )
-
-        content = ""
-        thinking_content = ""
-        thinking_signature = ""
-        tool_calls = []
-
-        for block in response.content:
-            if block.type == "thinking":
-                thinking_content += getattr(block, "thinking", "")
-                thinking_signature = getattr(block, "signature", "")
-            elif block.type == "text":
-                content += block.text
-            elif block.type == "tool_use":
-                tool_calls.append(
-                    ToolCall(
-                        id=block.id,
-                        name=block.name,
-                        arguments=block.input,
-                    )
-                )
-
-        generation.update(
-            output={
-                "content": content,
-                "thinking": thinking_content,
-                "tool_calls": [
-                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
-                ],
-            },
-            usage_details={
-                "input": input_tokens,
-                "output": output_tokens,
-                "cache_read_input_tokens": cache_read,
-                "cache_creation_input_tokens": cache_creation,
-            },
-            metadata={"stop_reason": response.stop_reason},
-        )
-
-    return LLMResponse(
-        content=content,
-        tool_calls=tool_calls,
-        stop_reason=response.stop_reason,
-        raw_response=response,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cache_read_tokens=cache_read,
-        cache_creation_tokens=cache_creation,
-        thinking=thinking_content,
-        thinking_signature=thinking_signature,
+        usage_details={
+            "input": response.input_tokens,
+            "output": response.output_tokens,
+            "cache_read_input_tokens": response.cache_read_tokens,
+            "cache_creation_input_tokens": response.cache_creation_tokens,
+        },
+        metadata={"stop_reason": response.stop_reason},
     )
+    return StreamChunk(type="response_complete", response=response)
 
 
-async def call_openai_with_tools(
-    messages: list[dict],
-    tools: list[dict],
-    max_tokens: int = 4096,
-    reasoning_effort: str | None = None,
-) -> LLMResponse:
-    """
-    Call OpenAI API asynchronously with tool calling support.
-
-    Args:
-        messages: List of message dicts (including system)
-        tools: List of tool definitions in OpenAI format
-        max_tokens: Maximum tokens in response
-
-    Returns:
-        LLMResponse with content and/or tool calls
-    """
-    if not OPENAI_AVAILABLE or not OPENAI_API_KEY:
-        raise RuntimeError(
-            "OpenAI not available. Install openai and set OPENAI_API_KEY."
-        )
-
-    kwargs: dict[str, Any] = {
-        "model": OPENAI_MODEL,
-        "messages": messages,
-        "max_completion_tokens": max_tokens,
-    }
-
-    if tools:
-        kwargs["tools"] = tools
-        # Latest reasoning models 400 on tool calls unless effort is explicit.
-        effort = (
-            reasoning_effort
-            if reasoning_effort is not None
-            else OPENAI_REASONING_EFFORT
-        )
-        if effort and effort.lower() != "off":
-            kwargs["reasoning_effort"] = effort
-
-    with traced_generation(
-        name="openai-chat",
-        provider="openai",
-        model=OPENAI_MODEL,
-        input_data=messages,
-        metadata={"tool_count": len(tools) if tools else 0},
-    ) as generation:
-        async with openai.AsyncOpenAI(
-            api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
-        ) as client:
-            response = await client.chat.completions.create(**kwargs)
-
-        usage = response.usage
-        input_tokens = usage.prompt_tokens if usage else 0
-        output_tokens = usage.completion_tokens if usage else 0
-        cache_read = 0
-        cache_creation = 0
-
-        message = response.choices[0].message
-        content = message.content or ""
-        tool_calls = []
-
-        if message.tool_calls:
-            for tc in message.tool_calls:
-                tool_calls.append(
-                    ToolCall(
-                        id=tc.id,
-                        name=tc.function.name,
-                        arguments=json.loads(tc.function.arguments),
-                    )
-                )
-
-        generation.update(
-            output={
-                "content": content,
-                "tool_calls": [
-                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
-                ],
-            },
-            usage_details={"input": input_tokens, "output": output_tokens},
-            metadata={"finish_reason": response.choices[0].finish_reason},
-        )
-
-    return LLMResponse(
-        content=content,
-        tool_calls=tool_calls,
-        stop_reason=response.choices[0].finish_reason,
-        raw_response=response,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cache_read_tokens=cache_read,
-        cache_creation_tokens=cache_creation,
-    )
-
-
-async def get_ai_response_with_tools(
-    messages: list[dict],
-    system_prompt: str | list[dict[str, Any]],
-    tools: list[dict],
-    max_tokens: int = 4096,
-    enable_thinking: bool | None = None,
-    reasoning_effort: str | None = None,
-) -> LLMResponse:
-    """
-    Get AI response with tool calling support.
-
-    Args:
-        messages: Conversation messages
-        system_prompt: System prompt for context, either a plain string or a
-                       list of cache_control-tagged blocks (from
-                       get_agent_system_blocks()). Blocks pass through
-                       unchanged to Anthropic; they're flattened to a string
-                       for OpenAI, which has no prompt-caching equivalent.
-        tools: List of tool definitions (will be converted to provider format)
-        max_tokens: Maximum tokens in response
-        enable_thinking: Override for extended thinking (Anthropic only).
-                         None uses default, False disables for continuations.
-
-    Returns:
-        LLMResponse with content and/or tool calls
-    """
-    provider = active_provider()
-    if provider == "anthropic":
-        return await call_anthropic_with_tools(
-            messages=messages,
-            system=system_prompt,
-            tools=tools,
-            max_tokens=max_tokens,
-            enable_thinking=enable_thinking,
-        )
-    if provider == "openai":
-        converted_messages = _convert_messages_to_openai(messages)
-        openai_messages = [
-            {"role": "system", "content": _flatten_system_blocks(system_prompt)}
-        ] + converted_messages
-        openai_tools = _convert_tools_to_openai(tools)
-        return await call_openai_with_tools(
-            messages=openai_messages,
-            tools=openai_tools,
-            max_tokens=max_tokens,
-            reasoning_effort=reasoning_effort,
-        )
-
-    raise RuntimeError(NO_PROVIDER)
-
-
-async def stream_anthropic_with_tools(
+async def _stream_anthropic(
     messages: list[dict],
     system: str | list[dict[str, Any]],
     tools: list[dict],
-    max_tokens: int = 4096,
-    enable_thinking: bool | None = None,
-    config: LLMConfig | None = None,
+    max_tokens: int,
+    config: LLMConfig,
 ) -> AsyncIterator[StreamChunk]:
-    """Stream an Anthropic tool-calling response with adaptive thinking.
+    """Stream an answer of Anthropic, with adaptive thinking.
 
-    Yields ``thinking_delta`` and ``text_delta`` chunks as they arrive,
-    followed by a single ``response_complete`` chunk whose ``LLMResponse``
-    preserves exact content blocks, thinking signature, tool calls, and usage.
+    The last chunk keeps the signature of the thinking, for the next request.
     """
-    api_key = (
-        config.api_key if config and config.api_key else None
-    ) or ANTHROPIC_API_KEY
-    if not ANTHROPIC_AVAILABLE or not api_key:
-        raise RuntimeError(
-            "Anthropic not available. Install anthropic and set ANTHROPIC_API_KEY."
-        )
+    # The limit covers the thinking and the answer together.
+    budget = config.thinking_budget or 0
+    if config.enable_thinking and budget > 0:
+        max_tokens = max(max_tokens, budget + DEFAULT_MAX_TOKENS)
 
-    model = (config.model if config and config.model else None) or ANTHROPIC_MODEL
-    thinking_budget = (
-        config.thinking_budget
-        if config and config.thinking_budget is not None
-        else THINKING_BUDGET
-    )
-    thinking_effort = (
-        config.thinking_effort
-        if config and config.thinking_effort is not None
-        else THINKING_EFFORT
-    )
-    eff_enable = (
-        config.enable_thinking
-        if enable_thinking is None and config is not None
-        else enable_thinking
-    )
-    use_thinking = thinking_budget > 0 if eff_enable is None else eff_enable
-
-    effective_max_tokens = max_tokens
-    if use_thinking and thinking_budget > 0:
-        effective_max_tokens = max(max_tokens, thinking_budget + DEFAULT_MAX_TOKENS)
-
+    # The tool loop sends the same messages again each time, so cache them too.
     cached_messages = _with_single_cache_breakpoint(messages)
     kwargs: dict[str, Any] = {
-        "model": model,
-        "max_tokens": effective_max_tokens,
+        "model": config.model,
+        "max_tokens": max_tokens,
         "system": system,
         "messages": cached_messages,
     }
     if tools:
         kwargs["tools"] = tools
 
-    if not use_thinking:
-        kwargs["thinking"] = {"type": "disabled"}
-    else:
-        kwargs["thinking"] = {"type": "adaptive"}
-        if thinking_effort:
-            kwargs["output_config"] = {"effort": thinking_effort}
+    kwargs["thinking"] = {"type": "adaptive" if config.enable_thinking else "disabled"}
+    if config.enable_thinking and config.thinking_effort:
+        kwargs["output_config"] = {"effort": config.thinking_effort}
 
     with traced_generation(
         name="anthropic-chat-stream",
         provider="anthropic",
-        model=model,
+        model=str(config.model),
         input_data={"system": system, "messages": cached_messages},
         metadata={
-            "thinking_enabled": use_thinking,
-            "thinking_effort": thinking_effort,
+            "thinking_enabled": config.enable_thinking,
+            "thinking_effort": config.thinking_effort,
             "tool_count": len(tools) if tools else 0,
         },
     ) as generation:
         async with (
             anthropic.AsyncAnthropic(
-                api_key=api_key, default_headers=_anthropic_headers()
+                api_key=config.api_key, default_headers=_anthropic_headers()
             ) as client,
             client.messages.stream(**kwargs) as stream,
         ):
@@ -788,30 +410,12 @@ async def stream_anthropic_with_tools(
                 )
 
         stop_reason = getattr(final_message, "stop_reason", "end_turn") or "end_turn"
-        generation.update(
-            output={
-                "content": content,
-                "thinking": thinking_content,
-                "tool_calls": [
-                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
-                ],
-            },
-            usage_details={
-                "input": input_tokens,
-                "output": output_tokens,
-                "cache_read_input_tokens": cache_read,
-                "cache_creation_input_tokens": cache_creation,
-            },
-            metadata={"stop_reason": stop_reason},
-        )
-
-        yield StreamChunk(
-            type="response_complete",
-            response=LLMResponse(
+        yield _complete(
+            generation,
+            LLMResponse(
                 content=content,
                 tool_calls=tool_calls,
                 stop_reason=stop_reason,
-                raw_response=final_message,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 cache_read_tokens=cache_read,
@@ -822,46 +426,36 @@ async def stream_anthropic_with_tools(
         )
 
 
-async def stream_openai_with_tools(
+async def _stream_openai_chat(
     messages: list[dict],
+    system: str | list[dict[str, Any]],
     tools: list[dict],
-    max_tokens: int = 4096,
-    config: LLMConfig | None = None,
+    max_tokens: int,
+    config: LLMConfig,
 ) -> AsyncIterator[StreamChunk]:
-    """Stream an OpenAI tool-calling response, reassembling fragmented tool calls by index."""
-    api_key = (config.api_key if config and config.api_key else None) or OPENAI_API_KEY
-    base_url = (
-        config.base_url if config and config.base_url else None
-    ) or OPENAI_BASE_URL
-    if not OPENAI_AVAILABLE or not api_key:
-        raise RuntimeError(
-            "OpenAI not available. Install openai and set OPENAI_API_KEY."
-        )
-
-    model = (config.model if config and config.model else None) or OPENAI_MODEL
-    reasoning_effort = (
-        config.openai_reasoning_effort
-        if config and config.openai_reasoning_effort is not None
-        else OPENAI_REASONING_EFFORT
-    )
-
+    """Stream an answer of the Chat Completions API, for OpenAI-compatible services."""
+    openai_messages = [
+        {"role": "system", "content": _flatten_system_blocks(system)},
+        *_convert_messages_to_openai(messages),
+    ]
     kwargs: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
+        "model": config.model,
+        "messages": openai_messages,
         "max_completion_tokens": max_tokens,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
     if tools:
-        kwargs["tools"] = tools
-        if reasoning_effort and reasoning_effort.lower() != "off":
-            kwargs["reasoning_effort"] = reasoning_effort
+        kwargs["tools"] = _convert_tools_to_openai(tools)
+        # Reasoning models refuse tools in this API without an explicit effort.
+        if _is_on(config.openai_reasoning_effort):
+            kwargs["reasoning_effort"] = config.openai_reasoning_effort
 
     with traced_generation(
         name="openai-chat-stream",
         provider="openai",
-        model=model,
-        input_data=messages,
+        model=str(config.model),
+        input_data=openai_messages,
         metadata={"tool_count": len(tools) if tools else 0},
     ) as generation:
         content_parts: list[str] = []
@@ -870,7 +464,9 @@ async def stream_openai_with_tools(
         input_tokens = 0
         output_tokens = 0
 
-        async with openai.AsyncOpenAI(api_key=api_key, base_url=base_url) as client:
+        async with openai.AsyncOpenAI(
+            api_key=config.api_key, base_url=config.base_url
+        ) as client:
             stream = await client.chat.completions.create(**kwargs)
             async for chunk in stream:
                 usage = getattr(chunk, "usage", None)
@@ -912,33 +508,17 @@ async def stream_openai_with_tools(
         tool_calls: list[ToolCall] = []
         for idx in sorted(assembled_calls):
             entry = assembled_calls[idx]
-            raw_args = entry["arguments"].strip() or "{}"
-            try:
-                parsed_args = json.loads(raw_args)
-            except json.JSONDecodeError:
-                parsed_args = {}
             tool_calls.append(
                 ToolCall(
                     id=entry["id"] or f"call_{idx}",
                     name=entry["name"],
-                    arguments=parsed_args,
+                    arguments=_parse_arguments(entry["arguments"]),
                 )
             )
 
-        generation.update(
-            output={
-                "content": content,
-                "tool_calls": [
-                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
-                ],
-            },
-            usage_details={"input": input_tokens, "output": output_tokens},
-            metadata={"finish_reason": finish_reason},
-        )
-
-        yield StreamChunk(
-            type="response_complete",
-            response=LLMResponse(
+        yield _complete(
+            generation,
+            LLMResponse(
                 content=content,
                 tool_calls=tool_calls,
                 stop_reason=finish_reason,
@@ -948,54 +528,33 @@ async def stream_openai_with_tools(
         )
 
 
-def _should_use_openai_responses(base_url: str, api_mode: str | None) -> bool:
+def _should_use_openai_responses(config: LLMConfig) -> bool:
     """Decide whether to call OpenAI /v1/responses vs /v1/chat/completions."""
-    mode = (api_mode or OPENAI_API_MODE or "auto").strip().lower()
+    mode = (config.openai_api_mode or "auto").strip().lower()
     if mode == "responses":
         return True
     if mode in ("chat_completions", "chat", "completions"):
         return False
     # Auto mode: use Responses API on official OpenAI endpoints; fall back to
     # Chat Completions for third-party OpenAI-compatible proxies (Gemini, Ollama, etc.).
-    normalized = (base_url or "").strip().lower()
+    normalized = (config.base_url or "").strip().lower()
     return not normalized or "api.openai.com" in normalized
 
 
-async def stream_openai_responses_with_tools(
+async def _stream_openai_responses(
     messages: list[dict],
     system: str | list[dict[str, Any]],
     tools: list[dict],
-    max_tokens: int = 4096,
-    config: LLMConfig | None = None,
+    max_tokens: int,
+    config: LLMConfig,
 ) -> AsyncIterator[StreamChunk]:
-    """Stream an OpenAI Responses API turn with tool calling and reasoning summaries."""
-    api_key = (config.api_key if config and config.api_key else None) or OPENAI_API_KEY
-    base_url = (
-        config.base_url if config and config.base_url else None
-    ) or OPENAI_BASE_URL
-    if not OPENAI_AVAILABLE or not api_key:
-        raise RuntimeError(
-            "OpenAI not available. Install openai and set OPENAI_API_KEY."
-        )
-
-    model = (config.model if config and config.model else None) or OPENAI_MODEL
-    reasoning_effort = (
-        config.openai_reasoning_effort
-        if config and config.openai_reasoning_effort is not None
-        else OPENAI_REASONING_EFFORT
-    )
-    reasoning_summary = (
-        config.openai_reasoning_summary
-        if config and config.openai_reasoning_summary is not None
-        else OPENAI_REASONING_SUMMARY
-    )
-
+    """Stream an answer of the OpenAI Responses API, with reasoning summaries."""
     instructions = _flatten_system_blocks(system)
     input_items = _convert_messages_to_openai_responses(messages)
     responses_tools = _convert_tools_to_openai_responses(tools) if tools else []
 
     kwargs: dict[str, Any] = {
-        "model": model,
+        "model": config.model,
         "instructions": instructions,
         "input": input_items,
         "max_output_tokens": max_tokens,
@@ -1005,24 +564,21 @@ async def stream_openai_responses_with_tools(
     if responses_tools:
         kwargs["tools"] = responses_tools
 
-    if reasoning_effort and reasoning_effort.lower() != "off":
-        reasoning_cfg: dict[str, Any] = {"effort": reasoning_effort}
-        if (
-            reasoning_effort.lower() != "none"
-            and reasoning_summary
-            and reasoning_summary.lower() != "off"
-        ):
-            reasoning_cfg["summary"] = reasoning_summary
-        kwargs["reasoning"] = reasoning_cfg
+    effort = config.openai_reasoning_effort
+    if effort and _is_on(effort):
+        reasoning: dict[str, Any] = {"effort": effort}
+        if effort.lower() != "none" and _is_on(config.openai_reasoning_summary):
+            reasoning["summary"] = config.openai_reasoning_summary
+        kwargs["reasoning"] = reasoning
 
     with traced_generation(
         name="openai-responses-stream",
         provider="openai",
-        model=model,
+        model=str(config.model),
         input_data={"instructions": instructions, "input": input_items},
         metadata={
             "api_mode": "responses",
-            "reasoning_effort": reasoning_effort,
+            "reasoning_effort": effort,
             "tool_count": len(responses_tools),
         },
     ) as generation:
@@ -1035,10 +591,11 @@ async def stream_openai_responses_with_tools(
         input_tokens = 0
         output_tokens = 0
         cache_read_tokens = 0
-        final_response_obj: Any = None
         cut_off = ""  # why the answer stopped before its end
 
-        async with openai.AsyncOpenAI(api_key=api_key, base_url=base_url) as client:
+        async with openai.AsyncOpenAI(
+            api_key=config.api_key, base_url=config.base_url
+        ) as client:
             stream = await client.responses.create(**kwargs)
             async for event in stream:
                 ev_type = getattr(event, "type", None)
@@ -1090,19 +647,14 @@ async def stream_openai_responses_with_tools(
                             or getattr(item, "id", "")
                             or f"call_{len(finalized_calls)}"
                         )
-                        raw_args = (
-                            getattr(item, "arguments", "") or ""
-                        ).strip() or "{}"
-                        try:
-                            parsed_args = json.loads(raw_args)
-                        except json.JSONDecodeError:
-                            parsed_args = {}
                         if call_id not in call_order:
                             call_order.append(call_id)
                         finalized_calls[call_id] = ToolCall(
                             id=call_id,
                             name=getattr(item, "name", "") or "",
-                            arguments=parsed_args,
+                            arguments=_parse_arguments(
+                                getattr(item, "arguments", "") or ""
+                            ),
                         )
 
                 elif ev_type in ("response.completed", "response.incomplete"):
@@ -1110,7 +662,6 @@ async def stream_openai_responses_with_tools(
                     if ev_type == "response.incomplete":
                         details = getattr(resp, "incomplete_details", None)
                         cut_off = getattr(details, "reason", None) or "incomplete"
-                    final_response_obj = resp
                     usage = getattr(resp, "usage", None)
                     if usage is not None:
                         total_in = getattr(usage, "input_tokens", 0) or 0
@@ -1136,15 +687,10 @@ async def stream_openai_responses_with_tools(
         for pending in pending_calls.values():
             cid = pending["call_id"]
             if cid and cid not in finalized_calls:
-                raw_args = pending["arguments"].strip() or "{}"
-                try:
-                    parsed_args = json.loads(raw_args)
-                except json.JSONDecodeError:
-                    parsed_args = {}
                 finalized_calls[cid] = ToolCall(
                     id=cid,
                     name=pending["name"],
-                    arguments=parsed_args,
+                    arguments=_parse_arguments(pending["arguments"]),
                 )
 
         tool_calls = [
@@ -1154,36 +700,16 @@ async def stream_openai_responses_with_tools(
             stop_reason = "tool_use"
         stop_reason = cut_off or stop_reason
 
-        content = "".join(content_parts)
-        thinking = "".join(thinking_parts)
-
-        generation.update(
-            output={
-                "content": content,
-                "thinking": thinking,
-                "tool_calls": [
-                    {"name": tc.name, "arguments": tc.arguments} for tc in tool_calls
-                ],
-            },
-            usage_details={
-                "input": input_tokens,
-                "output": output_tokens,
-                "cache_read_input_tokens": cache_read_tokens,
-            },
-            metadata={"stop_reason": stop_reason},
-        )
-
-        yield StreamChunk(
-            type="response_complete",
-            response=LLMResponse(
-                content=content,
+        yield _complete(
+            generation,
+            LLMResponse(
+                content="".join(content_parts),
                 tool_calls=tool_calls,
                 stop_reason=stop_reason,
-                raw_response=final_response_obj,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 cache_read_tokens=cache_read_tokens,
-                thinking=thinking,
+                thinking="".join(thinking_parts),
             ),
         )
 
@@ -1192,97 +718,49 @@ async def stream_ai_response_with_tools(
     messages: list[dict],
     system_prompt: str | list[dict[str, Any]],
     tools: list[dict],
-    max_tokens: int = 4096,
-    enable_thinking: bool | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     config: LLMConfig | None = None,
 ) -> AsyncIterator[StreamChunk]:
-    """Stream AI response with tool calling from the configured provider."""
+    """Stream an answer from the active provider.
+
+    Yields ``thinking_delta`` and ``text_delta`` chunks as they arrive, then one
+    ``response_complete`` chunk with the whole answer, tool calls and usage.
+    Messages, system blocks and tools have Anthropic's format for every provider.
+    """
     provider = active_provider(config)
+    if provider is None:
+        raise RuntimeError(NO_PROVIDER)
+    cfg = _with_defaults(config, provider)
     if provider == "anthropic":
-        async for chunk in stream_anthropic_with_tools(
-            messages=messages,
-            system=system_prompt,
-            tools=tools,
-            max_tokens=max_tokens,
-            enable_thinking=enable_thinking,
-            config=config,
-        ):
-            yield chunk
-        return
-
-    if provider == "openai":
-        base_url = (
-            config.base_url if config and config.base_url else None
-        ) or OPENAI_BASE_URL
-        api_mode = config.openai_api_mode if config else None
-        if _should_use_openai_responses(base_url, api_mode):
-            async for chunk in stream_openai_responses_with_tools(
-                messages=messages,
-                system=system_prompt,
-                tools=tools,
-                max_tokens=max_tokens,
-                config=config,
-            ):
-                yield chunk
-            return
-
-        converted_messages = _convert_messages_to_openai(messages)
-        openai_messages = [
-            {"role": "system", "content": _flatten_system_blocks(system_prompt)}
-        ] + converted_messages
-        openai_tools = _convert_tools_to_openai(tools)
-        async for chunk in stream_openai_with_tools(
-            messages=openai_messages,
-            tools=openai_tools,
-            max_tokens=max_tokens,
-            config=config,
-        ):
-            yield chunk
-        return
-
-    raise RuntimeError(NO_PROVIDER)
+        stream = _stream_anthropic
+    elif _should_use_openai_responses(cfg):
+        stream = _stream_openai_responses
+    else:
+        stream = _stream_openai_chat
+    async for chunk in stream(
+        messages=messages,
+        system=system_prompt,
+        tools=tools,
+        max_tokens=max_tokens,
+        config=cfg,
+    ):
+        yield chunk
 
 
-__all__ = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AVAILABLE",
-    "ANTHROPIC_MODEL",
-    "DEFAULT_MAX_TOKENS",
-    "LLMResponse",
-    "OPENAI_API_KEY",
-    "OPENAI_API_MODE",
-    "OPENAI_AVAILABLE",
-    "OPENAI_BASE_URL",
-    "OPENAI_MODEL",
-    "OPENAI_REASONING_EFFORT",
-    "OPENAI_REASONING_SUMMARY",
-    "PREFERRED_PROVIDER",
-    "THINKING_BUDGET",
-    "THINKING_EFFORT",
-    "TokenUsage",
-    "ToolCall",
-    "ToolResult",
-    "_build_thinking_kwargs",
-    "_convert_messages_to_openai",
-    "_convert_messages_to_openai_responses",
-    "_convert_tools_to_openai",
-    "_convert_tools_to_openai_responses",
-    "_flatten_system_blocks",
-    "_should_use_openai_responses",
-    "_with_single_cache_breakpoint",
-    "active_model",
-    "active_provider",
-    "call_anthropic",
-    "call_anthropic_with_tools",
-    "call_openai",
-    "call_openai_with_tools",
-    "check_ai_available",
-    "format_tool_result_for_anthropic",
-    "format_tool_result_for_openai",
-    "get_ai_response",
-    "get_ai_response_with_tools",
-    "stream_anthropic_with_tools",
-    "stream_openai_responses_with_tools",
-    "stream_openai_with_tools",
-    "stream_ai_response_with_tools",
-]
+async def get_ai_response(
+    message: str, system_prompt: str, max_tokens: int = DEFAULT_MAX_TOKENS
+) -> str:
+    """Return one whole answer to one message, without tools or extra thinking."""
+    answer: LLMResponse | None = None
+    async for chunk in stream_ai_response_with_tools(
+        messages=[{"role": "user", "content": message}],
+        system_prompt=system_prompt,
+        tools=[],
+        max_tokens=max_tokens,
+        # "off" leaves the reasoning of an OpenAI model at its own default.
+        config=LLMConfig(enable_thinking=False, openai_reasoning_effort="off"),
+    ):
+        answer = chunk.response or answer
+    if answer is None:
+        raise RuntimeError("LLM stream ended without a final response")
+    return answer.content

@@ -65,14 +65,15 @@ async def test_the_named_model_is_the_one_that_answers(
     def fake(name):
         async def stream(**_):
             answered.append(name())
-            yield client.StreamChunk(type="text_delta", text="hi")
+            response = client.LLMResponse(content="hi")
+            yield client.StreamChunk(type="response_complete", response=response)
 
         return stream
 
     for function, name in {
-        "stream_anthropic_with_tools": lambda: client.ANTHROPIC_MODEL,
-        "stream_openai_with_tools": lambda: client.OPENAI_MODEL,
-        "stream_openai_responses_with_tools": lambda: client.OPENAI_MODEL,
+        "_stream_anthropic": lambda: client.ANTHROPIC_MODEL,
+        "_stream_openai_chat": lambda: client.OPENAI_MODEL,
+        "_stream_openai_responses": lambda: client.OPENAI_MODEL,
     }.items():
         monkeypatch.setattr(client, function, fake(name))
 
@@ -85,42 +86,20 @@ async def test_the_named_model_is_the_one_that_answers(
             await ask()
     else:
         await ask()
-        assert answered == [model]
+        # The calls outside the chat go the same way.
+        assert await client.get_ai_response("hi", "") == "hi"
+        assert answered == [model, model]
 
 
 @pytest.mark.parametrize(("provider", "keys", "model", "_checked"), CASES)
 async def test_every_part_of_the_app_uses_the_same_provider(
-    setup, monkeypatch, tmp_path, provider, keys, model, _checked
+    setup, tmp_path, provider, keys, model, _checked
 ):
-    """The status, the chat and the calls outside the chat never disagree."""
+    """The status, the API and the context limit never disagree."""
     setup(provider, **keys)
     name = {"claude-sonnet-5": "anthropic", None: None}.get(model, "openai")
-    answered = []
-
-    async def with_tools(who):
-        answered.append(who)
-        return client.LLMResponse(content="hi")
-
-    for who in ("anthropic", "openai"):
-        monkeypatch.setattr(
-            client, f"call_{who}", lambda *a, who=who, **k: answered.append(who) or ""
-        )
-        monkeypatch.setattr(
-            client, f"call_{who}_with_tools", lambda *a, who=who, **k: with_tools(who)
-        )
-
     assert client.active_provider() == name
     assert client.check_ai_available()[0] is (name is not None)
-    if name is None:
-        with pytest.raises(RuntimeError, match="No LLM provider"):
-            client.get_ai_response("hi", "")
-        with pytest.raises(RuntimeError, match="No LLM provider"):
-            await client.get_ai_response_with_tools([], "", [])
-    else:
-        client.get_ai_response("hi", "")
-        await client.get_ai_response_with_tools([], "", [])
-        assert answered == [name, name]
-
     app = api_app.create_app(
         db_path=tmp_path / "api.db",
         solutions_dir=tmp_path / "solutions",
