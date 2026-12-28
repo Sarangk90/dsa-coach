@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
 from dsa_coach.api.app import create_app
+from dsa_coach.runner import completer
 from dsa_coach.runner.completer import get_python_completions
 from dsa_coach.runner.executor import MAX_OUTPUT_BYTES, run_solution_code
 from dsa_coach.runner.problem_specs import get_problem_spec, list_problem_spec_ids
@@ -386,3 +389,25 @@ async def test_replay_preserves_linked_cycle():
         ("0", "1"),
         ("1", "0"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_completions_never_use_jedi_at_the_same_time(monkeypatch):
+    """Jedi is not thread safe: two calls at once can freeze the whole server."""
+    active = 0
+    most = 0
+
+    def complete(*_args):
+        nonlocal active, most
+        active += 1
+        most = max(most, active)
+        time.sleep(0.02)
+        active -= 1
+        return [{"label": "ok"}]
+
+    monkeypatch.setattr(completer, "_complete_sync", complete)
+    results = await asyncio.gather(
+        *(get_python_completions("x = 1", line=1, column=1) for _ in range(6))
+    )
+    assert results == [[{"label": "ok"}]] * 6
+    assert most == 1

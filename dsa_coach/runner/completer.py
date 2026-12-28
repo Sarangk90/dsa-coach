@@ -1,11 +1,13 @@
-"""Bounded threadpool jedi autocomplete helper for Python 3 stdlib & local symbols."""
+"""Single-thread jedi autocomplete helper for Python 3 stdlib & local symbols."""
 
 from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
-_COMPLETER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jedi-complete")
+# Jedi is not thread safe. Its calls share one helper process, and two calls at
+# once mix their data: a call then waits forever or freezes the whole server.
+_COMPLETER_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jedi-complete")
 
 _TYPE_MAP = {
     "function": "function",
@@ -54,7 +56,7 @@ async def get_python_completions(
     timeout_seconds: float = 1.5,
     max_items: int = 30,
 ) -> list[dict[str, str]]:
-    """Compute Python 3 completions in a bounded threadpool with a strict timeout."""
+    """Compute Python 3 completions on the single jedi thread with a strict timeout."""
     if not code or line < 1 or column < 0:
         return []
     loop = asyncio.get_running_loop()
