@@ -18,7 +18,7 @@ python coach.py --port 8000 --no-browser
 
 # Frontend build & Playwright functional E2E tests
 cd frontend && npm run build         # Type-check & build React studio to frontend/dist/
-cd frontend && npm run test:e2e      # Repeatable Playwright E2E suite (mocked LLM, isolated temp DB)
+cd frontend && npm run test:e2e      # Repeatable Playwright E2E suite (mocked LLM, one app + temp DB per spec file)
 
 # Testing & Static Analysis
 pytest                               # Full unit & API suite (skips @pytest.mark.integration)
