@@ -10,6 +10,7 @@ import coach
 from dsa_coach import phone
 from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.api.app import create_app
+from dsa_coach.domain import credit
 from dsa_coach.remote import RemoteAccess, is_remote
 
 HOST = "mac.example.ts.net"
@@ -183,6 +184,8 @@ def test_without_tailscale_the_app_does_not_start(monkeypatch, capsys):
 def test_sharing_starts_and_stops_with_the_app(tailscale, monkeypatch, wanted):
     tailscale(STATUS)
     monkeypatch.setattr(phone.sys, "platform", "darwin")
+    # The start turns the label on for a checked coach in .env. Restore it after.
+    monkeypatch.setattr(credit, "EXPLAINED_RELEASED", False)
     events = []
 
     class Serve:
