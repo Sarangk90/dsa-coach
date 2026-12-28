@@ -303,7 +303,7 @@ async def _seed_due_reviews(db_path: Path) -> None:
 
 
 def main() -> None:
-    port = int(os.environ.get("E2E_PORT", "8765"))
+    port = int(os.environ.get("E2E_PORT", "8865"))
     seed_db = os.environ.get("E2E_SEED_DB")
     ai_client.stream_ai_response_with_tools = _mock_stream_ai_response_with_tools
 

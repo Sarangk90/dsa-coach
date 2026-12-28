@@ -2,7 +2,8 @@ import { readdirSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
 const EXPLAINED = "explained.spec.ts";
-const firstPort = Number(process.env.E2E_PORT || "8765");
+// Each spec file takes the next port. Okta Verify uses 8769, so stay away from it.
+const firstPort = Number(process.env.E2E_PORT || "8865");
 
 /**
  * The app has one learner, so a spec file changes what the others see: open
