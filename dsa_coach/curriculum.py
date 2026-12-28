@@ -339,25 +339,6 @@ def load_all_problems(source: str | None = None) -> list[dict[str, Any]]:
     return problems
 
 
-def count_total_quests_for_pattern(
-    pattern_id: str, mode: str = DEFAULT_CURRICULUM_MODE
-) -> int:
-    """Count total practice problems for a pattern in the preferred mode.
-
-    Searches the preferred ``mode`` first, then other modes, returning the
-    count from the first mode that defines the pattern. This keeps fast_track
-    denominators unchanged while letting neetcode-only patterns resolve.
-    """
-    for curriculum_mode in mode_search_order(mode):
-        pattern = get_pattern_by_id(pattern_id, curriculum_mode)
-        if pattern:
-            return sum(
-                len(concept.get("practice_problems", []))
-                for concept in pattern.get("concepts", [])
-            )
-    return 0
-
-
 def get_pattern_concepts(
     pattern_id: str, mode: str = DEFAULT_CURRICULUM_MODE
 ) -> list[str]:

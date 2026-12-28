@@ -30,7 +30,6 @@ from dsa_coach.tools.consolidated import (
     start_quest,
 )
 from dsa_coach.tools.quest_helpers import (
-    _count_total_quests_for_pattern,
     _find_quest,
     _get_active_mode,
 )
@@ -58,15 +57,6 @@ def test_find_quest_resolves_neetcode_only_problem():
     assert quest is not None
     assert quest["id"] == NEETCODE_ONLY_QUEST
     assert quest["pattern_id"] == NEETCODE_ONLY_PATTERN
-
-
-def test_count_total_quests_is_mode_aware_and_no_regression():
-    """neetcode-only patterns count their problems; fast_track patterns unchanged."""
-    # neetcode-only pattern resolves regardless of preferred mode
-    assert _count_total_quests_for_pattern(NEETCODE_ONLY_PATTERN) > 0
-    # fast_track pattern keeps its fast_track count when fast_track preferred
-    ft_total = _count_total_quests_for_pattern("arrays_hashing", "fast_track")
-    assert ft_total == 6
 
 
 @pytest.mark.asyncio

@@ -1,11 +1,5 @@
 """Named constants for DSA Coach business rules."""
 
-# Progress scoring
-POINTS_NO_HINTS: int = 15
-POINTS_WITH_HINTS: int = 10
-MASTERY_THRESHOLD: int = 80
-MAX_PROGRESS: int = 100
-
 # Google L6 slice readiness targets (%)
 SLICE_READINESS: dict[str, str] = {
     "slice-1": "70%",

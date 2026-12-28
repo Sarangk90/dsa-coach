@@ -71,37 +71,6 @@ class UserProfile(BaseModel):
     )
 
 
-class PatternProgress(BaseModel):
-    """Progress for a specific pattern."""
-
-    id: str = Field(description="Unique ID (user_id + pattern_id)")
-    user_id: str = Field(default="default")
-    pattern_id: str = Field(description="Pattern identifier (e.g., sliding_window)")
-    progress: int = Field(
-        default=0,
-        ge=0,
-        le=100,
-        description="Progress score 0-100 (scaled by pattern size)",
-    )
-    quests_completed: int = Field(
-        default=0, description="Quests completed for this pattern"
-    )
-    quests_total: int = Field(
-        default=0, description="Total essential quests for pattern"
-    )
-    concepts_understood: list[str] = Field(
-        default_factory=list, description="Understood concepts"
-    )
-    concepts_total: int = Field(default=0, description="Total concepts in pattern")
-    last_practiced: datetime | None = Field(
-        default=None, description="Last practice timestamp"
-    )
-    next_review: datetime | None = Field(
-        default=None, description="Spaced repetition due date"
-    )
-    mastered: bool = Field(default=False, description="Pattern mastery achieved")
-
-
 class QuestCompletion(BaseModel):
     """Record of a completed quest."""
 
