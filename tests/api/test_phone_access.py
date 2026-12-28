@@ -129,6 +129,28 @@ async def test_the_limit_reaches_the_coach_while_it_streams(client, monkeypatch)
     assert seen == [True, True, False, False]
 
 
+async def test_the_coach_knows_that_a_phone_cannot_run_code(client, monkeypatch):
+    prompts = []
+
+    async def stream(**kwargs):
+        prompts.append(str(kwargs["system_prompt"]))
+        yield StreamChunk(type="response_complete", response=LLMResponse(content="Hi"))
+
+    monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+    # The same session continues on the computer, so the note must not stay.
+    session = (await client.post("/api/sessions", json={}, headers=PHONE)).json()
+    for turn, headers in enumerate((PHONE, {})):
+        res = await client.post(
+            f"/api/sessions/{session['id']}/chat",
+            json={"message": "hello", "turn_id": f"t{turn}"},
+            headers=headers,
+        )
+        assert res.status_code == 200
+    on_phone, on_computer = prompts
+    assert "cannot run or change code" in on_phone
+    assert "cannot run or change code" not in on_computer
+
+
 # ==================== python coach.py --phone ====================
 
 STATUS = {

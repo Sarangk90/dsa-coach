@@ -7,12 +7,21 @@ from typing import TYPE_CHECKING
 
 from ..constants import SLICE_READINESS
 from ..domain.credit import POINTS, known_points
+from ..remote import is_remote
 from ..services.attempts import peek_attempt
 from ..services.dashboard_service import get_pattern_standings
 
 if TYPE_CHECKING:
     from ..storage.db import Database
     from ..storage.models import QuestCompletion, Session
+
+# The Code Workbench Handoff in core.md assumes the computer. This limits it.
+REMOTE_GUIDANCE = (
+    "DEVICE: The student is on another device, such as a phone. They can read a "
+    "problem and its code there, but cannot run or change code. Do not invite them "
+    "to code, press Run or use Review Code. Work on the idea and the explanation. "
+    "Coding waits until they are at the computer."
+)
 
 
 def _format_today_line(today: date | None = None) -> str:
@@ -481,6 +490,8 @@ async def build_student_context(
     return_line = _compute_return_guidance(last_event_date)
 
     guidance_lines = [scaffolding_line, interview_line]
+    if is_remote():
+        guidance_lines.append(REMOTE_GUIDANCE)
     if budget_line:
         guidance_lines.append(budget_line)
     if return_line:
