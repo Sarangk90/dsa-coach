@@ -1,4 +1,4 @@
-"""High-value regression tests for consolidated workflow tools."""
+"""High-value regression tests for the workflow tools."""
 
 from __future__ import annotations
 
@@ -8,20 +8,14 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import get_all_quests_for_pattern
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
 from dsa_coach.tools import progress_review as progress_review_mod
-from dsa_coach.tools import session_quest as session_quest_mod
-from dsa_coach.tools.consolidated import (
-    get_hint,
-    get_teaching_context,
-    manage_solution,
-    record_learning,
-    record_review,
-    start_quest,
-)
-from dsa_coach.tools.quest_helpers import _get_all_quests_for_pattern
+from dsa_coach.tools.pattern_learning import get_teaching_context, record_learning
+from dsa_coach.tools.progress_review import manage_solution, record_review
 from dsa_coach.tools.registry import ToolRegistry
+from dsa_coach.tools.session_quest import start_quest
 from tests.attempt_helpers import prove
 
 
@@ -59,7 +53,6 @@ async def test_start_quest_updates_existing_session_instead_of_creating_new(
     result = await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id=user_id,
     )
 
@@ -75,7 +68,7 @@ async def test_start_quest_updates_existing_session_instead_of_creating_new(
 async def test_start_quest_pattern_mode_reports_all_completed(test_db: Database):
     user_id = "test_user"
     pattern_id = "arrays_hashing"
-    all_quests = _get_all_quests_for_pattern(pattern_id)
+    all_quests = get_all_quests_for_pattern(pattern_id)
     assert all_quests, "Expected seeded curriculum to include arrays_hashing quests"
 
     for quest in all_quests:
@@ -92,73 +85,12 @@ async def test_start_quest_pattern_mode_reports_all_completed(test_db: Database)
     result = await start_quest(
         db=test_db,
         pattern_id=pattern_id,
-        open_browser=False,
         user_id=user_id,
     )
 
     assert result.success
     assert result.data is None
     assert "All quests for pattern 'arrays_hashing' are completed" in result.message
-
-
-@pytest.mark.asyncio
-async def test_get_hint_auto_uses_progress_and_missing_level_falls_back(
-    test_db: Database,
-    monkeypatch,
-):
-    user_id = "test_user"
-    await test_db.create_session(
-        user_id=user_id,
-        session_type="practice",
-        current_quest="mock_quest_with_hints",
-        current_pattern="arrays_hashing",
-    )
-
-    # Use deterministic hint payload independent of curriculum content.
-    monkeypatch_quest = {
-        "id": "mock_quest_with_hints",
-        "pattern": "arrays_hashing",
-        "hints": {
-            "low": "Start with brute force.",
-            "medium": "Try a hash map.",
-            "high": "Use one-pass hash map.",
-        },
-    }
-
-    def fake_find_quest(_quest_id: str, _mode: str = "fast_track") -> dict | None:
-        return monkeypatch_quest
-
-    monkeypatch.setattr(session_quest_mod, "_find_quest", fake_find_quest)
-
-    async def score(*_args) -> int:
-        return 80
-
-    monkeypatch.setattr(session_quest_mod, "_pattern_score", score)
-
-    auto = await get_hint(db=test_db, level="auto", user_id=user_id)
-    assert auto.success
-    assert auto.data["level"] == "high"
-
-    fallback = await get_hint(db=test_db, level="definitely_missing", user_id=user_id)
-    assert fallback.success
-    assert fallback.data["level"] in fallback.data["available_levels"]
-    assert fallback.data["level"] != "definitely_missing"
-
-
-@pytest.mark.asyncio
-async def test_get_hint_returns_clear_error_when_no_hints_available(test_db: Database):
-    user_id = "test_user"
-    start = await start_quest(
-        db=test_db,
-        quest_id="arrays_hashing_two_sum",
-        open_browser=False,
-        user_id=user_id,
-    )
-    assert start.success
-
-    result = await get_hint(db=test_db, level="auto", user_id=user_id)
-    assert result.success is False
-    assert result.error == "No hints available for this quest"
 
 
 @pytest.mark.asyncio
@@ -212,14 +144,6 @@ async def test_manage_solution_round_trip_and_required_argument_checks(
     missing_quest = await manage_solution(db=test_db, action="create", quest_id=None)
     assert missing_quest.success is False
     assert "quest_id is required" in missing_quest.error
-
-    template = await manage_solution(
-        db=test_db,
-        action="template",
-        quest_id="arrays_hashing_two_sum",
-    )
-    assert template.success
-    assert template.data["quest_id"] == "arrays_hashing_two_sum"
 
     created = await manage_solution(
         db=test_db,
@@ -319,31 +243,20 @@ async def test_record_learning_recurrence_and_teaching_advice_paths(test_db: Dat
 
 
 @pytest.mark.asyncio
-async def test_start_quest_targets_explicit_session_id_and_respects_headless(
-    test_db: Database, monkeypatch
-):
-    """Explicit session_id updates that session instead of latest, and
-    allow_browser=False or COACH_HEADLESS=1 suppresses webbrowser.open."""
+async def test_start_quest_targets_explicit_session_id(test_db: Database):
+    """Explicit session_id updates that session instead of the latest."""
     user_id = "multi_session_user"
     older = await test_db.create_session(user_id=user_id, session_type="general")
     newer = await test_db.create_session(user_id=user_id, session_type="general")
 
-    opened: list[str] = []
-    monkeypatch.setattr(
-        session_quest_mod.webbrowser, "open", lambda url: opened.append(url)
-    )
-    monkeypatch.setenv("COACH_HEADLESS", "1")
-
     res = await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=True,
         user_id=user_id,
         session_id=older.id,
     )
 
     assert res.success
-    assert opened == []
     reloaded_older = await test_db.get_session(older.id)
     reloaded_newer = await test_db.get_session(newer.id)
     assert (

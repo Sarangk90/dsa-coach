@@ -10,10 +10,10 @@ from __future__ import annotations
 import contextlib
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
-from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
+from dsa_coach.ai.client import active_provider, check_ai_available
 from dsa_coach.curriculum import get_curriculum, get_curriculum_data, load_all_problems
 from dsa_coach.domain import credit
 from dsa_coach.domain.credit import TO_DO, ProblemState, is_alone_after_help
@@ -47,7 +47,6 @@ from dsa_coach.storage.models import (
 )
 
 DEFAULT_DAILY_REVIEW_CAP = 3
-_MAX_CONCEPT_NOTES = 6
 
 
 PROVEN_IN_CODE = ("coded", "verified", "interview_ready")
@@ -137,7 +136,6 @@ def _pattern_metadata_map(source: str | None) -> dict[str, dict[str, Any]]:
                 "pattern_name": pat.get("pattern_name")
                 or pid.replace("_", " ").title(),
                 "description": pat.get("description", ""),
-                "core_template": pat.get("core_template", ""),
                 "concepts": concepts,
             }
     return out
@@ -554,7 +552,7 @@ async def get_dashboard_summary(
         "next_up": next_up,
         "ai": {
             "available": ai_ok,
-            "provider": PREFERRED_PROVIDER,
+            "provider": active_provider(),
             "message": ai_msg,
         },
     }
@@ -725,8 +723,6 @@ async def get_pattern_roadmaps(
         explored_count = 0
         explained_count = 0
         interview_ready_count = 0
-        overdue_count = 0
-        due_today_count = 0
         blind_passes = 0
         blind_attempts = 0
         recalls: list[float] = []
@@ -756,7 +752,6 @@ async def get_pattern_roadmaps(
                         blind_passes += 1
 
             next_review_date_str: str | None = None
-            urgency = "todo"
             memory: dict[str, Any] = {
                 "retrievability": None,
                 "memory_state": "unseen",
@@ -774,12 +769,7 @@ async def get_pattern_roadmaps(
                 due = review_due_date(
                     comp.completed_at, comp.last_reviewed, comp.next_review_in
                 )
-                urgency = classify_review_urgency(due, today)
                 next_review_date_str = due.isoformat()
-                if urgency == "overdue":
-                    overdue_count += 1
-                elif urgency == "due_today":
-                    due_today_count += 1
 
             formatted_problems.append(
                 {
@@ -793,15 +783,7 @@ async def get_pattern_roadmaps(
                     "earlier_solve": state.earlier_solve,
                     "stability_days": round(comp.stability_days, 1) if comp else None,
                     **memory,
-                    "urgency": urgency,
                     "next_review_date": next_review_date_str,
-                    "review_count": comp.review_count if comp else 0,
-                    "hints_used": comp.hints_used if comp else 0,
-                    "last_practiced": (
-                        (comp.last_reviewed or comp.completed_at).date().isoformat()
-                        if comp
-                        else None
-                    ),
                 }
             )
 
@@ -866,34 +848,12 @@ async def get_pattern_roadmaps(
                     has_unsolved=solved_count < len(p_rows),
                 ),
                 "interview_ready": interview_ready_count,
-                "overdue_count": overdue_count,
-                "due_today_count": due_today_count,
                 "mastered": is_mastered((p["problem_id"] for p in p_rows), states),
                 "memory_state": pat_memory_state,
-                "avg_retrievability": round(avg_r, 3) if avg_r is not None else None,
                 "avg_stability_days": avg_s,
                 "memory_summary": pat_memory_summary,
                 "recognition_state": rec_state,
                 "mastery_breakdown": mastery_breakdown.to_dict(),
-                "concepts": [
-                    {
-                        "concept": c.concept,
-                        "understood": c.understood,
-                        "notes": c.notes,
-                    }
-                    for c in stored_concepts
-                ],
-                "mistakes": [
-                    {
-                        "id": m["id"],
-                        "quest_id": m["quest_id"],
-                        "mistake_type": m["mistake_type"],
-                        "description": m["description"],
-                        "lesson_learned": m.get("lesson_learned"),
-                        "recurrence_count": m["recurrence_count"],
-                    }
-                    for m in mistakes_by_pattern.get(pid, [])[:8]
-                ],
                 "takeaways": [
                     {
                         "id": t.id,
@@ -962,8 +922,6 @@ async def get_practice_matrix_async(
 
     events = await db.get_practice_events(user_id)
     completions_list = await db.get_completed_quests(user_id)
-    all_mistakes = await db.get_all_mistakes(user_id)
-    all_concepts = await db.get_all_concepts(user_id)
     interview_date = await db.get_interview_date(user_id)
 
     completions = {c.quest_id: c for c in completions_list}
@@ -988,7 +946,6 @@ async def get_practice_matrix_async(
     day_key_set = set(day_keys)
 
     cells_by_quest: dict[str, dict[str, str]] = defaultdict(dict)
-    cell_events_by_quest: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for ev in events:
         if ev.quest_id not in visible_ids or ev.credit == "self_reported":
             continue
@@ -1001,13 +958,6 @@ async def get_practice_matrix_async(
             else ("review_pass" if ev.success else "review_fail")
         )
         cells_by_quest[ev.quest_id][d_str] = marker
-        cell_events_by_quest[ev.quest_id][d_str] = {
-            "event_type": ev.event_type,
-            "success": ev.success,
-            "time_minutes": ev.time_minutes,
-            "hints_used": ev.hints_used,
-            "assistance_tracked": ev.assistance_tracked,
-        }
 
     today_key = today.isoformat()
     event_days = {d for q_cells in cells_by_quest.values() for d in q_cells}
@@ -1019,21 +969,6 @@ async def get_practice_matrix_async(
         # Show last 7 days + future when empty so the matrix stays clean.
         cutoff = (today - timedelta(days=6)).isoformat()
         day_keys = [d for d in day_keys if d >= cutoff]
-
-    mistakes_by_quest: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for m in all_mistakes:
-        mistakes_by_quest[m["quest_id"]].append(
-            {
-                "mistake_type": m["mistake_type"],
-                "description": m["description"],
-                "lesson_learned": m.get("lesson_learned"),
-                "recurrence_count": m["recurrence_count"],
-            }
-        )
-
-    concepts_by_pattern: dict[str, list[ConceptUnderstanding]] = defaultdict(list)
-    for c in all_concepts:
-        concepts_by_pattern[c.pattern_id].append(c)
 
     by_pattern: dict[str, list[dict[str, Any]]] = defaultdict(list)
     pattern_names: dict[str, str] = {}
@@ -1048,11 +983,9 @@ async def get_practice_matrix_async(
             )
             urgency = classify_review_urgency(due, today)
             status = "ok" if urgency == "upcoming" else urgency
-            first_solved = comp.completed_at.date().isoformat()
             next_review = due.isoformat()
         else:
             status = "todo"
-            first_solved = None
             next_review = None
 
         by_pattern[pid].append(
@@ -1065,31 +998,20 @@ async def get_practice_matrix_async(
                 "mastery_state": states.get(qid, TO_DO).state,
                 "solved": states.get(qid, TO_DO).solved,
                 "earlier_solve": states.get(qid, TO_DO).earlier_solve,
-                "first_solved": first_solved,
                 "next_review_date": next_review,
                 "leetcode_url": p["leetcode_url"],
                 "cells": cells_by_quest.get(qid, {}),
-                "cell_events": cell_events_by_quest.get(qid, {}),
-                "mistakes": mistakes_by_quest.get(qid, []),
             }
         )
 
     patterns_out = []
     for pid, probs in by_pattern.items():
-        noted = [c for c in concepts_by_pattern.get(pid, []) if c.notes]
-        noted.sort(
-            key=lambda c: c.taught_at or c.diagnosed_at or datetime.min, reverse=True
-        )
         patterns_out.append(
             {
                 "pattern_id": pid,
                 "pattern_name": pattern_names.get(pid, pid.replace("_", " ").title()),
                 "done": sum(1 for pr in probs if pr["solved"]),
                 "total": len(probs),
-                "concept_notes": [
-                    {"concept": c.concept, "notes": c.notes, "understood": c.understood}
-                    for c in noted[:_MAX_CONCEPT_NOTES]
-                ],
                 "problems": probs,
             }
         )

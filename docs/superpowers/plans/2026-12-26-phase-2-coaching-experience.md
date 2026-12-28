@@ -366,7 +366,7 @@ Use at least 10 different problems and 6 patterns. Each `wrong` case has one pla
 
 | Problem | Action | Data |
 |---|---|---|
-| The label is wrong too often | Set `EXPLAINED_RELEASED = False` and restart | Evidence is kept. States go back to Coded or Learning on the screen. |
+| The label is wrong too often | Remove the model from `CHECKED_COACHES` and restart | Evidence is kept. States go back to Coded or Learning on the screen. |
 | A card, prompt or suggestion is wrong | Revert that commit | Nothing is stored, so nothing is lost |
 | Bug after the release | Go back to `087d78c`. Do not restore the database. | Phase 1 reads all of it |
 

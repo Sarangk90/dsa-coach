@@ -34,30 +34,9 @@ class SessionManager:
         """Get message history for LLM context."""
         return self._messages
 
-    async def start_or_resume(
-        self,
-        session_type: str = "general",
-        pattern_id: str | None = None,
-    ) -> Session:
-        """
-        Start a new session.
-
-        Args:
-            session_type: Type of session (general, learn, practice)
-            pattern_id: Optional pattern to focus on
-
-        Returns:
-            The new session
-
-        Note:
-            Use /resume command to manually resume a previous session.
-        """
-        # Always create a fresh session - use /resume to continue old ones
-        self._current_session = await self.db.create_session(
-            user_id=self.user_id,
-            session_type=session_type,
-            current_pattern=pattern_id,
-        )
+    async def start(self) -> Session:
+        """Start a new session. ``resume_by_id`` continues an old one."""
+        self._current_session = await self.db.create_session(user_id=self.user_id)
         self._messages = []
         return self._current_session
 
@@ -110,7 +89,7 @@ class SessionManager:
     ) -> Message:
         """Add a user message to the session."""
         if not self._current_session:
-            raise RuntimeError("No active session. Call start_or_resume first.")
+            raise RuntimeError("No active session. Call start first.")
 
         # HTTP turns are already bound by snapshot(). Direct SDK calls also
         # need durable attempt identity to survive reload and question changes.
@@ -170,7 +149,7 @@ class SessionManager:
     ) -> Message:
         """Add an assistant message to the session."""
         if not self._current_session:
-            raise RuntimeError("No active session. Call start_or_resume first.")
+            raise RuntimeError("No active session. Call start first.")
 
         message = await self.db.add_message(
             session_id=self._current_session.id,
@@ -253,46 +232,6 @@ class SessionManager:
             }
         )
         return message
-
-    async def update_context(
-        self,
-        pattern_id: str | None = None,
-        quest_id: str | None = None,
-    ) -> None:
-        """Update session focus columns without clobbering metadata."""
-        if not self._current_session:
-            return
-
-        if pattern_id is not None:
-            self._current_session.current_pattern = pattern_id
-        if quest_id is not None:
-            self._current_session.current_quest = quest_id
-
-        if hasattr(self.db, "update_session_focus"):
-            refreshed = await self.db.update_session_focus(
-                self._current_session.id,
-                current_pattern=self._current_session.current_pattern,
-                current_quest=self._current_session.current_quest,
-            )
-            if refreshed is not None:
-                self._current_session = refreshed
-        else:
-            await self.db.update_session(self._current_session)
-
-    async def get_context_summary(self) -> dict:
-        """Get a summary of the current session context."""
-        if not self._current_session:
-            return {"active": False}
-
-        return {
-            "active": True,
-            "session_id": self._current_session.id,
-            "session_type": self._current_session.session_type,
-            "current_pattern": self._current_session.current_pattern,
-            "current_quest": self._current_session.current_quest,
-            "message_count": len(self._messages),
-            "started_at": self._current_session.created_at.isoformat(),
-        }
 
     def get_messages_for_llm(self) -> list[dict]:
         """Get provider-compatible messages for LLM context.
@@ -444,21 +383,8 @@ class SessionManager:
 
         return coalesced
 
-    def has_messages_without_thinking(self) -> bool:
-        """Check if any assistant messages lack stored thinking content and signature.
-
-        Used to determine if extended thinking should be disabled for this call.
-        Returns True if there are assistant messages without complete thinking data.
-        """
-        for m in self._messages:
-            if m.get("role") == "assistant":
-                # Need BOTH thinking AND signature for proper replay
-                if not m.get("thinking") or not m.get("thinking_signature"):
-                    return True
-        return False
-
     async def resume_by_id(self, session_id: str) -> Session | None:
-        """Resume a specific session by ID (for /resume command).
+        """Resume a specific session by ID.
 
         - Fetches session from DB
         - Loads full message history
@@ -472,15 +398,3 @@ class SessionManager:
         self._current_session = session
         await self._load_messages()  # Reuse existing method
         return session
-
-    def get_display_messages(self) -> list[dict]:
-        """Get all user/assistant messages for display after resume.
-
-        Returns list of {"role": str, "content": str} dicts.
-        Filters to only user and assistant messages (no tool calls).
-        """
-        return [
-            {"role": m["role"], "content": m["content"]}
-            for m in self._messages
-            if m.get("role") in ("user", "assistant")
-        ]

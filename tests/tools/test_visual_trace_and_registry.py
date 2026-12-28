@@ -15,8 +15,8 @@ from dsa_coach.tools.registry import ToolRegistry
 @pytest.mark.asyncio
 async def test_registry_generates_nested_json_schema_and_validates_visual_trace():
     """ToolRegistry emits nested JSON schema for show_visual_trace and rejects malformed payloads."""
-    # Ensure consolidated tools are imported & registered.
-    from dsa_coach.tools import consolidated  # noqa: F401
+    # Ensure the tools are imported & registered.
+    import dsa_coach.tools  # noqa: F401 - registers the tools
 
     registry = ToolRegistry()
     registered = registry.get_tool("show_visual_trace")
@@ -146,7 +146,7 @@ async def test_show_visual_trace_streams_event_and_persists_on_session_resume(
     )
 
     async with Database(tmp_path / "trace.db") as db:
-        agent = SDKCoachAgent(db=db, user_id="default", allow_browser=False)
+        agent = SDKCoachAgent(db=db, user_id="default")
         await agent.initialize()
         events = [ev async for ev in agent.run_stream("Visualize Course Schedule")]
         trace_events = [ev for ev in events if ev.type == "visual_trace"]

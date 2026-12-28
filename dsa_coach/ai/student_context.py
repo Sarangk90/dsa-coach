@@ -12,7 +12,7 @@ from ..services.dashboard_service import get_pattern_standings
 
 if TYPE_CHECKING:
     from ..storage.db import Database
-    from ..storage.models import Session
+    from ..storage.models import QuestCompletion, Session
 
 
 def _format_today_line(today: date | None = None) -> str:
@@ -45,12 +45,12 @@ def _format_mastery_snapshot(patterns: list) -> str:
     return "\n".join(lines) if lines else "No patterns started yet."
 
 
-def _format_current_session(session) -> str:
+def _format_current_session(session: Session | None) -> str:
     """Format current session context, strictly masking pattern labels in Blind Mode."""
     if not session:
         return "No active session."
 
-    meta = getattr(session, "metadata", None) or {}
+    meta = session.metadata
     blind_mode = bool(meta.get("blind_mode", False))
 
     parts = [f"Type: {session.session_type}"]
@@ -98,10 +98,7 @@ def _format_mistakes(mistakes: list[dict]) -> str:
 
     lines = []
     for m in mistakes[:5]:
-        # DB returns "type" not "mistake_type" from get_recurring_mistake_types
-        mtype = (
-            m.get("type", m.get("mistake_type", "unknown")).replace("_", " ").title()
-        )
+        mtype = m["type"].replace("_", " ").title()
         count = m.get("count", 1)
         patterns = m.get("patterns", [])
         pattern_str = ", ".join(p.replace("_", " ").title() for p in patterns[:2])
@@ -110,17 +107,16 @@ def _format_mistakes(mistakes: list[dict]) -> str:
     return "\n".join(lines) if lines else "No recurring mistakes detected."
 
 
-def _format_due_reviews(reviews: list, *, blind_mode: bool = False) -> str:
+def _format_due_reviews(
+    reviews: list[QuestCompletion], *, blind_mode: bool = False
+) -> str:
     """Format spaced repetition queue, masking pattern labels when ``blind_mode`` is active."""
     if not reviews:
         return "No reviews due - all caught up!"
 
     lines = []
     for r in reviews[:5]:
-        quest_id = (
-            r.quest_id if hasattr(r, "quest_id") else r.get("quest_id", "Unknown")
-        )
-        pattern = r.pattern_id if hasattr(r, "pattern_id") else r.get("pattern_id", "")
+        quest_id, pattern = r.quest_id, r.pattern_id
         if blind_mode:
             display_title = quest_id
             if pattern and display_title.startswith(f"{pattern}_"):
@@ -153,17 +149,10 @@ def _format_activity(activity: dict) -> str:
         return "No activity this week yet."
 
     problems = activity.get("problems_solved", 0)
-    # db.get_weekly_activity() returns "time_mins" and "patterns"; keep fallback
-    # aliases ("time_spent_mins", "patterns_worked") for callers/tests using DailyLog keys.
-    time_mins = activity.get("time_mins", activity.get("time_spent_mins", 0))
-    patterns = activity.get("patterns", activity.get("patterns_worked", []))
-
-    hours = time_mins // 60
-    mins = time_mins % 60
-    time_str = f"{hours}h {mins}m" if hours else f"{mins}m"
+    patterns = activity.get("patterns", [])
     pattern_str = ", ".join(p.replace("_", " ").title() for p in patterns[:3]) or "None"
 
-    return f"Problems: {problems} | Time: {time_str} | Patterns: {pattern_str}"
+    return f"Problems: {problems} | Patterns: {pattern_str}"
 
 
 async def _compute_slice_progress(db: Database, user_id: str) -> dict:
@@ -386,7 +375,7 @@ def _compute_time_budget_line(time_budget_mins: int | None) -> str | None:
 
 async def _format_explanation(db: Database, session: Session | None) -> str | None:
     """Name the explanation points that the learner need not repeat."""
-    if session is None or not hasattr(db, "get_attempts"):
+    if session is None:
         return None
     attempt = await peek_attempt(db, session)
     if attempt is None:
@@ -433,7 +422,7 @@ async def build_student_context(
         await db.get_session(session_id) if session_id else None
     ) or await db.get_latest_session(user_id)
     weekly_activity = await db.get_weekly_activity(user_id)
-    meta = getattr(current_session, "metadata", None) or {}
+    meta = current_session.metadata if current_session else {}
     source = meta.get("active_curriculum_mode") or meta.get("source")
     standings = await get_pattern_standings(db, user_id, source or "fast_track")
     patterns = [s for s in standings.values() if s.solved > 0 or s.score > 0]
@@ -441,10 +430,7 @@ async def build_student_context(
     # Compute Google L6 slice progress
     slice_counts = await _compute_slice_progress(db, user_id)
     current_slice = _get_current_slice(slice_counts)
-    blind_mode = bool(
-        current_session
-        and (getattr(current_session, "metadata", None) or {}).get("blind_mode", False)
-    )
+    blind_mode = bool(meta.get("blind_mode"))
 
     # Build the context string
     context = f"""
@@ -483,20 +469,15 @@ async def build_student_context(
     # Always include computed scaffolding tier, interview mode, time budget, and return calibration.
     current_pattern = current_session.current_pattern if current_session else None
     scaffolding_line = _compute_scaffolding_tier(current_pattern, patterns)
-    interview_line = _compute_interview_mode(getattr(profile, "interview_date", None))
-    session_meta = (
-        getattr(current_session, "metadata", None) or {} if current_session else {}
-    )
-    budget_raw = session_meta.get("time_budget_mins")
+    interview_line = _compute_interview_mode(profile.interview_date)
+    budget_raw = meta.get("time_budget_mins")
     budget_line = _compute_time_budget_line(
         int(budget_raw) if isinstance(budget_raw, int) else None
     )
 
     last_event_date: date | None = None
-    if hasattr(db, "get_practice_events"):
-        events = await db.get_practice_events(user_id)
-        if events:
-            last_event_date = max(e.event_date.date() for e in events)
+    if events := await db.get_practice_events(user_id):
+        last_event_date = max(e.event_date.date() for e in events)
     return_line = _compute_return_guidance(last_event_date)
 
     guidance_lines = [scaffolding_line, interview_line]

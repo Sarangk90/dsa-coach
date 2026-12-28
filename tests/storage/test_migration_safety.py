@@ -3,8 +3,7 @@
 The overriding requirement: migrations must NEVER lose user data.
 - canonicalization merges duplicates (keeps the richest record) instead of
   blindly deleting,
-- the pattern_progress resync only recomputes derived cache fields and never
-  touches the quest_completions source of truth,
+- the old pattern_progress table, which nothing uses now, is left as it was,
 - a backup snapshot is taken before a versioned migration mutates a DB that
   already contains user data.
 """
@@ -16,8 +15,7 @@ import pytest
 import pytest_asyncio
 
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import PatternProgress, QuestCompletion
-from dsa_coach.tools.quest_helpers import _count_total_quests_for_pattern
+from dsa_coach.storage.models import QuestCompletion
 
 
 @pytest_asyncio.fixture
@@ -51,43 +49,24 @@ async def _add_completion(
 
 
 @pytest.mark.asyncio
-async def test_resync_recomputes_cache_without_touching_completions(db: Database):
-    """Resync fixes drifted counters but never deletes/changes completions."""
-    for qid in (
-        "graphs_number_of_islands",
-        "graphs_clone_graph",
-        "graphs_rotting_oranges",
-    ):
-        await _add_completion(db, qid, "graphs")
-
-    await db.upsert_pattern_progress(
-        PatternProgress(
-            id="default_graphs",
-            user_id="default",
-            pattern_id="graphs",
-            quests_completed=99,  # drifted
-            quests_total=8,  # stale
-            progress=100,
-            mastered=True,
+async def test_an_upgrade_keeps_the_old_pattern_table(tmp_path: Path):
+    """Nothing uses pattern_progress now, so an upgrade must leave it alone."""
+    path = tmp_path / "old.db"
+    async with Database(path) as old:
+        await _add_completion(old, "graphs_clone_graph", "graphs")
+        await old.conn.execute(
+            "INSERT INTO pattern_progress (id, pattern_id, progress, quests_total,"
+            " mastered) VALUES ('default_graphs', 'graphs', 71, 8, 1)"
         )
-    )
+        await old.conn.commit()
+        await old._set_schema_version(6)
 
-    before = await db.get_total_quests_completed("default")
-    await db._migrate_resync_pattern_progress()
-
-    pp = await db.get_pattern_progress("default", "graphs")
-    assert pp.quests_completed == 3
-    assert pp.quests_total == _count_total_quests_for_pattern("graphs")
-
-    expected = await db.get_derived_pattern_stats(
-        "default", "graphs", quests_total=pp.quests_total
-    )
-    assert pp.progress == expected["progress"]
-    # Mastery is sticky: an earned mastery is never downgraded (no data loss).
-    assert pp.mastered is True
-
-    # Source of truth untouched.
-    assert await db.get_total_quests_completed("default") == before == 3
+    async with Database(path) as db:
+        async with db.conn.execute(
+            "SELECT progress, quests_total, mastered FROM pattern_progress"
+        ) as cursor:
+            assert [tuple(r) for r in await cursor.fetchall()] == [(71, 8, 1)]
+        assert await db.get_total_quests_completed("default") == 1
 
 
 @pytest.mark.asyncio

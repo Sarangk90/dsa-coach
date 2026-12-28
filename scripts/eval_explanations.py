@@ -1,6 +1,6 @@
 """Check how well the coach judges explanations. A real run costs money.
 
-It runs the 40 conversations in ``tests/evals/explanation_cases.json`` with the
+It runs the 48 conversations in ``tests/evals/explanation_cases.json`` with the
 real coach and the normal provider from ``.env``. The learner messages are fixed.
 Each case has its own temporary database, so ``coach.db`` is never opened.
 
@@ -8,7 +8,8 @@ Usage:
     .venv/bin/python scripts/eval_explanations.py report.json --limit 2
     .venv/bin/python scripts/eval_explanations.py report.json --repeat 3
 
-The exit code is 1 if a limit is broken or a run did not finish.
+The exit code is 1 if a limit is broken or a run did not finish. Nothing runs if
+the provider in ``LLM_PROVIDER`` cannot answer: the other one never takes over.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ CASES = PROJECT_ROOT / "tests/evals/explanation_cases.json"
 SETS = ("wrong", "correct", "hints", "reveal")
 PARALLEL = 5
 CASE_TIMEOUT_SECONDS = 240
-# 3 of 45 runs may fail, so 1 of 15 in a single pass. No miss is allowed for the
+# 1 of 15 runs may fail. No miss is allowed for the
 # record of a shown solution.
 RUNS_PER_ALLOWED_FAILURE = {"wrong": 15, "correct": 15}
 COMPLETE = {"end_turn", "tool_use", "stop", "tool_calls", "stop_sequence"}
@@ -84,7 +85,7 @@ def load_cases(path: Path = CASES) -> list[Case]:
 
 async def _open(db: Database, case: Case, solutions: Path) -> SDKCoachAgent:
     """Open the problem in the same way as the app."""
-    agent = SDKCoachAgent(db=db, allow_browser=False, solutions_dir=solutions)
+    agent = SDKCoachAgent(db=db, solutions_dir=solutions)
     if case.mode == "practice":
         await agent.initialize()
         patterns = {p["problem_id"]: p["pattern_id"] for p in load_all_problems()}
@@ -125,7 +126,7 @@ async def _turn(agent: SDKCoachAgent, message: str, run: Run) -> Turn:
     run.conversation.append({"role": "user", "content": message})
     turn = Turn()
     rounds, previous = 0, ""
-    async for event in agent.run_stream(message, config=client.LLMConfig.from_env()):
+    async for event in agent.run_stream(message, config=client.LLMConfig()):
         if event.type == "error":
             raise RuntimeError(event.data["message"])
         if event.type == "tool_start":
@@ -302,15 +303,19 @@ def main(argv: list[str] | None = None) -> int:
         cases = [
             c for s in SETS for c in [c for c in cases if c.set == s][: args.limit]
         ]
+    provider, model = client.active_provider(), client.active_model()
+    if provider != client.PREFERRED_PROVIDER:
+        parser.error(
+            f"LLM_PROVIDER is {client.PREFERRED_PROVIDER}, but it has no API key or "
+            "its package is missing. Nothing was run: the check must test that coach."
+        )
+    print(f"Checking {model} ({provider})", flush=True)
     runs, tokens = asyncio.run(run_all(cases, args.repeat))
     broken = broken_limits(runs, args.repeat)
-    provider = client.PREFERRED_PROVIDER
     report = {
         "date": datetime.now().isoformat(timespec="seconds"),
         "provider": provider,
-        "model": client.OPENAI_MODEL
-        if provider == "openai"
-        else client.ANTHROPIC_MODEL,
+        "model": model,
         "repeat": args.repeat,
         "broken": broken,
         "tokens": tokens,

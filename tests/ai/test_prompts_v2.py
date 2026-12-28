@@ -7,8 +7,8 @@ with zero legacy Obsidian or System Design clutter.
 
 from __future__ import annotations
 
+from dsa_coach.ai.prompts import COACH_AGENT_SYSTEM_PROMPT
 from dsa_coach.ai.skill_router import ALL_SKILL_NAMES, load_core_prompt, load_skill
-from dsa_coach.ai.system_prompt import COACH_AGENT_SYSTEM_PROMPT
 
 ALL_SKILLS_COMBINED = "\n\n".join(
     [load_core_prompt(), *[load_skill(name) for name in ALL_SKILL_NAMES]]

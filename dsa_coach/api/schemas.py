@@ -50,22 +50,6 @@ class FinishAttemptRequest(BaseModel):
     outcome: Literal["progressed", "shaky", "missed", "self_reported"]
 
 
-class RecordSolveRequest(BaseModel):
-    quest_id: str = Field(..., min_length=1)
-    success: bool = True
-    time_minutes: int | None = Field(default=None, ge=0, le=600)
-    hints_used: int = Field(default=0, ge=0, le=50)
-    source: str = "fast_track"
-
-
-class RecordReviewRequest(BaseModel):
-    session_id: str | None = None
-    quest_id: str = Field(..., min_length=1)
-    success: bool = True
-    hints_used: int = Field(default=0, ge=0, le=50)
-    next_review_in_days: int | None = Field(default=None, ge=0, le=365)
-
-
 class RescheduleReviewRequest(BaseModel):
     quest_id: str = Field(..., min_length=1)
     days_from_now: int = Field(..., ge=0, le=365)

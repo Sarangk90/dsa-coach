@@ -1,13 +1,14 @@
 """Tests for database operations."""
 
 import tempfile
+from datetime import date
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import PatternProgress, QuestCompletion
+from dsa_coach.storage.models import QuestCompletion
 
 
 @pytest_asyncio.fixture
@@ -107,39 +108,6 @@ async def test_user_profile_create_on_get(test_db):
 
 
 @pytest.mark.asyncio
-async def test_update_profile(test_db):
-    """Test updating user profile."""
-    profile = await test_db.get_or_create_profile("test_user")
-    profile.quests_completed = 5
-    profile.name = "Test Apprentice"
-
-    await test_db.update_profile(profile)
-
-    retrieved = await test_db.get_or_create_profile("test_user")
-    assert retrieved.quests_completed == 5
-    assert retrieved.name == "Test Apprentice"
-
-
-@pytest.mark.asyncio
-async def test_pattern_progress(test_db):
-    """Test pattern progress operations."""
-    pattern_progress = PatternProgress(
-        id="default_sliding_window",
-        user_id="default",
-        pattern_id="sliding_window",
-        progress=50,
-        quests_completed=2,
-    )
-
-    await test_db.upsert_pattern_progress(pattern_progress)
-
-    retrieved = await test_db.get_pattern_progress("default", "sliding_window")
-    assert retrieved is not None
-    assert retrieved.progress == 50
-    assert retrieved.quests_completed == 2
-
-
-@pytest.mark.asyncio
 async def test_quest_completion(test_db):
     """Test quest completion operations."""
     completion = QuestCompletion(
@@ -148,15 +116,38 @@ async def test_quest_completion(test_db):
         quest_id="two_sum",
         pattern_id="hash_map",
         hints_used=1,
-        time_minutes=30,
     )
 
     await test_db.upsert_quest_completion(completion)
 
     retrieved = await test_db.get_quest_completion("default", "two_sum")
     assert retrieved is not None
-    assert retrieved.time_minutes == 30
     assert retrieved.hints_used == 1
+
+
+@pytest.mark.asyncio
+async def test_a_review_keeps_the_practice_time_saved_long_ago(test_db):
+    """The app no longer uses practice time, but it must not erase old values."""
+    completion = QuestCompletion(id="x", quest_id="two_sum", pattern_id="hash_map")
+    await test_db.upsert_quest_completion(completion)
+    await test_db.conn.execute("UPDATE quest_completions SET time_minutes = 25")
+    await test_db.conn.execute(
+        "INSERT INTO daily_logs (id, user_id, date, time_spent_mins)"
+        " VALUES (?, 'default', ?, 25)",
+        (f"default_{date.today()}", date.today().isoformat()),
+    )
+    await test_db.conn.commit()
+
+    completion.review_count = 1
+    await test_db.upsert_quest_completion(completion)
+    await test_db.upsert_daily_log("default", problems_delta=1)
+
+    for query in (
+        "SELECT time_minutes FROM quest_completions WHERE review_count = 1",
+        "SELECT time_spent_mins FROM daily_logs WHERE problems_solved = 1",
+    ):
+        async with test_db.conn.execute(query) as cursor:
+            assert [row[0] for row in await cursor.fetchall()] == [25]
 
 
 @pytest.mark.asyncio
@@ -173,22 +164,6 @@ async def test_get_completed_quests(test_db):
 
     completions = await test_db.get_completed_quests("default")
     assert len(completions) == 3
-
-
-@pytest.mark.asyncio
-async def test_get_all_pattern_progress(test_db):
-    """Test getting progress for all patterns."""
-    for pattern in ["sliding_window", "two_pointers", "hash_map"]:
-        pattern_progress = PatternProgress(
-            id=f"default_{pattern}",
-            user_id="default",
-            pattern_id=pattern,
-            progress=30,
-        )
-        await test_db.upsert_pattern_progress(pattern_progress)
-
-    all_progress = await test_db.get_all_pattern_progress("default")
-    assert len(all_progress) == 3
 
 
 @pytest.mark.asyncio

@@ -1,14 +1,18 @@
-"""Session & Quest tools (4): get_dashboard, start_quest, complete_quest, get_hint."""
+"""Session & Quest tools (4): get_dashboard, start_quest, complete_quest, set_curriculum_mode."""
 
 from __future__ import annotations
 
-import contextlib
-import os
-import webbrowser
 from pathlib import Path
 
-from ..constants import NOTE_SUGGESTION_THRESHOLD
-from ..curriculum import get_pattern_name
+from ..curriculum import (
+    SELECTABLE_CURRICULUM_MODES,
+    find_quest,
+    find_similar_quests,
+    get_all_quests_for_pattern,
+    get_pattern_name,
+    normalize_pattern_id,
+    normalize_quest_id,
+)
 from ..logging_config import ToolLogger
 from ..services.attempts import finish_attempt, session_attempt
 from ..services.dashboard_service import get_pattern_standings
@@ -16,25 +20,13 @@ from ..solution import ensure_quest_solution_file
 from ..storage.db import Database
 from .evidence import finish_message
 from .quest_helpers import (
-    SELECTABLE_CURRICULUM_MODES,
-    _find_quest,
-    _find_similar_quests,
     _get_active_mode,
-    _get_all_quests_for_pattern,
     _get_solutions_dir,
-    _normalize_pattern_id,
-    _normalize_quest_id,
     _recommend_next_quest,
     _resolve_session,
     _set_active_mode,
-    should_create_note,
 )
 from .registry import ToolResult, tool
-
-
-def _is_headless() -> bool:
-    """Return True when COACH_HEADLESS is enabled (e.g. web/API backend)."""
-    return os.getenv("COACH_HEADLESS", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 async def _pattern_score(
@@ -49,7 +41,6 @@ async def _pattern_score(
 @tool(
     name="get_dashboard",
     description="Get comprehensive session state including profile, current quest, weak patterns, and due reviews. Use at session start.",
-    category="consolidated",
 )
 async def get_dashboard(
     db: Database,
@@ -68,9 +59,7 @@ async def get_dashboard(
         - alerts: Important notifications (reviews due, etc.)
     """
     # Get profile
-    profile = await getattr(db, "get_profile_or_default", db.get_or_create_profile)(
-        user_id
-    )
+    profile = await db.get_profile_or_default(user_id)
 
     # Get session state
     session = await _resolve_session(db, user_id, session_id)
@@ -79,7 +68,7 @@ async def get_dashboard(
     )
     current_quest = None
     if session and session.current_quest:
-        quest = _find_quest(session.current_quest)
+        quest = find_quest(session.current_quest)
         if quest:
             current_quest = {
                 "id": session.current_quest,
@@ -154,17 +143,14 @@ async def get_dashboard(
         "Always pass `quest_id` (e.g. 'two_sum' or 'Two Sum') when targeting a specific "
         "problem — omitting `quest_id` assigns the next recommended problem."
     ),
-    category="consolidated",
 )
 async def start_quest(
     db: Database,
     quest_id: str | None = None,
     pattern_id: str | None = None,
     mode: str | None = None,
-    open_browser: bool = True,
     user_id: str = "default",
     session_id: str | None = None,
-    allow_browser: bool = True,
     solutions_dir: Path | None = None,
     blind_mode: bool = False,
 ) -> ToolResult:
@@ -179,7 +165,6 @@ async def start_quest(
     :param pattern_id: Pattern to get next quest for
     :param mode: Curriculum track ('fast_track' or 'neetcode_150'). Defaults to
         the user's active mode. Reviews/completions are shared across modes.
-    :param open_browser: Whether to open LeetCode in browser
     :return: Quest details and solution file path
     """
     log = ToolLogger("start_quest")
@@ -190,11 +175,11 @@ async def start_quest(
     # Determine which quest to assign
     if quest_id:
         # Normalize and find specific quest (aliases resolve to canonical IDs)
-        quest_id = _normalize_quest_id(quest_id)
-        quest = _find_quest(quest_id, active_mode)
+        quest_id = normalize_quest_id(quest_id)
+        quest = find_quest(quest_id, active_mode)
         if not quest:
             # Try to find similar quests to suggest
-            suggestions = _find_similar_quests(quest_id)
+            suggestions = find_similar_quests(quest_id)
             error_msg = f"Quest '{quest_id}' not found in curriculum."
             if suggestions:
                 error_msg += f" Did you mean: {', '.join(suggestions[:3])}?"
@@ -206,8 +191,8 @@ async def start_quest(
         quest_id = quest["id"]
     elif pattern_id:
         # Get next uncompleted for pattern
-        pattern_id = _normalize_pattern_id(pattern_id)
-        all_quests = _get_all_quests_for_pattern(pattern_id, active_mode)
+        pattern_id = normalize_pattern_id(pattern_id)
+        all_quests = get_all_quests_for_pattern(pattern_id, active_mode)
         if not all_quests:
             return ToolResult(
                 success=False,
@@ -220,7 +205,7 @@ async def start_quest(
         unsolved = [q["id"] for q in all_quests if q["id"] not in solved]
         # A missed problem returns as a review, so an untried one comes first.
         unsolved.sort(key=lambda quest_id: quest_id in tried)
-        quest = _find_quest(unsolved[0], active_mode) if unsolved else None
+        quest = find_quest(unsolved[0], active_mode) if unsolved else None
 
         if not quest:
             return ToolResult(
@@ -251,16 +236,11 @@ async def start_quest(
         session and (session.metadata or {}).get("blind_mode", False)
     )
     if session:
-        if hasattr(db, "update_session_focus"):
-            await db.update_session_focus(
-                session.id,
-                current_quest=quest_id,
-                current_pattern=quest.get("pattern"),
-            )
-        else:
-            session.current_quest = quest_id
-            session.current_pattern = quest.get("pattern")
-            await db.update_session(session)
+        await db.update_session_focus(
+            session.id,
+            current_quest=quest_id,
+            current_pattern=quest.get("pattern"),
+        )
     else:
         session = await db.create_session(
             user_id=user_id,
@@ -274,11 +254,6 @@ async def start_quest(
     solution_file, _ = ensure_quest_solution_file(
         quest, quest_id, solutions_dir=target_solutions_dir
     )
-
-    # Open in browser if requested and runtime is interactive (not headless/web backend)
-    if open_browser and allow_browser and not _is_headless() and quest.get("link"):
-        with contextlib.suppress(Exception):
-            webbrowser.open(quest["link"])
 
     pattern_slug = str(quest.get("pattern") or "")
     blind_slug = quest_id
@@ -302,7 +277,6 @@ async def start_quest(
                 f"solutions/{blind_slug}.py" if effective_blind else str(solution_file)
             ),
             "workbench_opened": True,
-            "hints_available": list(quest.get("hints", {}).keys()),
         },
         message=(
             f"Opened '{title}' in the user's built-in Python 3 Code Workbench "
@@ -318,7 +292,6 @@ async def start_quest(
         "the student explained and coded, so you cannot choose it. If the result "
         "says that something is missing, ask only for that."
     ),
-    category="consolidated",
 )
 async def complete_quest(
     db: Database,
@@ -340,7 +313,7 @@ async def complete_quest(
         return ToolResult(success=False, error=error_msg)
     if session.metadata.get("review_queue"):
         return ToolResult(success=False, error="Use record_review in a review.")
-    quest = _find_quest(session.current_quest)
+    quest = find_quest(session.current_quest)
     if not quest:
         error_msg = f"Quest '{session.current_quest}' not found in curriculum"
         log.error(error_msg)
@@ -366,93 +339,9 @@ async def complete_quest(
     response.data |= {
         "pattern_progress": percent,
         "quests_completed": await db.get_total_quests_completed(user_id),
-        "note_suggestion": None,
     }
-    if percent >= NOTE_SUGGESTION_THRESHOLD:
-        start = int((session.metadata or {}).get("start_progress", 0))
-        should_create, reason = should_create_note(
-            pattern_id,
-            percent,
-            session_messages=len(await db.get_messages(session.id)),
-            progress_gain=max(0, percent - start),
-        )
-        if should_create:
-            response.data["note_suggestion"] = {
-                "pattern_id": pattern_id,
-                "reason": reason,
-                "action": "Consider creating a pattern note to solidify learning",
-            }
     log.success(f"quest={attempt.quest_id} credit={result.credit}")
     return response
-
-
-@tool(
-    name="get_hint",
-    description="Get adaptive hint for current quest based on progress level.",
-    category="consolidated",
-)
-async def get_hint(
-    db: Database,
-    level: str = "auto",
-    user_id: str = "default",
-    session_id: str | None = None,
-) -> ToolResult:
-    """
-    Get a hint for the current quest.
-
-    :param level: Hint level - 'low', 'medium', 'high', or 'auto' (based on progress)
-    :return: Hint text and metadata
-    """
-    # Get current quest
-    session = await _resolve_session(db, user_id, session_id)
-    if not session or not session.current_quest:
-        return ToolResult(
-            success=False,
-            error="No quest currently assigned",
-        )
-
-    quest = _find_quest(session.current_quest)
-    if not quest:
-        return ToolResult(
-            success=False,
-            error=f"Quest '{session.current_quest}' not found",
-        )
-
-    hints = quest.get("hints", {})
-    if not hints:
-        return ToolResult(
-            success=False,
-            error="No hints available for this quest",
-        )
-
-    # Determine hint level
-    if level == "auto":
-        pattern_id = quest.get("pattern", "unknown")
-        current_progress = await _pattern_score(db, user_id, pattern_id, session.id)
-
-        if current_progress >= NOTE_SUGGESTION_THRESHOLD:
-            level = "high"
-        elif current_progress >= 40:
-            level = "medium"
-        else:
-            level = "low"
-
-    hint_text = hints.get(level)
-    if not hint_text:
-        # Fall back to any available hint
-        level = list(hints.keys())[0]
-        hint_text = hints[level]
-
-    return ToolResult(
-        success=True,
-        data={
-            "quest_id": session.current_quest,
-            "level": level,
-            "hint": hint_text,
-            "available_levels": list(hints.keys()),
-        },
-        message=f"Hint ({level}): {hint_text[:50]}...",
-    )
 
 
 @tool(
@@ -463,7 +352,6 @@ async def get_hint(
         "not in breadth). Affects which problems are recommended/listed. "
         "Completed problems and spaced-repetition reviews carry across both tracks."
     ),
-    category="consolidated",
 )
 async def set_curriculum_mode(
     db: Database,

@@ -8,7 +8,7 @@ import pytest_asyncio
 
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import record_review
+from dsa_coach.tools.progress_review import record_review
 from tests.attempt_helpers import prove, queue_session
 
 

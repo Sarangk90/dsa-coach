@@ -228,7 +228,10 @@
   .studio-stats > :first-child { grid-column: span 2; }
 }
 @media (pointer: coarse) {
-  .studio-header button, .studio-intro button, .studio-composer button { min-height: 44px; }
+  .studio-header button, .studio-intro button, .studio-composer button,
+  .studio-drawer button { min-height: 44px; }
+  /* iPhones zoom the page when a smaller text field gets the focus. */
+  textarea, input, select { font-size: 16px !important; }
 }
 
 .checkpoint { margin-block: 1rem; font-size: .9rem; line-height: 1.55; }
@@ -358,6 +361,10 @@
 }
 .studio-drawer .result-card, .studio-drawer .result-note { margin: 0; border-radius: 0; flex: none; }
 .studio-drawer .result-card { max-height: 38dvh; overflow-y: auto; }
+/* On a short screen, the open card takes the place of the problem and the run output. */
+@media (max-width: 63.99rem) and (max-height: 51rem) {
+  .studio-drawer:has(.result-card) :is(.problem-statement, .run-output) { display: none; }
+}
 .result-note {
   display: flex;
   align-items: center;

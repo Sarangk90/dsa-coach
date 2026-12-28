@@ -25,12 +25,12 @@ Ask as many questions as you like. Questions and hints never cost anything.
 |---|---|
 | To do | Not started |
 | Learning | You worked on it, with a solution or before the app kept evidence |
-| Explained | You explained the approach, why it works, an edge case and the cost, on your own |
+| Explained | You explained an efficient approach, why it works, an edge case and the cost, on your own |
 | Coded | You coded it on your own and all tests passed |
 | Verified | You did both |
 | Interview-ready | You recalled it on your own at least 5 days later |
 
-The coach decides if an explanation is correct, and it can be wrong. `gpt-6-sol` passed an accuracy check on 2026-12-27 ([results](docs/superpowers/plans/2026-12-26-phase-2-accuracy-results.md)). If you use another model, run `scripts/eval_explanations.py` first (paid).
+The coach decides if an explanation is correct, and it can be wrong. `gpt-6-sol` passed an accuracy check on 2026-12-27 ([results](docs/superpowers/plans/2026-12-26-phase-2-accuracy-results.md)). With any other model, including the default `claude-sonnet-5`, the **Explained** and **Verified** states stay off. Your explanations are still saved. To turn the states on, run `scripts/eval_explanations.py` with that model (paid). If it passes, add the model to `CHECKED_COACHES` in `dsa_coach/domain/credit.py`.
 
 - After a session, a card says what you showed and what comes next. It uses only stored evidence.
 - If you are stuck, the coach can ask if you want to revisit the problem tomorrow. Only you decide.
@@ -72,6 +72,22 @@ python coach.py
 Options:
 - `python coach.py --port 8000` — run on a custom localhost port
 - `python coach.py --no-browser` — start without auto-opening a browser tab
+- `python coach.py --phone` — also open the studio on your phone
+
+## Use it on your phone
+
+You need [Tailscale](https://tailscale.com/download) on this computer and on your phone, signed in to the same account.
+
+1. Run `python coach.py --phone`.
+2. The first time, Tailscale can show a link in the terminal. Open it and allow Serve with HTTPS.
+3. On your phone, open the `https://….ts.net` address from the terminal.
+
+On the phone you can read problems, talk to the coach, explain, review and finish. You cannot run or edit code there.
+
+- The app stays on `127.0.0.1`. Tailscale passes requests to it and says who sent them. The app accepts only the account that owns this computer, so other people in your network and the public internet are refused.
+- There is no separate login. Anyone who holds your unlocked phone can use the app.
+- Phone access stops when you stop the app. A Mac stays awake until then, but not with its lid closed.
+- HTTPS puts your computer's name and network name in a public list of certificates.
 
 ## Development & Verification
 
@@ -83,7 +99,7 @@ make test-e2e        # Playwright functional E2E suite (mocked LLM, isolated tem
 
 ## Environment Variables
 
-- `LLM_PROVIDER`: `"anthropic"` (default) or `"openai"`
+- `LLM_PROVIDER`: `"anthropic"` (default) or `"openai"`. If it has no API key, the other provider answers
 - `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: API keys
 - `ANTHROPIC_WORKSPACE_ID`: Required for unscoped Anthropic API keys
 - `OPENAI_MODEL`: OpenAI model (default: `gpt-6-sol`; also supports `gpt-6.2-sol` with `OPENAI_REASONING_EFFORT=low`)

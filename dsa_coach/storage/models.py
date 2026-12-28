@@ -71,37 +71,6 @@ class UserProfile(BaseModel):
     )
 
 
-class PatternProgress(BaseModel):
-    """Progress for a specific pattern."""
-
-    id: str = Field(description="Unique ID (user_id + pattern_id)")
-    user_id: str = Field(default="default")
-    pattern_id: str = Field(description="Pattern identifier (e.g., sliding_window)")
-    progress: int = Field(
-        default=0,
-        ge=0,
-        le=100,
-        description="Progress score 0-100 (scaled by pattern size)",
-    )
-    quests_completed: int = Field(
-        default=0, description="Quests completed for this pattern"
-    )
-    quests_total: int = Field(
-        default=0, description="Total essential quests for pattern"
-    )
-    concepts_understood: list[str] = Field(
-        default_factory=list, description="Understood concepts"
-    )
-    concepts_total: int = Field(default=0, description="Total concepts in pattern")
-    last_practiced: datetime | None = Field(
-        default=None, description="Last practice timestamp"
-    )
-    next_review: datetime | None = Field(
-        default=None, description="Spaced repetition due date"
-    )
-    mastered: bool = Field(default=False, description="Pattern mastery achieved")
-
-
 class QuestCompletion(BaseModel):
     """Record of a completed quest."""
 
@@ -110,7 +79,6 @@ class QuestCompletion(BaseModel):
     quest_id: str = Field(description="Quest identifier")
     pattern_id: str = Field(description="Pattern this quest belongs to")
     completed_at: datetime = Field(default_factory=datetime.now)
-    time_minutes: int | None = Field(default=None, description="Time taken in minutes")
     hints_used: int = Field(default=0, description="Number of hints used")
     success: bool = Field(default=True, description="Completed successfully")
     review_count: int = Field(default=0, description="Number of reviews done")
@@ -135,7 +103,6 @@ class PracticeEvent(BaseModel):
     event_type: str = Field(description="Type: 'solve' | 'review'")
     event_date: datetime = Field(default_factory=datetime.now)
     success: bool = Field(default=True, description="Whether the attempt succeeded")
-    time_minutes: int | None = Field(default=None)
     hints_used: int = Field(default=0)
     was_blind: bool | None = None
     recognition_recorded: bool = False
@@ -219,71 +186,3 @@ class ConceptUnderstanding(BaseModel):
 
 
 # ==================== Deep Student Model (v4) ====================
-
-
-class Mistake(BaseModel):
-    """Track mistakes for pattern recognition and adaptive coaching."""
-
-    id: str = Field(description="Unique ID (UUID)")
-    user_id: str = Field(default="default")
-    quest_id: str = Field(description="Quest where mistake occurred")
-    pattern_id: str = Field(description="Pattern associated with mistake")
-    mistake_type: str = Field(
-        description="Type: off_by_one, edge_case, wrong_pattern, complexity, syntax"
-    )
-    description: str = Field(description="Description of the mistake")
-    lesson_learned: str | None = Field(
-        default=None, description="What was learned from this"
-    )
-    logged_at: datetime = Field(default_factory=datetime.now)
-    recurrence_count: int = Field(
-        default=1, description="How many times this mistake type occurred"
-    )
-
-
-class DailyLog(BaseModel):
-    """Daily activity log for engagement tracking."""
-
-    id: str = Field(description="Unique ID (user_id + date)")
-    user_id: str = Field(default="default")
-    date: str = Field(description="Date in YYYY-MM-DD format")
-    problems_solved: int = Field(default=0, description="Problems solved this day")
-    time_spent_mins: int = Field(
-        default=0, description="Time spent learning in minutes"
-    )
-    patterns_worked: list[str] = Field(
-        default_factory=list, description="Patterns worked on"
-    )
-    hints_used: int = Field(default=0, description="Hints used this day")
-
-
-class Milestone(BaseModel):
-    """Track achievements and wins for positive reinforcement."""
-
-    id: str = Field(description="Unique ID (UUID)")
-    user_id: str = Field(default="default")
-    milestone_type: str = Field(
-        description="Type: pattern_mastered, streak, no_hints, speed_improvement"
-    )
-    pattern_id: str | None = Field(
-        default=None, description="Associated pattern if applicable"
-    )
-    quest_id: str | None = Field(
-        default=None, description="Associated quest if applicable"
-    )
-    description: str = Field(description="Human-readable description of achievement")
-    achieved_at: datetime = Field(default_factory=datetime.now)
-
-
-class TeachingHistory(BaseModel):
-    """Track what concepts have been taught and student response."""
-
-    id: str = Field(description="Unique ID (user_id + pattern_id + concept)")
-    user_id: str = Field(default="default")
-    pattern_id: str = Field(description="Pattern this concept belongs to")
-    concept: str = Field(description="Concept that was taught")
-    explanation_count: int = Field(default=1, description="Number of times explained")
-    last_explained: datetime = Field(default_factory=datetime.now)
-    student_response: str = Field(
-        default="unknown", description="Response: understood, confused, partially"
-    )

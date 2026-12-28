@@ -1,3 +1,4 @@
+import { isRemote } from "../../api/client";
 import { createContext, useContext, isValidElement, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -104,7 +105,7 @@ export function MessageTurn({
   const [showThought, setShowThought] = useState(false);
 
   const editButton = (code: string) =>
-    onEditCode && !isStreaming && code.trim() ? (
+    onEditCode && !isRemote() && !isStreaming && code.trim() ? (
       <button type="button" className="studio-edit-code" onClick={() => onEditCode(code)}>
         <SquareCode size={15} aria-hidden />
         Open in editor

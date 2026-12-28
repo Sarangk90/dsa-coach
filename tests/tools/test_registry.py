@@ -7,7 +7,7 @@ from typing import Literal
 
 import pytest
 
-from dsa_coach.tools import consolidated  # noqa: F401 - registers record_review
+import dsa_coach.tools  # noqa: F401 - registers the tools
 from dsa_coach.tools.registry import _TOOL_REGISTRY, ToolRegistry, tool
 
 
@@ -20,7 +20,7 @@ async def test_optional_int_param_schema_type_is_integer_not_string():
     this bit record_review's next_review_in_days override in production."""
     name = f"test_optional_int_tool_{uuid.uuid4().hex[:8]}"
 
-    @tool(name=name, description="test tool", category="test")
+    @tool(name=name, description="test tool")
     async def sample_tool(maybe_count: int | None = None, db=None):
         return {"maybe_count": maybe_count}
 
@@ -50,7 +50,7 @@ async def test_record_review_next_review_in_days_schema_type_is_integer():
 async def test_tool_decorator_builds_schema_and_execute_filters_kwargs():
     name = f"test_tool_{uuid.uuid4().hex[:8]}"
 
-    @tool(name=name, description="test tool", category="test")
+    @tool(name=name, description="test tool")
     async def sample_tool(
         required_name: str, count: int, enabled: bool = False, db=None
     ):
@@ -93,7 +93,7 @@ async def test_registry_execute_handles_unknown_and_tool_exceptions():
 
     name = f"test_error_tool_{uuid.uuid4().hex[:8]}"
 
-    @tool(name=name, description="error tool", category="test")
+    @tool(name=name, description="error tool")
     async def exploding_tool(required_param: str):
         raise RuntimeError(f"boom: {required_param}")
 
@@ -105,29 +105,14 @@ async def test_registry_execute_handles_unknown_and_tool_exceptions():
         _TOOL_REGISTRY.pop(name, None)
 
 
-@pytest.mark.asyncio
-async def test_registry_conversion_formats_respect_category_filter():
-    name = f"test_convert_tool_{uuid.uuid4().hex[:8]}"
-
-    @tool(name=name, description="convert me", category="test")
-    async def convert_tool(value: str):
-        return {"value": value}
-
-    try:
-        registry = ToolRegistry()
-        anthropic_all = registry.to_anthropic_tools()
-        openai_all = registry.to_openai_tools()
-
-        assert any(t["name"] == name for t in anthropic_all)
-        assert any(t["function"]["name"] == name for t in openai_all)
-
-        anthropic_consolidated = registry.to_anthropic_tools(consolidated_only=True)
-        openai_consolidated = registry.to_openai_tools(consolidated_only=True)
-
-        assert all(t["name"] != name for t in anthropic_consolidated)
-        assert all(t["function"]["name"] != name for t in openai_consolidated)
-    finally:
-        _TOOL_REGISTRY.pop(name, None)
+def test_the_order_of_the_tools_is_fixed():
+    """A new order would empty the prompt cache of the provider."""
+    names = [t["name"] for t in ToolRegistry().to_anthropic_tools()]
+    assert (names[0], names[-1], len(names)) == (
+        "get_curriculum_overview",
+        "show_visual_trace",
+        19,
+    )
 
 
 def test_tool_schema_omits_user_id_extracts_param_docs_and_literal_enum():
@@ -135,7 +120,7 @@ def test_tool_schema_omits_user_id_extracts_param_docs_and_literal_enum():
     :param ...: docstrings populate parameter descriptions."""
     name = f"test_schema_rich_{uuid.uuid4().hex[:8]}"
 
-    @tool(name=name, description="rich schema tool", category="test")
+    @tool(name=name, description="rich schema tool")
     async def rich_tool(
         db,
         action: Literal["create", "read"],

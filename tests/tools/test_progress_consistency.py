@@ -1,8 +1,4 @@
-"""Tests that pattern progress stays consistent with the live curriculum.
-
-These guard against the stale-cache class of bug where pattern_progress
-counters drift from the curriculum totals / quest_completions source of truth.
-"""
+"""Tests that pattern progress stays consistent with the live curriculum."""
 
 from datetime import datetime
 from pathlib import Path
@@ -10,16 +6,11 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import load_all_problems
 from dsa_coach.services.dashboard_service import get_pattern_standings
 from dsa_coach.storage.db import Database
-from dsa_coach.storage.models import PatternProgress, QuestCompletion
-from dsa_coach.tools.consolidated import (
-    complete_quest,
-    get_pattern_details,
-    start_quest,
-)
-from dsa_coach.tools.quest_helpers import _count_total_quests_for_pattern
-from tests.attempt_helpers import prove
+from dsa_coach.storage.models import QuestCompletion
+from dsa_coach.tools.pattern_learning import get_pattern_details
 
 GRAPH_QUESTS = [
     "graphs_number_of_islands",
@@ -40,35 +31,6 @@ async def test_db(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_complete_quest_refreshes_stale_quests_total(
-    test_db: Database, mock_workspace: Path
-):
-    """A stale quests_total is refreshed from the curriculum on completion."""
-    user_id = "default"
-    await test_db.upsert_pattern_progress(
-        PatternProgress(
-            id=f"{user_id}_two_pointers",
-            user_id=user_id,
-            pattern_id="two_pointers",
-            quests_total=4,  # stale: fast_track now has more
-        )
-    )
-
-    await start_quest(
-        db=test_db,
-        quest_id="two_pointers_3sum",
-        open_browser=False,
-        user_id=user_id,
-    )
-    await prove(test_db, "two_pointers_3sum", user_id=user_id)
-    await complete_quest(db=test_db, user_id=user_id)
-
-    pp = await test_db.get_pattern_progress(user_id, "two_pointers")
-    expected_total = _count_total_quests_for_pattern("two_pointers", "fast_track")
-    assert pp.quests_total == expected_total
-
-
-@pytest.mark.asyncio
 async def test_get_pattern_details_progress_uses_curriculum_total(test_db: Database):
     """get_pattern_details computes progress against the live curriculum total."""
     user_id = "default"
@@ -82,24 +44,12 @@ async def test_get_pattern_details_progress_uses_curriculum_total(test_db: Datab
                 completed_at=datetime.now(),
             )
         )
-    # Stale cache claims a smaller denominator.
-    await test_db.upsert_pattern_progress(
-        PatternProgress(
-            id=f"{user_id}_graphs",
-            user_id=user_id,
-            pattern_id="graphs",
-            quests_total=8,
-            quests_completed=6,
-            progress=71,
-        )
-    )
-
     details = await get_pattern_details(
         db=test_db, pattern_id="graphs", user_id=user_id
     )
     assert details.success
 
-    total = _count_total_quests_for_pattern("graphs", "fast_track")
+    total = sum(p["pattern_id"] == "graphs" for p in load_all_problems("fast_track"))
     standing = (await get_pattern_standings(test_db, user_id))["graphs"]
     assert standing.total == total
     assert details.data["all_quests_count"] == total

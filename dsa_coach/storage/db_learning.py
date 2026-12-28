@@ -34,19 +34,6 @@ class LearningMixin:
 
     # ==================== Concept Understanding Operations ====================
 
-    async def get_concept_understanding(
-        self, user_id: str, pattern_id: str, concept: str
-    ) -> ConceptUnderstanding | None:
-        """Get understanding record for a specific concept."""
-        async with self.conn.execute(
-            "SELECT * FROM concept_understanding WHERE user_id = ? AND pattern_id = ? AND concept = ?",
-            (user_id, pattern_id, concept),
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                return self._row_to_concept_understanding(row)
-            return None
-
     async def get_pattern_concepts(
         self, user_id: str, pattern_id: str
     ) -> list[ConceptUnderstanding]:
@@ -182,31 +169,6 @@ class LearningMixin:
             await self._commit_if_needed()
             return mistake_id
 
-    async def get_recent_mistakes(self, user_id: str, limit: int = 5) -> list[dict]:
-        """Get most recent mistakes."""
-        mistakes = []
-        async with self.conn.execute(
-            """
-            SELECT * FROM mistakes WHERE user_id = ?
-            ORDER BY logged_at DESC LIMIT ?
-            """,
-            (user_id, limit),
-        ) as cursor:
-            async for row in cursor:
-                mistakes.append(
-                    {
-                        "id": row["id"],
-                        "quest_id": row["quest_id"],
-                        "pattern_id": row["pattern_id"],
-                        "mistake_type": row["mistake_type"],
-                        "description": row["description"],
-                        "lesson_learned": row["lesson_learned"],
-                        "logged_at": row["logged_at"],
-                        "recurrence_count": row["recurrence_count"],
-                    }
-                )
-        return mistakes
-
     async def get_pattern_mistakes(self, user_id: str, pattern_id: str) -> list[dict]:
         """Get all mistakes for a specific pattern, ordered by recurrence desc."""
         mistakes = []
@@ -281,7 +243,6 @@ class LearningMixin:
         self,
         user_id: str,
         problems_delta: int = 0,
-        time_delta_mins: int = 0,
         hints_delta: int = 0,
         pattern_worked: str | None = None,
     ) -> None:
@@ -302,11 +263,10 @@ class LearningMixin:
 
             await self.conn.execute(
                 """
-                INSERT INTO daily_logs (id, user_id, date, problems_solved, time_spent_mins, hints_used, patterns_worked)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO daily_logs (id, user_id, date, problems_solved, hints_used, patterns_worked)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, date) DO UPDATE SET
                     problems_solved = problems_solved + ?,
-                    time_spent_mins = time_spent_mins + ?,
                     hints_used = hints_used + ?,
                     patterns_worked = ?
                 """,
@@ -315,11 +275,9 @@ class LearningMixin:
                     user_id,
                     today,
                     problems_delta,
-                    time_delta_mins,
                     hints_delta,
                     json.dumps(patterns),
                     problems_delta,
-                    time_delta_mins,
                     hints_delta,
                     json.dumps(patterns),
                 ),
@@ -333,7 +291,6 @@ class LearningMixin:
         totals: dict[str, Any] = {
             "sessions": 0,
             "problems_solved": 0,
-            "time_mins": 0,
             "patterns": set(),
         }
 
@@ -348,7 +305,6 @@ class LearningMixin:
             async for row in cursor:
                 totals["sessions"] += 1
                 totals["problems_solved"] += row["problems_solved"]
-                totals["time_mins"] += row["time_spent_mins"]
                 patterns = json.loads(row["patterns_worked"])
                 totals["patterns"].update(patterns)
 

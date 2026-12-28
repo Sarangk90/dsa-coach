@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from dsa_coach.agent.sdk_agent import SDKCoachAgent
-from dsa_coach.agent.workflows import SessionMode
+from dsa_coach.agent.workflows import TOOL_AVAILABILITY, SessionMode
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.domain.credit import POINTS
 from dsa_coach.services.attempts import (
@@ -17,7 +17,7 @@ from dsa_coach.services.attempts import (
 )
 from dsa_coach.services.practice import practice_activity, slot
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import manage_solution
+from dsa_coach.tools.progress_review import manage_solution
 from dsa_coach.tools.registry import ToolRegistry
 from tests.attempt_helpers import (
     SOLUTION,
@@ -108,7 +108,6 @@ def explain(*points: str, ago: int = 0):
 async def test_questions_and_hints_leave_full_credit(coach):  # scenarios 1, 2
     for text in ["Can the array be empty?", "Is O(n^2) too slow?", "I need a hint"]:
         await coach.turn(text, reply="Think about what a hashmap lets you look up.")
-    await coach.turn("Another hint", tools=[("get_hint", {"level": "low"})])
     [result] = await coach.turn(FULL_EXPLANATION, tools=[explain()])
     assert result["success"], result
     assert (await coach.finish()).credit == "explained"
@@ -602,3 +601,22 @@ def test_prompts_ask_for_a_check_before_a_record():
     tool = ToolRegistry().get_tool("record_explanation")
     assert "every valid input" in tool.description
     assert "both time and space" in tool.description
+
+
+def test_prompts_ask_for_one_efficient_solution():
+    core = (Path("dsa_coach/ai/skills") / "core.md").read_text()
+    tool = ToolRegistry().get_tool("record_explanation").description
+    assert "The approach must be efficient" in core
+    assert "All parts belong to one solution" in core
+    for text in (core, tool):
+        assert "brute force" in text
+        assert "need not be the fastest" in text  # O(n log n) is enough
+        assert "all subsets" in text  # exhaustive search can be the best answer
+        assert "same subproblem" in text  # exponential recursion is a brute force
+        assert "also in a later message" in text
+
+
+def test_the_coach_has_no_hint_tool():
+    """No problem has stored hints, so the tool always failed."""
+    assert ToolRegistry().get_tool("get_hint") is None
+    assert not any("get_hint" in names for names in TOOL_AVAILABILITY.values())

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from dsa_coach.ai.client import PREFERRED_PROVIDER, check_ai_available
+from dsa_coach.ai.client import active_provider, check_ai_available
 from dsa_coach.api.state import AppState
+from dsa_coach.remote import is_remote
 from dsa_coach.services.dashboard_service import (
     DEFAULT_DAILY_REVIEW_CAP,
     get_dashboard_summary,
@@ -32,9 +33,10 @@ async def bootstrap(request: Request) -> dict:
     return {
         "csrf_token": st.csrf_token,
         "version": "1.0.0",
+        "remote": is_remote(),
         "ai": {
             "available": ai_ok,
-            "provider": PREFERRED_PROVIDER,
+            "provider": active_provider(),
             "message": ai_msg,
         },
     }

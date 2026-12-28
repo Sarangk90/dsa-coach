@@ -6,7 +6,8 @@ import pytest
 import pytest_asyncio
 
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import complete_quest, record_review, start_quest
+from dsa_coach.tools.progress_review import record_review
+from dsa_coach.tools.session_quest import complete_quest, start_quest
 from tests.attempt_helpers import prove, queue_session
 
 
@@ -23,7 +24,6 @@ async def test_complete_quest_logs_solve_event(test_db):
     await start_quest(
         db=test_db,
         quest_id="arrays_hashing_two_sum",
-        open_browser=False,
         user_id="u",
     )
     await prove(test_db, user_id="u", shown=True)

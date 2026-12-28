@@ -169,7 +169,6 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
                             name="start_quest",
                             arguments={
                                 "quest_id": "arrays_two_sum",
-                                "open_browser": False,
                             },
                         )
                     ],
@@ -196,7 +195,6 @@ async def test_run_stream_preserves_multi_iteration_text_and_refreshes_context(
     async with Database(tmp_path / "stream_iter.db") as db:
         agent = SDKCoachAgent(
             db=db,
-            allow_browser=False,
             solutions_dir=tmp_path / "solutions",
         )
         await agent.initialize()
@@ -339,7 +337,6 @@ async def test_blind_mode_masks_session_api_sse_and_tools(tmp_path: Path, monkey
             if e == "tool_result" and d["name"] == "review_code"
         )
         assert rev_ev["data"]["pattern"] is None
-        assert rev_ev["data"]["hints"] == {}
 
         state_ev = next(d for e, d in parsed_events if e == "state_updated")
         assert state_ev["workflow_state"]["current_pattern"] is None
@@ -383,7 +380,6 @@ async def test_start_quest_uses_injected_solutions_dir_and_preserves_metadata(
     async with Database(tmp_path / "sol_dir.db") as db:
         agent = SDKCoachAgent(
             db=db,
-            allow_browser=False,
             solutions_dir=custom_sol_dir,
         )
         await agent.initialize()
@@ -395,10 +391,8 @@ async def test_start_quest_uses_injected_solutions_dir_and_preserves_metadata(
             db=db,
             user_id="default",
             session_id=sid,
-            allow_browser=False,
             solutions_dir=custom_sol_dir,
             quest_id="arrays_two_sum",
-            open_browser=False,
         )
         assert result.success
         assert Path(result.data["solution_file"]).is_relative_to(custom_sol_dir)
@@ -425,16 +419,16 @@ async def test_matrix_respects_explicit_future_days_and_list_patterns_avoids_n_p
         future_count = len(matrix["days"]) - 1 - today_idx
         assert future_count == 10
 
-        # Ensure list_patterns uses batch get_all_pattern_progress instead of N per-pattern selects.
-        per_pattern_calls = 0
-        orig = db.get_pattern_progress
+        # list_patterns reads all dates in one query, not one query per pattern.
+        calls = 0
+        orig = db.get_last_practised
 
-        async def _counting_get_pattern_progress(*args, **kwargs):
-            nonlocal per_pattern_calls
-            per_pattern_calls += 1
+        async def _counting(*args, **kwargs):
+            nonlocal calls
+            calls += 1
             return await orig(*args, **kwargs)
 
-        monkeypatch.setattr(db, "get_pattern_progress", _counting_get_pattern_progress)
+        monkeypatch.setattr(db, "get_last_practised", _counting)
         res = await list_patterns(db, mode="fast_track", user_id="default")
         assert res.success
-        assert per_pattern_calls == 0
+        assert calls == 1

@@ -10,7 +10,7 @@ the real curriculum data.
 from __future__ import annotations
 
 from dsa_coach.curriculum import get_curriculum_data
-from dsa_coach.tools.consolidated import get_curriculum_overview
+from dsa_coach.tools.curriculum_overview import get_curriculum_overview
 from dsa_coach.tools.registry import _TOOL_REGISTRY
 
 
@@ -67,7 +67,5 @@ async def test_get_curriculum_overview_never_echoes_raw_quests_json():
     assert "concepts" not in serialized_keys
 
 
-def test_get_curriculum_overview_is_registered_as_consolidated_tool():
-    registered = _TOOL_REGISTRY.get("get_curriculum_overview")
-    assert registered is not None
-    assert registered.category == "consolidated"
+def test_get_curriculum_overview_is_registered():
+    assert "get_curriculum_overview" in _TOOL_REGISTRY

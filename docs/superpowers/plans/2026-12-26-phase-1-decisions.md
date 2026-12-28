@@ -82,5 +82,5 @@ The plan is [here](2026-12-26-phase-1-learning-evidence.md).
 
 - all six minors entered the fix pass — each changes what the learner sees or an approved clarification (C3, C4, Review Focus 3) — cost: larger fix pass, no second review.
 - the day after help, the editor shows the helped code, so a rewrite counts as independent only after Blank Slate — recall with the solution on screen is not recall — cost: a learner who deletes the code by hand gets Learning that day.
-- a review tab where the learner chose View Saved and left open overnight can still give Coded after a small edit — rare; reviews start blank — cost: one false Coded.
+- a review tab where the learner chose View Saved and left open overnight can still give Coded after a small edit — rare; reviews start blank — cost: one false Coded. (Closed: the editor opens the attempt again on a new day. Queued reviews never show the saved file.)
 - accepted the reviewer's "Declined to judge" list — each is a documented limit or belongs to Phase 2.

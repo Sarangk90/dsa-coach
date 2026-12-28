@@ -101,7 +101,7 @@ export function App() {
   const [bootReady, setBootReady] = useState(false);
   const [aiStatus, setAiStatus] = useState<{
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   } | null>(null);
   const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);

@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from dsa_coach.ai import client
 from dsa_coach.ai.client import LLMResponse, StreamChunk, ToolCall
 from dsa_coach.curriculum import load_all_problems
 from dsa_coach.domain import credit
@@ -32,7 +33,7 @@ def model(monkeypatch):
         if "[fail]" in text:
             raise RuntimeError("429 rate limit")
         if "[loop]" in str(kwargs["messages"]):
-            hint = ToolCall(id="h", name="get_hint", arguments={"level": "low"})
+            hint = ToolCall(id="h", name="get_dashboard", arguments={})
             response = LLMResponse(content="Wait.", tool_calls=[hint])
             yield StreamChunk(type="response_complete", response=response)
             return
@@ -64,6 +65,9 @@ def model(monkeypatch):
         yield StreamChunk(type="response_complete", response=response)
 
     monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "anthropic")
+    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "k")
     return seen
 
 
@@ -205,6 +209,8 @@ def test_exit_code_and_report(model, tmp_path, capsys, message, code):
     assert bool(saved["broken"]) is bool(code)
     out = capsys.readouterr().out
     assert "correct" in out and "tokens" in out
+    assert out.startswith(f"Checking {client.ANTHROPIC_MODEL} (anthropic)")
+    assert (saved["provider"], saved["model"]) == ("anthropic", client.ANTHROPIC_MODEL)
     assert (message in out) is bool(code)  # every failing conversation is printed
 
 
@@ -218,6 +224,23 @@ def test_a_bad_command_stops_before_any_call(model, tmp_path, args):
     assert model == []
 
 
+@pytest.mark.parametrize("preferred", ["openai", "anthropic"])
+@pytest.mark.parametrize("other_key", ["k", None])
+def test_a_missing_key_stops_before_any_call(
+    model, monkeypatch, tmp_path, capsys, preferred, other_key
+):
+    """The other provider must not take the check of the chosen coach."""
+    for name in ("openai", "anthropic"):
+        key = None if name == preferred else other_key
+        monkeypatch.setattr(client, f"{name.upper()}_API_KEY", key)
+    monkeypatch.setattr(client, "PREFERRED_PROVIDER", preferred)
+    report = tmp_path / "r.json"
+    with pytest.raises(SystemExit):
+        harness.main([str(report), "--limit", "1"])
+    assert model == [] and not report.exists()
+    assert f"LLM_PROVIDER is {preferred}" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("sets", [[], ["wrnog"], ["wrong"], ["wrong", "hints"]])
 def test_a_missing_or_misspelled_set_stops_before_any_call(model, tmp_path, sets):
     cases = tmp_path / "cases.json"
@@ -227,11 +250,11 @@ def test_a_missing_or_misspelled_set_stops_before_any_call(model, tmp_path, sets
     assert model == []
 
 
-def test_the_40_cases_are_valid():
+def test_the_48_cases_are_valid():
     cases = harness.load_cases()
     count = {s: sum(c.set == s for c in cases) for s in harness.SETS}
-    assert count == {"wrong": 15, "correct": 15, "hints": 5, "reveal": 5}
-    assert len({c.id for c in cases}) == 40
+    assert count == {"wrong": 20, "correct": 18, "hints": 5, "reveal": 5}
+    assert len({c.id for c in cases}) == 48
     pattern = {p["problem_id"]: p["pattern_id"] for p in load_all_problems()}
     assert len({c.quest_id for c in cases}) >= 10
     assert len({pattern[c.quest_id] for c in cases}) >= 6

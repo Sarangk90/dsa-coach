@@ -65,9 +65,7 @@ async def test_start_quest_preserves_reviewing_and_simulating_modes_and_emits_op
                     next_review_in=1,
                 )
             )
-            agent = SDKCoachAgent(
-                db=db, allow_browser=False, solutions_dir=tmp_path / f"sol_{mode.value}"
-            )
+            agent = SDKCoachAgent(db=db, solutions_dir=tmp_path / f"sol_{mode.value}")
             await agent.initialize()
             await agent.set_mode(mode, blind_mode=blind)
 
@@ -141,9 +139,7 @@ async def test_start_quest_on_unsolved_problem_from_greeting_transitions_to_prac
     )
 
     async with Database(tmp_path / "sq_new.db") as db:
-        agent = SDKCoachAgent(
-            db=db, allow_browser=False, solutions_dir=tmp_path / "sol_new"
-        )
+        agent = SDKCoachAgent(db=db, solutions_dir=tmp_path / "sol_new")
         await agent.initialize()
         async for _ in agent.run_stream("Let's code Two Sum"):
             pass
@@ -161,7 +157,6 @@ async def test_start_quest_blind_mode_strips_pattern_from_solution_file(tmp_path
             db=db,
             quest_id="two_sum",
             user_id="default",
-            allow_browser=False,
             solutions_dir=tmp_path / "solutions",
             blind_mode=True,
         )

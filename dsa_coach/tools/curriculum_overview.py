@@ -69,7 +69,6 @@ def _compute_slice_counts() -> dict[str, int]:
         "doc paths. Fetch when picking next problems, celebrating a completed "
         "slice, or discussing the overall curriculum - don't guess these numbers."
     ),
-    category="consolidated",
 )
 async def get_curriculum_overview(db: Database, user_id: str = "default") -> ToolResult:
     """Return curated slice counts, top-5 problems, and reference docs.

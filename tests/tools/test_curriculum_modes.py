@@ -15,17 +15,21 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import (
+    CURRICULUM_MODES,
+    SELECTABLE_CURRICULUM_MODES,
+    find_quest,
+    get_curriculum_data,
+    load_all_problems,
+)
 from dsa_coach.storage.db import Database
-from dsa_coach.tools.consolidated import (
+from dsa_coach.tools.progress_review import record_review, review_code
+from dsa_coach.tools.quest_helpers import _get_active_mode
+from dsa_coach.tools.registry import ToolRegistry
+from dsa_coach.tools.session_quest import (
     complete_quest,
-    record_review,
     set_curriculum_mode,
     start_quest,
-)
-from dsa_coach.tools.quest_helpers import (
-    _count_total_quests_for_pattern,
-    _find_quest,
-    _get_active_mode,
 )
 from tests.attempt_helpers import prove
 
@@ -46,19 +50,10 @@ async def test_db(tmp_path: Path):
 
 def test_find_quest_resolves_neetcode_only_problem():
     """A neetcode-only problem must resolve via the cross-mode lookup."""
-    quest = _find_quest(NEETCODE_ONLY_QUEST)
+    quest = find_quest(NEETCODE_ONLY_QUEST)
     assert quest is not None
     assert quest["id"] == NEETCODE_ONLY_QUEST
     assert quest["pattern_id"] == NEETCODE_ONLY_PATTERN
-
-
-def test_count_total_quests_is_mode_aware_and_no_regression():
-    """neetcode-only patterns count their problems; fast_track patterns unchanged."""
-    # neetcode-only pattern resolves regardless of preferred mode
-    assert _count_total_quests_for_pattern(NEETCODE_ONLY_PATTERN) > 0
-    # fast_track pattern keeps its fast_track count when fast_track preferred
-    ft_total = _count_total_quests_for_pattern("arrays_hashing", "fast_track")
-    assert ft_total == 6
 
 
 @pytest.mark.asyncio
@@ -87,7 +82,6 @@ async def test_start_quest_explicit_mode_assigns_neetcode_problem(test_db: Datab
     result = await start_quest(
         db=test_db,
         mode="neetcode_150",
-        open_browser=False,
         user_id=user_id,
     )
     assert result.success
@@ -106,7 +100,7 @@ async def test_start_quest_honors_persisted_active_mode(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     # No explicit mode arg -> should read persisted active mode
-    result = await start_quest(db=test_db, open_browser=False, user_id=user_id)
+    result = await start_quest(db=test_db, user_id=user_id)
     assert result.success
     from dsa_coach.curriculum import get_problem_by_id
 
@@ -121,7 +115,7 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
     await set_curriculum_mode(db=test_db, mode="neetcode_150", user_id=user_id)
 
     started = await start_quest(
-        db=test_db, quest_id=NEETCODE_ONLY_QUEST, open_browser=False, user_id=user_id
+        db=test_db, quest_id=NEETCODE_ONLY_QUEST, user_id=user_id
     )
     assert started.success
 
@@ -141,3 +135,38 @@ async def test_cross_mode_review_is_seamless(test_db: Database):
         db=test_db, quest_id=NEETCODE_ONLY_QUEST, success=True, user_id=user_id
     )
     assert reviewed.success
+
+
+def test_the_coach_is_offered_only_tracks_that_have_problems():
+    tools = {t["name"]: t["input_schema"] for t in ToolRegistry().to_anthropic_tools()}
+    tracks = ["fast_track", "neetcode_150"]
+    for name in ("list_patterns", "get_pattern_details"):
+        assert tools[name]["properties"]["mode"]["enum"] == tracks, name
+    assert set(get_curriculum_data()["curriculum"]) == set(CURRICULUM_MODES)
+    assert tracks == CURRICULUM_MODES and set(tracks) == SELECTABLE_CURRICULUM_MODES
+    for track in tracks:
+        assert load_all_problems(track)
+
+
+def test_the_curriculum_file_holds_only_the_curriculum():
+    """The repository is public, so it must not hold a learner's profile."""
+    data = get_curriculum_data()
+    assert set(data) == {"metadata", "curriculum"}
+    assert "user_profile" not in data["metadata"]
+
+
+def test_the_coach_is_not_offered_templates_or_hints_that_do_not_exist():
+    tools = {t["name"]: t for t in ToolRegistry().to_anthropic_tools()}
+    solution = tools["manage_solution"]
+    assert solution["input_schema"]["properties"]["action"]["enum"] == [
+        "create",
+        "read",
+        "list",
+    ]
+    assert "template" not in str(solution)
+
+
+@pytest.mark.asyncio
+async def test_a_code_review_has_no_empty_hints(test_db):
+    res = await review_code(db=test_db, code="x = 1", quest_id="arrays_hashing_two_sum")
+    assert res.success and "hints" not in res.data

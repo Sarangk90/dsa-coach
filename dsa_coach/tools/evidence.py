@@ -102,7 +102,6 @@ async def finish_message(db: Database, result: FinishResult) -> ToolResult:
         "single hints, or naming a data structure. It costs the student nothing. "
         "They can recall the solution on their own from tomorrow."
     ),
-    category="consolidated",
     args_schema=ShowSolutionInput,
 )
 async def show_solution(
@@ -122,17 +121,21 @@ async def show_solution(
         "Record which parts of the open problem the student's messages explain "
         "correctly. Call it in the same turn, each time a part is correct. If an "
         "earlier message already showed a part, pass messages_ago. "
-        "approach: an idea that gives the right answer for every valid input, not "
-        "only a clear plan. why: why that idea is correct. "
+        "approach: an efficient idea that gives the right answer for every valid "
+        "input. A brute force does not count, nor does plain recursion that solves "
+        "the same subproblem again. It need not be the fastest idea. An exhaustive "
+        "search counts only if the output lists every result, such as all subsets. "
+        "why: why that idea is correct. "
         "edge_cases: at least one edge case and what happens. complexity: both time "
-        "and space. First look for a small input that breaks the idea. If you "
+        "and space. All parts must be about that one approach: parts about a wrong "
+        "idea or a brute force do not count, also in a later message. "
+        "First look for a small input that breaks the idea. If you "
         "find one, do not record that part. A missing detail, such as a base case, or "
         "loose wording is not wrong: record the part and ask about the detail. "
         "Judge the meaning only: short, dictated, informal or unpunctuated "
         "answers count. Do not record a guess, a question, 'I get it', or something "
         "that you said and the student only agreed to."
     ),
-    category="consolidated",
     args_schema=RecordExplanationInput,
 )
 async def record_explanation(
@@ -190,7 +193,6 @@ async def record_explanation(
         "the student wants to stop. It records nothing: only the student can decide. "
         "Never say that a miss is recorded."
     ),
-    category="consolidated",
     args_schema=SuggestMissInput,
 )
 async def suggest_miss(

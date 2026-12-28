@@ -30,6 +30,11 @@ I ran the app at 375 × 812 with a mocked model, and read the code.
 
 ## Private access
 
+**Built on 2026-12-27**, with these differences. `python coach.py --phone` replaces
+`COACH_REMOTE_HOST`: it reads the address from Tailscale. Only the Tailscale account that owns
+the computer gets in. A remote session can still create a missing starter file, which never
+replaces a file. The guided session and rewards below are not built.
+
 The app stays on `127.0.0.1`. Tailscale Serve passes requests to it over HTTPS. A setting,
 `COACH_REMOTE_HOST`, allows one exact host name. It is empty by default.
 

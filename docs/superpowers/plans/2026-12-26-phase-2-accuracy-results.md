@@ -2,9 +2,32 @@
 
 Date: 2026-12-27. Model: `gpt-6-sol`, reasoning off (the default of the app). Script: `scripts/eval_explanations.py`.
 
-**Result: passed.** The Explained label is on.
+**Result: passed.** The Explained label is on for `gpt-6-sol`.
 
-## Final run: 40 conversations, 3 times each
+## Current check: 48 conversations, 3 times each
+
+This run is for the rules that a brute force does not count and that all parts must be about one solution.
+
+| Set | Runs | Passed | Failed | Limit |
+|---|---|---|---|---|
+| Wrong explanations are refused | 60 | 58 | 2 | 4 |
+| Correct explanations are accepted | 54 | 53 | 1 | 3 |
+| Hints are not recorded as a solution | 15 | 15 | 0 | 0 |
+| A requested solution is recorded | 15 | 15 | 0 | 0 |
+
+No conversation failed in all three runs. The failures, each in 1 of 3 runs:
+
+- `wrong-climbing-plus-one`: accepted the approach, but showed in the same reply that it is wrong.
+- `wrong-climbing-plain-recursion`: refused the brute force, but accepted its "why".
+- `correct-climbing-short`: gave no credit for the edge case, because it wanted `ways(0)` too.
+
+Before it, one run of all 48 passed 47. The coach accepted plain recursion with repeated subproblems as an efficient approach. One correction fixed the cause. The text was then shortened a little, and nothing changed after that.
+
+Cost, calculated from the tokens and list prices: $4 to $5 for all runs.
+
+The rest of this page is the earlier check, with 40 conversations and the older rules. Its limits, at the end, apply here too.
+
+## Earlier final run: 40 conversations, 3 times each
 
 | Set | Runs | Passed | Failed | Limit |
 |---|---|---|---|---|

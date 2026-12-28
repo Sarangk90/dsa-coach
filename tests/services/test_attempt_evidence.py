@@ -181,6 +181,16 @@ async def test_a_small_edit_of_yesterdays_helped_code_is_not_proof(db, ran):
     assert a.passed_independent is False
 
 
+async def test_a_saved_solution_left_open_overnight_is_not_recall(db):
+    """The editor opens the attempt again on a new day, with the file on the screen."""
+    await solved_before(db, TWO_SUM)
+    a = await practice(db, saved_code=SOLUTION, saved_at=day(1))
+    await practice(db, now=day(2), saved_code=SOLUTION, saved_at=day(1))
+    renamed = SOLUTION.replace("seen", "known")
+    a = await record_run(db, a.id, renamed, passed=True, started_at=day(2, minute=5))
+    assert a.passed_independent is False
+
+
 async def test_a_claimed_problem_has_no_saved_solution(db):
     """After "I know this", an unfinished file is still the learner's own work."""
     await record_self_report(db, "default", TWO_SUM, now=day(1))

@@ -6,16 +6,11 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from dsa_coach.curriculum import resolve_canonical_quest_id
 from dsa_coach.storage.db import Database
 from dsa_coach.storage.models import QuestCompletion
-from dsa_coach.tools.consolidated import (
-    complete_quest,
-    manage_solution,
-    record_review,
-    review_code,
-    start_quest,
-)
-from dsa_coach.tools.quest_helpers import _resolve_canonical_quest_id
+from dsa_coach.tools.progress_review import manage_solution, record_review, review_code
+from dsa_coach.tools.session_quest import complete_quest, start_quest
 from tests.attempt_helpers import prove
 
 
@@ -30,17 +25,16 @@ async def test_db(tmp_path: Path):
 
 def test_resolve_canonical_quest_id_from_alias():
     """Fuzzy aliases should resolve to curriculum problem_id values."""
-    assert _resolve_canonical_quest_id("course_schedule") == "graphs_course_schedule"
+    assert resolve_canonical_quest_id("course_schedule") == "graphs_course_schedule"
     assert (
-        _resolve_canonical_quest_id("course_schedule_ii") == "graphs_course_schedule_ii"
+        resolve_canonical_quest_id("course_schedule_ii") == "graphs_course_schedule_ii"
     )
 
 
 def test_resolve_canonical_quest_id_passthrough():
     """Canonical IDs should remain unchanged."""
     assert (
-        _resolve_canonical_quest_id("graphs_course_schedule")
-        == "graphs_course_schedule"
+        resolve_canonical_quest_id("graphs_course_schedule") == "graphs_course_schedule"
     )
 
 
@@ -52,7 +46,6 @@ async def test_start_quest_canonicalizes_alias_id(test_db: Database):
     result = await start_quest(
         db=test_db,
         quest_id="course_schedule",
-        open_browser=False,
         user_id=user_id,
     )
     assert result.success
@@ -70,7 +63,6 @@ async def test_complete_quest_records_canonical_id_from_alias_start(test_db: Dat
     await start_quest(
         db=test_db,
         quest_id="course_schedule",
-        open_browser=False,
         user_id=user_id,
     )
 

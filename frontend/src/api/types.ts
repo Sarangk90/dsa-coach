@@ -10,9 +10,11 @@ export type CurriculumSource = "fast_track" | "neetcode_150" | "all";
 export interface BootstrapResponse {
   csrf_token: string;
   version: string;
+  /** This page is open on another device, such as a phone. */
+  remote: boolean;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }
@@ -100,7 +102,7 @@ export interface DashboardSummary {
   } | null;
   ai: {
     available: boolean;
-    provider: string;
+    provider: string | null;
     message: string;
   };
 }
@@ -138,11 +140,7 @@ export interface PatternProblem {
   retrievability?: number | null;
   stability_days?: number | null;
   memory_summary?: string | null;
-  urgency: string;
   next_review_date: string | null;
-  review_count: number;
-  hints_used: number;
-  last_practiced: string | null;
 }
 
 export interface MasteryBreakdown {
@@ -168,32 +166,14 @@ export interface PatternRoadmap {
   testable: number;
   practise_next: string | null;
   interview_ready: number;
-  overdue_count: number;
-  due_today_count: number;
   mastered: boolean;
   memory_state?: MemoryState;
-  avg_retrievability?: number | null;
   avg_stability_days?: number;
   memory_summary?: string;
   recognition_state?: MemoryState | "untested";
   mastery_breakdown?: MasteryBreakdown;
-  concepts: { concept: string; understood: boolean; notes: string }[];
-  mistakes: {
-    id: string;
-    quest_id: string;
-    mistake_type: string;
-    description: string;
-    lesson_learned: string | null;
-    recurrence_count: number;
-  }[];
   takeaways: PatternTakeaway[];
   problems: PatternProblem[];
-}
-
-export interface MatrixCellEvent {
-  event_type: string;
-  success: boolean;
-  time_minutes: number | null;
 }
 
 export interface MatrixResponse {
@@ -204,7 +184,6 @@ export interface MatrixResponse {
     pattern_name: string;
     done: number;
     total: number;
-    concept_notes: { concept: string; notes: string; understood: boolean }[];
     problems: {
       problem_id: string;
       name: string;
@@ -214,17 +193,9 @@ export interface MatrixResponse {
       mastery_state: MasteryState;
       solved: boolean;
       earlier_solve: boolean;
-      first_solved: string | null;
       next_review_date: string | null;
       leetcode_url: string;
       cells: Record<string, string>;
-      cell_events: Record<string, MatrixCellEvent>;
-      mistakes: {
-        mistake_type: string;
-        description: string;
-        lesson_learned: string | null;
-        recurrence_count: number;
-      }[];
     }[];
   }[];
 }

@@ -30,14 +30,12 @@ async def test_add_and_get_practice_event(test_db):
         pattern_id="p1",
         event_type="solve",
         success=True,
-        time_minutes=20,
         hints_used=1,
     )
     events = await test_db.get_practice_events("u")
     assert len(events) == 1
     assert events[0].event_type == "solve"
     assert events[0].quest_id == "q1"
-    assert events[0].time_minutes == 20
     assert events[0].success is True
 
 

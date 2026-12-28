@@ -84,20 +84,22 @@ class QuestMixin:
         return completions
 
     async def upsert_quest_completion(self, completion: QuestCompletion) -> None:
-        """Create or update quest completion."""
+        """Create or update quest completion.
+
+        An old ``time_minutes`` value stays in its column: nothing writes it now.
+        """
         completion.id = f"{completion.user_id}_{completion.quest_id}"
         async with self._write_guard():
             await self.conn.execute(
                 """
                 INSERT INTO quest_completions (
-                    id, user_id, quest_id, pattern_id, completed_at, time_minutes,
+                    id, user_id, quest_id, pattern_id, completed_at,
                     hints_used, success, review_count, last_reviewed, next_review_in,
                     stability_days, peak_stability_days
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, quest_id) DO UPDATE SET
                     completed_at = excluded.completed_at,
-                    time_minutes = excluded.time_minutes,
                     hints_used = excluded.hints_used,
                     success = excluded.success,
                     review_count = excluded.review_count,
@@ -112,7 +114,6 @@ class QuestMixin:
                     completion.quest_id,
                     completion.pattern_id,
                     completion.completed_at.isoformat(),
-                    completion.time_minutes,
                     completion.hints_used,
                     1 if completion.success else 0,
                     completion.review_count,
@@ -133,7 +134,6 @@ class QuestMixin:
         pattern_id: str,
         event_type: str,
         success: bool = True,
-        time_minutes: int | None = None,
         hints_used: int = 0,
         event_date: datetime | None = None,
         assistance_tracked: bool = False,
@@ -150,9 +150,9 @@ class QuestMixin:
                 """
                 INSERT INTO practice_events
                     (id, user_id, quest_id, pattern_id, event_type, event_date,
-                     success, time_minutes, hints_used, assistance_tracked,was_blind,recognition_recorded,
+                     success, hints_used, assistance_tracked,was_blind,recognition_recorded,
                      credit, attempt_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_id,
@@ -162,7 +162,6 @@ class QuestMixin:
                     event_type,
                     when.isoformat(),
                     1 if success else 0,
-                    time_minutes,
                     hints_used,
                     1 if assistance_tracked else 0,
                     was_blind,
@@ -198,7 +197,6 @@ class QuestMixin:
                         event_type=row["event_type"],
                         event_date=datetime.fromisoformat(row["event_date"]),
                         success=bool(row["success"]),
-                        time_minutes=row["time_minutes"],
                         hints_used=row["hints_used"],
                         was_blind=row["was_blind"],
                         recognition_recorded=row["recognition_recorded"],
@@ -222,7 +220,6 @@ class QuestMixin:
             quest_id=row["quest_id"],
             pattern_id=row["pattern_id"],
             completed_at=datetime.fromisoformat(row["completed_at"]),
-            time_minutes=row["time_minutes"],
             hints_used=row["hints_used"],
             success=bool(row["success"]),
             review_count=row["review_count"],

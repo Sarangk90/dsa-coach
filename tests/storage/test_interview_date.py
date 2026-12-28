@@ -37,10 +37,11 @@ async def test_set_and_get_interview_date(test_db):
 
 @pytest.mark.asyncio
 async def test_set_interview_date_preserves_other_fields(test_db):
-    p = await test_db.get_or_create_profile("u1")
-    p.name = "Sarang"
-    p.quests_completed = 5
-    await test_db.update_profile(p)
+    await test_db.get_or_create_profile("u1")
+    await test_db.conn.execute(
+        "UPDATE user_profiles SET name = 'Sarang', quests_completed = 5 WHERE id = 'u1'"
+    )
+    await test_db.conn.commit()
 
     await test_db.set_interview_date("u1", "2026-06-14")
 

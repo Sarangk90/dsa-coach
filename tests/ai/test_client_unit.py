@@ -7,25 +7,22 @@ from types import SimpleNamespace
 import pytest
 
 from dsa_coach.ai import client
+from dsa_coach.ai.formatting import ToolResult, format_tool_result_for_anthropic
 
 
-def test_token_usage_properties_and_display():
+def test_token_usage_percentage():
     usage = client.TokenUsage(
         input_tokens=150000, output_tokens=5000, context_limit=200000
     )
 
-    assert usage.total_tokens == 155000
     assert usage.percentage_used == 75.0
-    assert usage.is_warning_threshold is True
-    assert usage.format_display() == "150,000/200,000 (75.0%)"
 
 
-def test_token_usage_percentage_and_display_include_cache_tokens():
+def test_token_usage_percentage_includes_cache_tokens():
     """Once caching is on, `input_tokens` is only the uncached remainder.
 
-    percentage_used/format_display must include cache_read_tokens and
-    cache_creation_tokens too, or the context-window warning would silently
-    under-report real usage after prompt caching is enabled.
+    percentage_used must include cache_read_tokens and cache_creation_tokens
+    too, or it would silently under-report real usage with prompt caching.
     """
     usage = client.TokenUsage(
         input_tokens=2000,
@@ -37,7 +34,6 @@ def test_token_usage_percentage_and_display_include_cache_tokens():
 
     # total prompt size = input (2000) + cache_read (17000) + cache_creation (1000) = 20000
     assert usage.percentage_used == 10.0
-    assert usage.format_display() == "20,000/200,000 (10.0%)"
 
 
 def test_flatten_system_blocks_handles_str_and_list():
@@ -64,156 +60,6 @@ def test_check_ai_available_prefers_anthropic_then_openai(monkeypatch):
     monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
     monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
     assert client.check_ai_available() == (True, "OpenAI API available")
-
-
-def test_get_ai_response_routes_to_openai_with_system_message(monkeypatch):
-    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "openai")
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
-
-    captured = {}
-
-    def fake_call_openai(messages, max_tokens):
-        captured["messages"] = messages
-        captured["max_tokens"] = max_tokens
-        return "openai response"
-
-    monkeypatch.setattr(client, "call_openai", fake_call_openai)
-
-    result = client.get_ai_response(
-        user_message="hello",
-        system_prompt="system prompt",
-        max_tokens=321,
-        conversation_history=[{"role": "assistant", "content": "prior"}],
-    )
-
-    assert result == "openai response"
-    assert captured["max_tokens"] == 321
-    assert captured["messages"][0] == {"role": "system", "content": "system prompt"}
-    assert captured["messages"][-1] == {"role": "user", "content": "hello"}
-
-
-def test_get_ai_response_raises_when_no_provider_available(monkeypatch):
-    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "anthropic")
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", False)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", None)
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
-
-    with pytest.raises(RuntimeError, match="No LLM provider available"):
-        client.get_ai_response("hi", "system")
-
-
-@pytest.mark.asyncio
-async def test_get_ai_response_with_tools_openai_conversion_path(monkeypatch):
-    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "openai")
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
-
-    captured = {}
-
-    async def fake_call_openai_with_tools(
-        messages, tools, max_tokens, reasoning_effort=None
-    ):
-        captured["effort"] = reasoning_effort
-        captured["messages"] = messages
-        captured["tools"] = tools
-        captured["max_tokens"] = max_tokens
-        return client.LLMResponse(content="ok")
-
-    monkeypatch.setattr(client, "call_openai_with_tools", fake_call_openai_with_tools)
-
-    response = await client.get_ai_response_with_tools(
-        reasoning_effort="low",
-        messages=[
-            {"role": "user", "content": "hello"},
-            {
-                "role": "assistant",
-                "content": [
-                    {"type": "text", "text": "working"},
-                    {
-                        "type": "tool_use",
-                        "id": "call_1",
-                        "name": "get_dashboard",
-                        "input": {"foo": "bar"},
-                    },
-                ],
-            },
-        ],
-        system_prompt="system",
-        tools=[
-            {
-                "name": "get_dashboard",
-                "description": "dash",
-                "input_schema": {"type": "object", "properties": {}},
-            }
-        ],
-        max_tokens=200,
-    )
-
-    assert captured["effort"] == "low"
-    assert response.content == "ok"
-    assert captured["messages"][0] == {"role": "system", "content": "system"}
-    assert captured["messages"][1]["role"] == "user"
-    assert captured["messages"][2]["role"] == "assistant"
-    assert (
-        captured["messages"][2]["tool_calls"][0]["function"]["name"] == "get_dashboard"
-    )
-    assert captured["tools"][0]["type"] == "function"
-    assert captured["max_tokens"] == 200
-
-
-@pytest.mark.asyncio
-async def test_get_ai_response_with_tools_flattens_system_blocks_for_openai(
-    monkeypatch,
-):
-    """The OpenAI path has no prompt-caching concept, so cache_control blocks
-    built for Anthropic must be flattened into a plain system string."""
-    monkeypatch.setattr(client, "PREFERRED_PROVIDER", "openai")
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", False)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
-
-    captured = {}
-
-    async def fake_call_openai_with_tools(
-        messages, tools, max_tokens, reasoning_effort=None
-    ):
-        captured["effort"] = reasoning_effort
-        captured["messages"] = messages
-        return client.LLMResponse(content="ok")
-
-    monkeypatch.setattr(client, "call_openai_with_tools", fake_call_openai_with_tools)
-
-    system_blocks = [
-        {
-            "type": "text",
-            "text": "static part",
-            "cache_control": {"type": "ephemeral"},
-        },
-        {
-            "type": "text",
-            "text": "dynamic part",
-            "cache_control": {"type": "ephemeral"},
-        },
-    ]
-
-    await client.get_ai_response_with_tools(
-        messages=[{"role": "user", "content": "hello"}],
-        system_prompt=system_blocks,
-        tools=[],
-    )
-
-    assert captured["effort"] is None
-    assert captured["messages"][0] == {
-        "role": "system",
-        "content": "static part\n\ndynamic part",
-    }
 
 
 def test_convert_tools_to_openai_and_messages_to_openai():
@@ -265,274 +111,168 @@ def test_convert_tools_to_openai_and_messages_to_openai():
     assert converted_messages[1]["tool_call_id"] == "t1"
 
 
-def test_build_thinking_kwargs_enabled_uses_adaptive_mode(monkeypatch):
-    monkeypatch.setattr(client, "THINKING_EFFORT", None)
-
-    kwargs = client._build_thinking_kwargs(use_thinking=True)
-
-    assert kwargs == {"thinking": {"type": "adaptive"}}
+CASES = ["anthropic", "openai-responses", "openai-chat"]
+TOOL = {"name": "get_dashboard", "input_schema": {"type": "object", "properties": {}}}
 
 
-def test_build_thinking_kwargs_includes_effort_when_configured(monkeypatch):
-    monkeypatch.setattr(client, "THINKING_EFFORT", "medium")
+@pytest.fixture
+def ask(monkeypatch):
+    """Ask a fake provider, and return its request and the last chunk."""
+    sent: dict = {}
 
-    kwargs = client._build_thinking_kwargs(use_thinking=True)
+    class Stream:
+        def __init__(self, events, final=None):
+            self.events, self.final = events, final
 
-    assert kwargs == {
-        "thinking": {"type": "adaptive"},
-        "output_config": {"effort": "medium"},
-    }
+        async def __aenter__(self):
+            return self
 
+        async def __aexit__(self, *_):
+            return False
 
-def test_build_thinking_kwargs_disabled_is_explicit():
-    kwargs = client._build_thinking_kwargs(use_thinking=False)
+        async def __aiter__(self):
+            for event in self.events:
+                yield event
 
-    assert kwargs == {"thinking": {"type": "disabled"}}
+        async def get_final_message(self):
+            return self.final
 
+    class FakeClient(Stream):
+        def __init__(self, **kwargs):
+            super().__init__([])
+            sent["client"] = kwargs
+            self.messages = SimpleNamespace(stream=self.anthropic)
+            self.responses = SimpleNamespace(create=self.responses_api)
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self.chat_api)
+            )
 
-@pytest.mark.asyncio
-async def test_call_anthropic_with_tools_sends_adaptive_thinking(monkeypatch):
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
+        def anthropic(self, **kwargs):
+            sent.update(kwargs)
+            block = SimpleNamespace(type="text", text="hello")
+            final = SimpleNamespace(content=[block], stop_reason="end_turn", usage=None)
+            return Stream([], final)
+
+        async def responses_api(self, **kwargs):
+            sent.update(kwargs)
+            return Stream(
+                [SimpleNamespace(type="response.output_text.delta", delta="hello")]
+            )
+
+        async def chat_api(self, **kwargs):
+            sent.update(kwargs)
+            delta = SimpleNamespace(content="hello", tool_calls=None)
+            choice = SimpleNamespace(delta=delta, finish_reason="stop")
+            return Stream([SimpleNamespace(choices=[choice], usage=None)])
+
+    fake = SimpleNamespace(AsyncAnthropic=FakeClient, AsyncOpenAI=FakeClient)
+    monkeypatch.setattr(client, "anthropic", fake)
+    monkeypatch.setattr(client, "openai", fake)
+    for name in ("ANTHROPIC", "OPENAI"):
+        monkeypatch.setattr(client, f"{name}_AVAILABLE", True)
+        monkeypatch.setattr(client, f"{name}_API_KEY", "key")
+    monkeypatch.setattr(client, "OPENAI_BASE_URL", "https://api.openai.com/v1")
     monkeypatch.setattr(client, "THINKING_BUDGET", 10000)
+    monkeypatch.setattr(client, "THINKING_EFFORT", None)
+    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "none")
+    monkeypatch.setattr(client, "OPENAI_REASONING_SUMMARY", "auto")
 
-    calls: list[dict] = []
+    def use(case):
+        provider, _, mode = case.partition("-")
+        monkeypatch.setattr(client, "PREFERRED_PROVIDER", provider)
+        mode = {"chat": "chat_completions"}.get(mode, "auto")
+        monkeypatch.setattr(client, "OPENAI_API_MODE", mode)
 
-    class FakeMessages:
-        async def create(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(
-                content=[SimpleNamespace(type="text", text="hello")],
-                stop_reason="end_turn",
-                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
-            )
+    async def stream(case, system="system", tools=(), **config):
+        use(case)
+        chunks = client.stream_ai_response_with_tools(
+            messages=[{"role": "user", "content": "hi"}],
+            system_prompt=system,
+            tools=list(tools),
+            config=client.LLMConfig(**config),
+        )
+        last = [chunk async for chunk in chunks][-1]
+        assert last.response.content == "hello"
+        return sent
 
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            self.messages = FakeMessages()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc_info):
-            return None
-
-    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
-
-    response = await client.call_anthropic_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        system="sys",
-        tools=[],
-    )
-
-    assert response.content == "hello"
-    assert len(calls) == 1
-    assert calls[0]["thinking"] == {"type": "adaptive"}
+    return SimpleNamespace(stream=stream, use=use, sent=sent)
 
 
-@pytest.mark.asyncio
-async def test_call_anthropic_with_tools_disables_thinking_when_requested(monkeypatch):
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
-
-    calls: list[dict] = []
-
-    class FakeMessages:
-        async def create(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(
-                content=[SimpleNamespace(type="text", text="hello")],
-                stop_reason="end_turn",
-                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
-            )
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            self.messages = FakeMessages()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc_info):
-            return None
-
-    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
-
-    await client.call_anthropic_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        system="sys",
-        tools=[],
-        enable_thinking=False,
-    )
-
-    assert calls[0]["thinking"] == {"type": "disabled"}
+@pytest.mark.parametrize("case", CASES)
+async def test_a_single_answer_uses_the_stream_of_the_chat(ask, case):
+    """Takeaways and the debrief: one question, no tools and no extra thinking."""
+    ask.use(case)
+    answer = await client.get_ai_response("question", "system", max_tokens=321)
+    assert answer == "hello"
+    sent = ask.sent
+    limit = sent.get("max_tokens") or sent.get("max_output_tokens")
+    assert (limit or sent["max_completion_tokens"]) == 321
+    assert "question" in str(sent.get("messages") or sent["input"])
+    assert "system" in str(sent)
+    # OpenAI models keep their own default, as "none" is refused by some of them.
+    assert not {"tools", "reasoning", "reasoning_effort"} & set(sent)
+    if case == "anthropic":
+        assert sent["thinking"] == {"type": "disabled"}
 
 
-@pytest.mark.asyncio
-async def test_call_anthropic_with_tools_passes_system_blocks_through_unchanged(
-    monkeypatch,
-):
-    """cache_control-tagged system blocks (from get_agent_system_blocks) must
-    reach messages.create() byte-for-byte, or Anthropic's prompt cache never
-    engages."""
-    monkeypatch.setattr(client, "ANTHROPIC_AVAILABLE", True)
-    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", "key")
-    monkeypatch.setattr(client, "ANTHROPIC_MODEL", "claude-sonnet-5")
+async def test_a_single_answer_needs_a_provider(ask, monkeypatch):
+    monkeypatch.setattr(client, "OPENAI_API_KEY", None)
+    monkeypatch.setattr(client, "ANTHROPIC_API_KEY", None)
+    with pytest.raises(RuntimeError, match="No LLM provider available"):
+        await client.get_ai_response("hi", "system")
 
-    calls: list[dict] = []
 
-    class FakeMessages:
-        async def create(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(
-                content=[SimpleNamespace(type="text", text="hello")],
-                stop_reason="end_turn",
-                usage=SimpleNamespace(input_tokens=5, output_tokens=5),
-            )
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            self.messages = FakeMessages()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc_info):
-            return None
-
-    monkeypatch.setattr(client.anthropic, "AsyncAnthropic", FakeClient)
-
-    system_blocks = [
-        {"type": "text", "text": "static", "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": "dynamic", "cache_control": {"type": "ephemeral"}},
+async def test_system_blocks_keep_their_cache_marks_only_for_anthropic(ask):
+    """Anthropic's prompt cache needs the blocks as they are. OpenAI has no marks."""
+    mark = {"type": "ephemeral"}
+    blocks = [
+        {"type": "text", "text": "static", "cache_control": mark},
+        {"type": "text", "text": "dynamic", "cache_control": mark},
     ]
-
-    await client.call_anthropic_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        system=system_blocks,
-        tools=[],
-    )
-
-    assert calls[0]["system"] == system_blocks
+    assert (await ask.stream("anthropic", blocks))["system"] == blocks
+    sent = await ask.stream("openai-responses", blocks)
+    assert sent["instructions"] == "static\n\ndynamic"
+    sent = await ask.stream("openai-chat", blocks)
+    assert sent["messages"][0] == {"role": "system", "content": "static\n\ndynamic"}
 
 
-def _make_fake_openai(monkeypatch, calls: list[dict]) -> None:
-    """Route openai.AsyncOpenAI() to a fake capturing chat.completions.create kwargs."""
-
-    class FakeCompletions:
-        async def create(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(content="ok", tool_calls=None),
-                        finish_reason="stop",
-                    )
-                ],
-                usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2),
-            )
-
-    class FakeChat:
-        completions = FakeCompletions()
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            self.chat = FakeChat()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc_info):
-            return None
-
-    monkeypatch.setattr(client.openai, "AsyncOpenAI", FakeClient)
+async def test_anthropic_thinks_unless_it_is_turned_off(ask):
+    sent = await ask.stream("anthropic")
+    assert (sent["thinking"], sent["max_tokens"]) == ({"type": "adaptive"}, 14096)
+    assert "output_config" not in sent
+    sent = await ask.stream("anthropic", thinking_effort="medium")
+    assert sent["output_config"] == {"effort": "medium"}
+    for off in ({"enable_thinking": False}, {"thinking_budget": 0}):
+        sent = await ask.stream("anthropic", **off)
+        assert (sent["thinking"], sent["max_tokens"]) == ({"type": "disabled"}, 4096)
 
 
-OPENAI_TEST_TOOLS = [
-    {"type": "function", "function": {"name": "get_dashboard", "parameters": {}}}
-]
+async def test_openai_chat_sends_the_effort_only_with_tools(ask):
+    """Reasoning models refuse a tool call in this API without an explicit effort."""
+    sent = await ask.stream("openai-chat", tools=[TOOL])
+    assert sent["reasoning_effort"] == "none"
+    assert sent["tools"][0]["type"] == "function"
+    config = {"openai_reasoning_effort": "low"}
+    sent = await ask.stream("openai-chat", tools=[TOOL], **config)
+    assert sent["reasoning_effort"] == "low"
 
 
-@pytest.mark.asyncio
-async def test_call_openai_with_tools_sends_reasoning_effort_none_by_default(
-    monkeypatch,
-):
-    """Latest reasoning models (e.g. gpt-5.6-luna) 400 on /v1/chat/completions
-    when function tools are combined with their server-side default
-    reasoning_effort. The API's own error message prescribes explicitly
-    sending reasoning_effort='none', so the client must do that by default."""
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "none")
-
-    calls: list[dict] = []
-    _make_fake_openai(monkeypatch, calls)
-
-    await client.call_openai_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        tools=OPENAI_TEST_TOOLS,
-    )
-
-    assert calls[0]["reasoning_effort"] == "none"
+@pytest.mark.parametrize("case", ["openai-responses", "openai-chat"])
+async def test_openai_effort_off_sends_no_setting(ask, case):
+    """Older models refuse a request with a setting that they do not know."""
+    sent = await ask.stream(case, tools=[TOOL], openai_reasoning_effort="off")
+    assert not {"reasoning", "reasoning_effort"} & set(sent)
 
 
-@pytest.mark.asyncio
-async def test_call_openai_with_tools_reasoning_effort_is_configurable(monkeypatch):
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "low")
-
-    calls: list[dict] = []
-    _make_fake_openai(monkeypatch, calls)
-
-    await client.call_openai_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        tools=OPENAI_TEST_TOOLS,
-    )
-
-    assert calls[0]["reasoning_effort"] == "low"
+async def test_openai_chat_without_tools_keeps_the_default_of_the_model(ask):
+    assert "reasoning_effort" not in await ask.stream("openai-chat")
 
 
-@pytest.mark.asyncio
-async def test_call_openai_with_tools_omits_reasoning_effort_when_off(monkeypatch):
-    """'off' must omit the parameter entirely, for older models that reject
-    unknown request fields."""
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "off")
-
-    calls: list[dict] = []
-    _make_fake_openai(monkeypatch, calls)
-
-    await client.call_openai_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        tools=OPENAI_TEST_TOOLS,
-    )
-
-    assert "reasoning_effort" not in calls[0]
-
-
-@pytest.mark.asyncio
-async def test_call_openai_with_tools_omits_reasoning_effort_without_tools(
-    monkeypatch,
-):
-    """The 400 only triggers with function tools attached; tool-less calls
-    should keep the model's server-side default reasoning behavior."""
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "key")
-    monkeypatch.setattr(client, "OPENAI_REASONING_EFFORT", "none")
-
-    calls: list[dict] = []
-    _make_fake_openai(monkeypatch, calls)
-
-    await client.call_openai_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        tools=[],
-    )
-
-    assert "reasoning_effort" not in calls[0]
+async def test_openai_uses_the_configured_address(ask, monkeypatch):
+    monkeypatch.setattr(client, "OPENAI_BASE_URL", "https://proxy.example.com/v1")
+    sent = await ask.stream("openai-responses")
+    assert sent["client"]["base_url"] == "https://proxy.example.com/v1"
+    assert "messages" in sent  # an address of another company gets the chat API
 
 
 def _count_cache_control_markers(messages: list[dict]) -> int:
@@ -654,61 +394,11 @@ def test_with_single_cache_breakpoint_never_accumulates_across_simulated_tool_lo
     assert _count_cache_control_markers(final) == 1
 
 
-def test_format_tool_result_helpers():
+def test_format_tool_results_for_the_next_message():
     results = [
-        client.ToolResult(tool_use_id="x1", content="ok", is_error=False),
-        client.ToolResult(tool_use_id="x2", content="boom", is_error=True),
+        ToolResult(tool_use_id="x1", content="ok", is_error=False),
+        ToolResult(tool_use_id="x2", content="boom", is_error=True),
     ]
-
-    anthropic = client.format_tool_result_for_anthropic(results)
-    assert anthropic[0]["type"] == "tool_result"
-    assert anthropic[1]["is_error"] is True
-
-    openai = client.format_tool_result_for_openai(results)
-    assert openai == [
-        {"role": "tool", "tool_call_id": "x1", "content": "ok"},
-        {"role": "tool", "tool_call_id": "x2", "content": "boom"},
-    ]
-
-
-@pytest.mark.asyncio
-async def test_call_openai_with_tools_passes_configured_base_url(monkeypatch):
-    """Regression: call_openai_with_tools must honor OPENAI_BASE_URL like call_openai."""
-    captured: dict = {}
-
-    class FakeCompletions:
-        async def create(self, **kwargs):
-            return SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(content="ok", tool_calls=None),
-                        finish_reason="stop",
-                    )
-                ],
-                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
-            )
-
-    class FakeOpenAI:
-        def __init__(self, *, api_key=None, base_url=None):
-            captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            self.chat = SimpleNamespace(completions=FakeCompletions())
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc_info):
-            return None
-
-    monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
-    monkeypatch.setattr(client, "OPENAI_API_KEY", "test-key")
-    monkeypatch.setattr(client, "OPENAI_BASE_URL", "https://proxy.example.com/v1")
-    monkeypatch.setattr(client, "openai", SimpleNamespace(AsyncOpenAI=FakeOpenAI))
-
-    resp = await client.call_openai_with_tools(
-        messages=[{"role": "user", "content": "hi"}],
-        tools=[],
-    )
-
-    assert resp.content == "ok"
-    assert captured["base_url"] == "https://proxy.example.com/v1"
+    blocks = format_tool_result_for_anthropic(results)
+    assert blocks[0]["type"] == "tool_result"
+    assert blocks[1]["is_error"] is True

@@ -91,7 +91,7 @@ def get_logger(name: str) -> logging.Logger:
     """Get a logger for a specific module.
 
     Args:
-        name: Module name (e.g., "tools.consolidated", "agent.sdk_agent")
+        name: Module name (e.g., "tools.session_quest", "agent.sdk_agent")
 
     Returns:
         Logger instance
@@ -124,10 +124,6 @@ class ToolLogger:
         """Log tool execution error."""
         duration = self._get_duration()
         self.logger.error(f"FAIL | {duration}ms | {error_msg}", exc_info=exc)
-
-    def hook_executed(self, hook_name: str, result: str = "") -> None:
-        """Log hook execution within a tool."""
-        self.logger.debug(f"HOOK | {hook_name} | {result}")
 
     def _get_duration(self) -> int:
         """Get execution duration in milliseconds."""

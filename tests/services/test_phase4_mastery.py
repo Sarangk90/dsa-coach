@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 
+from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.ai.student_context import _format_current_session, build_student_context
 from dsa_coach.api.app import create_app
+from dsa_coach.services import takeaway_service
 from dsa_coach.services.dashboard_service import (
     get_dashboard_summary,
     get_pattern_roadmap,
@@ -88,6 +91,33 @@ def test_pattern_drill_returns_unlabeled_snippets_with_valid_choices():
         assert item["correct_pattern_id"] in choice_ids
         assert item["signal_explanation"]
         assert item["prompt_snippet"]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_takeaways_come_from_the_coach(tmp_path: Path, monkeypatch, failure):
+    """The coach writes the takeaways. If the call fails, the text rules do."""
+    asked = []
+
+    async def stream(**kwargs):
+        asked.append(kwargs)
+        if failure:
+            raise RuntimeError("no network")
+        items = [{"takeaway": "Shrink while valid.", "pitfall": None}]
+        response = LLMResponse(content=json.dumps({"items": items}))
+        yield StreamChunk(type="response_complete", response=response)
+
+    monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+    monkeypatch.setattr(takeaway_service, "check_ai_available", lambda: (True, ""))
+    async with Database(tmp_path / "takeaways.db") as db:
+        session = await db.create_session(current_pattern="sliding_window")
+        await db.add_message(session.id, "user", "When does the left side move?")
+        await db.add_message(session.id, "assistant", "Key invariant: stay valid.")
+        saved = await extract_session_takeaways(db, "default", session.id)
+    expected = "Key invariant: stay valid." if failure else "Shrink while valid."
+    assert [t["takeaway"] for t in saved["takeaways"]] == [expected]
+    [call] = asked
+    assert "When does the left side move?" in str(call["messages"])
+    assert (call["max_tokens"], call["tools"]) == (400, [])
 
 
 @pytest.mark.asyncio

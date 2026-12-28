@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { api, ConflictError } from "../../api/client";
+import { api, ConflictError, isRemote } from "../../api/client";
 import type {
   AttemptView,
   CurriculumSource,
@@ -170,11 +170,22 @@ export function CodeDrawer({
   };
   // Blank Slate in practice survives a reload until the learner views or saves the file.
   const blankKey = "blank-slate." + questId;
-  const rememberBlank = (on: boolean) => {
+  // Text that was changed after the last saved run. The server has the run itself.
+  const blankTextKey = "blank-text." + questId;
+  const rememberBlank = (on: boolean, text: string | null = null) => {
     try {
       if (on) localStorage.setItem(blankKey, "1");
       else localStorage.removeItem(blankKey);
+      if (on && text !== null) localStorage.setItem(blankTextKey, text);
+      else localStorage.removeItem(blankTextKey);
     } catch {}
+  };
+  const blankText = () => {
+    try {
+      return localStorage.getItem(blankTextKey);
+    } catch {
+      return null;
+    }
   };
   const wasBlank = () => {
     try {
@@ -350,7 +361,8 @@ export function CodeDrawer({
           ? null
           : await openAttempt(!(reload ? startBlankForRecall : coldSlate));
         if (cancelled) return;
-        const unfinished = opened && (resumeBlank || !opened.coded) ? opened.draft_code : null;
+        const lastRun = opened && (resumeBlank || !opened.coded) ? opened.draft_code : null;
+        const unfinished = (resumeBlank ? blankText() : null) ?? lastRun;
         if (reload) {
           setColdSlate(startBlankForRecall);
           if (!attempt || switchedQuest)
@@ -417,7 +429,8 @@ export function CodeDrawer({
     }
     reopenOnNewDay();
     if (coldSlate) {
-      // Cold Recall Slate stays in-memory so you never overwrite your saved reference file accidentally.
+      // Cold Recall Slate stays in this browser so you never overwrite your saved reference file accidentally.
+      if (mode !== "reviewing" && mode !== "simulating") rememberBlank(true, nextCode);
       return;
     }
     dirtyCodeRef.current = nextCode;
@@ -430,7 +443,7 @@ export function CodeDrawer({
   };
 
   const handleRunTests = async (trace = false) => {
-    if (running || !editorText.trim()) return;
+    if (isRemote() || running || !editorText.trim()) return;
     setReplay(false);
     setRunning(true);
     try {
@@ -450,6 +463,7 @@ export function CodeDrawer({
         onNotify("This run was not saved. Run again to save it.", "error");
       }
       if (snapshot !== revision.current || questId !== questIdRef.current) return;
+      if (coldSlate && res.evidence === "saved" && wasBlank()) rememberBlank(true);
       setRunResult(res);
       setReplay(Boolean(res.trace));
       if (trace && !res.trace && !res.stderr)
@@ -477,7 +491,7 @@ export function CodeDrawer({
     if (finished?.status !== "recorded" || attempt || !attemptRef.current) return;
     // The coach can finish one problem and open another in the same step.
     if (loadedQuestIdRef.current !== questId) return;
-    rememberBlank(false);
+    if (blankText() === null) rememberBlank(false);
     void openAttempt(!coldSlate);
   }, [finished]);
   const showSolution = async () => {
@@ -490,6 +504,7 @@ export function CodeDrawer({
 
   if (!open) return null;
 
+  const remote = isRemote();
   const showTabs = Boolean(visualTrace || runResult?.trace);
   const showingReplay = activeTab === "code" && replay && !!runResult?.trace;
 
@@ -655,7 +670,7 @@ export function CodeDrawer({
                     : "Run a script here · Saved in this tab"}
                 </span>
               </div>
-              {activeId && (
+              {!remote && activeId && (
                 <button
                   type="button"
                   disabled={loading || !solution || !editorText.trim()}
@@ -720,7 +735,7 @@ export function CodeDrawer({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {attempt && (
+                    {!remote && attempt && (
                       <button
                         className="text-xs"
                         title="Your last run is saved. Your saved solution is unchanged."
@@ -733,7 +748,10 @@ export function CodeDrawer({
                         Tab draft · Discard
                       </button>
                     )}
-                    {!attempt && solution?.starter_code && !solution.has_saved_solution && (
+                    {!remote &&
+                      !attempt &&
+                      solution?.starter_code &&
+                      !solution.has_saved_solution && (
                       <button
                         type="button"
                         className="studio-visualize"
@@ -750,7 +768,7 @@ export function CodeDrawer({
                         Load starter
                       </button>
                     )}
-                    {solution?.has_saved_solution && solution?.starter_code && (
+                    {!remote && solution?.has_saved_solution && solution?.starter_code && (
                       <>
                         {coldSlate ? (
                           <>
@@ -846,7 +864,7 @@ export function CodeDrawer({
                 {solution?.problem_summary && (
                   <div
                     data-testid="problem-statement-panel"
-                    className="rounded-lg border px-3 py-2"
+                    className="problem-statement rounded-lg border px-3 py-2"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-hairline)",
@@ -962,6 +980,7 @@ export function CodeDrawer({
             ) : (
               <PythonCodeEditor
                 enableRemoteCompletions={mode !== "simulating"}
+                readOnly={remote}
                 key={inScratch ? "scratch" : "solution"}
                 value={editorText}
                 onChange={inScratch ? updateScratch : handleCodeChange}
@@ -973,7 +992,7 @@ export function CodeDrawer({
           {/* Test Run Output Tray */}
           {runResult && (
             <div
-              className="studio-feedback max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
+              className="studio-feedback run-output max-h-56 overflow-y-auto scroll-contain border-t px-4 py-2.5 space-y-2 text-[0.78rem]"
               style={{
                 backgroundColor: "var(--bg-subtle)",
                 borderColor: "var(--border-hairline)",
@@ -1108,29 +1127,47 @@ export function CodeDrawer({
             }}
           >
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                title="Run locally (⌘ / Ctrl + Enter)"
-                onClick={() => void handleRunTests()}
-                disabled={running || !editorText.trim()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--action)",
-                  color: "var(--accent-text)",
-                }}
-              >
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                {running ? "Running…" : "Run"}
-              </button>
-              <button
-                type="button"
-                className="studio-visualize"
-                disabled={running || !editorText.trim()}
-                onClick={() => (runResult?.trace ? setReplay(true) : void handleRunTests(true))}
-              >
-                <Workflow size={15} aria-hidden />
-                {runResult?.trace ? "View replay" : "Run & visualize"}
-              </button>
+              {remote ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer"
+                    style={{ backgroundColor: "var(--action)", color: "var(--accent-text)" }}
+                  >
+                    Explain it to the coach
+                  </button>
+                  <span className="text-[0.74rem]" style={{ color: "var(--text-muted)" }}>
+                    Reading only here. Code on your computer.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    title="Run locally (⌘ / Ctrl + Enter)"
+                    onClick={() => void handleRunTests()}
+                    disabled={running || !editorText.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[0.78rem] font-medium cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--action)",
+                      color: "var(--accent-text)",
+                    }}
+                  >
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    {running ? "Running…" : "Run"}
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-visualize"
+                    disabled={running || !editorText.trim()}
+                    onClick={() => (runResult?.trace ? setReplay(true) : void handleRunTests(true))}
+                  >
+                    <Workflow size={15} aria-hidden />
+                    {runResult?.trace ? "View replay" : "Run & visualize"}
+                  </button>
+                </>
+              )}
               {attempt && (
                 <button
                   className="studio-visualize"

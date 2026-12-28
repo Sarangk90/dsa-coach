@@ -61,7 +61,7 @@ async def test_proactive_opening_shows_titles_without_pattern_names_and_adapts(
                 success=True,
                 event_date=now - timedelta(days=1),
             )
-        agent = SDKCoachAgent(db=db, allow_browser=False)
+        agent = SDKCoachAgent(db=db)
         await agent.initialize()
         briefing = await agent.get_daily_briefing()
 
@@ -92,7 +92,7 @@ async def test_proactive_opening_shows_titles_without_pattern_names_and_adapts(
                     peak_stability_days=2.0,
                 )
             )
-        agent2 = SDKCoachAgent(db=db, allow_browser=False)
+        agent2 = SDKCoachAgent(db=db)
         await agent2.initialize()
         briefing2 = await agent2.get_daily_briefing()
 
@@ -244,7 +244,7 @@ async def test_run_stream_emits_rep_logged_payload_on_record_review_tool(
         )
         if has_evidence:
             await prove(db)
-        agent = SDKCoachAgent(db=db, allow_browser=False)
+        agent = SDKCoachAgent(db=db)
         await agent.initialize()
         await agent.set_mode(
             SessionMode.REVIEWING,

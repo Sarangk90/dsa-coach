@@ -35,9 +35,7 @@ class _FakeAnthropicStream:
 
 @pytest.mark.parametrize("workspace_id", [None, "workspace-test"])
 @pytest.mark.asyncio
-async def test_anthropic_workspace_header_on_all_request_paths(
-    monkeypatch, workspace_id
-):
+async def test_anthropic_workspace_header(monkeypatch, workspace_id):
     if workspace_id is None:
         monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID", raising=False)
     else:
@@ -53,21 +51,12 @@ async def test_anthropic_workspace_header_on_all_request_paths(
         usage=SimpleNamespace(input_tokens=1, output_tokens=1),
     )
 
-    class SyncClient:
-        def __init__(self, **kwargs):
-            constructors.append(kwargs)
-            self.messages = SimpleNamespace(create=lambda **_: response)
-
     class AsyncClient:
         def __init__(self, **kwargs):
             constructors.append(kwargs)
             self.messages = SimpleNamespace(
-                create=self.create,
                 stream=lambda **_: _FakeAnthropicStream([], response),
             )
-
-        async def create(self, **kwargs):
-            return response
 
         async def __aenter__(self):
             return self
@@ -78,20 +67,12 @@ async def test_anthropic_workspace_header_on_all_request_paths(
     monkeypatch.setattr(
         client,
         "anthropic",
-        SimpleNamespace(Anthropic=SyncClient, AsyncAnthropic=AsyncClient),
+        SimpleNamespace(AsyncAnthropic=AsyncClient),
     )
-    messages = [{"role": "user", "content": "hi"}]
-    client.call_anthropic(messages, "system")
-    client.get_ai_response_with_usage("hi", "system")
-    await client.call_anthropic_with_tools(messages, "system", [])
-    _ = [
-        chunk
-        async for chunk in client.stream_anthropic_with_tools(messages, "system", [])
-    ]
+    await client.get_ai_response("hi", "system")
 
     expected = {"anthropic-workspace-id": workspace_id} if workspace_id else None
-    assert len(constructors) == 4
-    assert all(kwargs.get("default_headers") == expected for kwargs in constructors)
+    assert [kwargs["default_headers"] for kwargs in constructors] == [expected]
 
 
 @pytest.mark.asyncio
@@ -165,11 +146,11 @@ async def test_stream_anthropic_with_tools_yields_deltas_and_preserves_signature
 
     chunks = [
         chunk
-        async for chunk in client.stream_anthropic_with_tools(
+        async for chunk in client.stream_ai_response_with_tools(
             messages=[{"role": "user", "content": "Help me with sliding window"}],
-            system="You are a Socratic coach.",
+            system_prompt="You are a Socratic coach.",
             tools=[{"name": "get_dashboard", "description": "d", "input_schema": {}}],
-            enable_thinking=True,
+            config=client.LLMConfig(provider="anthropic", enable_thinking=True),
         )
     ]
 
@@ -282,9 +263,15 @@ async def test_stream_openai_with_tools_assembles_fragmented_tool_calls_and_usag
 
     chunks = [
         chunk
-        async for chunk in client.stream_openai_with_tools(
+        async for chunk in client.stream_ai_response_with_tools(
             messages=[{"role": "user", "content": "Start quest"}],
-            tools=[{"type": "function", "function": {"name": "start_quest"}}],
+            system_prompt="You are a Socratic coach.",
+            tools=[{"name": "start_quest"}],
+            config=client.LLMConfig(
+                provider="openai",
+                openai_api_mode="chat_completions",
+                openai_reasoning_effort="none",
+            ),
         )
     ]
 
