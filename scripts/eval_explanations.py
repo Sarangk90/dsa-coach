@@ -126,7 +126,7 @@ async def _turn(agent: SDKCoachAgent, message: str, run: Run) -> Turn:
     run.conversation.append({"role": "user", "content": message})
     turn = Turn()
     rounds, previous = 0, ""
-    async for event in agent.run_stream(message, config=client.LLMConfig.from_env()):
+    async for event in agent.run_stream(message, config=client.LLMConfig()):
         if event.type == "error":
             raise RuntimeError(event.data["message"])
         if event.type == "tool_start":

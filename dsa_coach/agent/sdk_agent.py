@@ -23,6 +23,8 @@ from ..ai.client import (
     active_provider,
     teaching_config,
 )
+from ..ai.formatting import ToolResult as LLMToolResult
+from ..ai.formatting import format_tool_result_for_anthropic
 from ..ai.prompts import build_student_context, get_agent_system_blocks
 from ..ai.skill_router import select_skills
 from ..ai.tracing import traced_turn
@@ -445,10 +447,7 @@ class SDKCoachAgent:
         cancel_event: asyncio.Event | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
         """Stream a coaching turn with incremental thinking/text deltas and tool events."""
-        from ..ai.client import (
-            format_tool_result_for_anthropic,
-            stream_ai_response_with_tools,
-        )
+        from ..ai.client import stream_ai_response_with_tools
 
         resolved_turn_id = turn_id or str(uuid.uuid4())
         current_session = getattr(self.session, "session", None)
@@ -780,8 +779,6 @@ class SDKCoachAgent:
         self, tool_calls: list, *, turn_id: str | None = None
     ) -> tuple[list, list[dict], list[ToolResult]]:
         """Execute tool calls with workflow hooks and return raw ToolResults too."""
-        from ..ai.client import ToolResult as LLMToolResult
-
         results = []
         errors_for_ui = []
         raw_results: list[ToolResult] = []

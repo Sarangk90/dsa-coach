@@ -1,7 +1,9 @@
+import json
 from datetime import datetime, timedelta
 
 import pytest
 
+from dsa_coach.ai.client import LLMResponse, StreamChunk
 from dsa_coach.services.practice import review
 from dsa_coach.tools.progress_review import record_review
 from tests.attempt_helpers import prove
@@ -112,6 +114,29 @@ async def test_mock_freezes_and_masks(studio):
     a = (await c.post(path + "/mock/finish", json={})).json()["metadata"]
     assert a["assisted"] and a["debrief"]["signal"] == "Insufficient evidence"
     assert a == (await c.post(path + "/mock/finish", json={})).json()["metadata"]
+
+
+async def test_the_debrief_comes_from_the_coach(studio, monkeypatch):
+    c, db = studio
+    sid = (await c.post("sessions", json={"mode": "simulating"})).json()["id"]
+    for text in ("Ready", "I keep a map of the numbers that I saw."):
+        await db.add_message(sid, "user", text)
+    parts = ("clarification", "reasoning", "implementation", "testing", "focus")
+    debrief = {"signal": "Hire", **dict.fromkeys(parts, "Clear.")}
+    replies, asked = ["not json", json.dumps(debrief)], []
+
+    async def stream(**kwargs):
+        asked.append(kwargs)
+        response = LLMResponse(content=replies.pop(0))
+        yield StreamChunk(type="response_complete", response=response)
+
+    monkeypatch.setattr("dsa_coach.ai.client.stream_ai_response_with_tools", stream)
+    path = f"sessions/{sid}/mock/finish"
+    assert (await c.post(path, json={})).status_code == 503
+    saved = (await c.post(path, json={})).json()["metadata"]
+    assert saved["debrief"] == debrief
+    assert "map of the numbers" in str(asked[1]["messages"])
+    assert asked[1]["tools"] == []
 
 
 @pytest.mark.asyncio

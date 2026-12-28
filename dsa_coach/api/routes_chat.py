@@ -448,7 +448,7 @@ async def stream_chat_turn(
         raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
 
     turn_id = payload.turn_id or str(uuid.uuid4())
-    llm_config = LLMConfig.from_env()
+    llm_config = LLMConfig()
     if payload.enable_thinking is not None:
         llm_config.enable_thinking = payload.enable_thinking
 

@@ -256,8 +256,8 @@ async def test_stream_ai_response_auto_routes_custom_base_url_to_chat_completion
     monkeypatch.setattr(client, "OPENAI_AVAILABLE", True)
     monkeypatch.setattr(client, "OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(client, "OPENAI_API_MODE", "auto")
-    monkeypatch.setattr(client, "stream_openai_with_tools", _fake_chat)
-    monkeypatch.setattr(client, "stream_openai_responses_with_tools", _fake_responses)
+    monkeypatch.setattr(client, "_stream_openai_chat", _fake_chat)
+    monkeypatch.setattr(client, "_stream_openai_responses", _fake_responses)
 
     # Standard OpenAI URL -> responses
     chunks_openai = [

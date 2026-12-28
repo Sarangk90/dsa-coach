@@ -284,15 +284,3 @@ def format_tool_result_for_anthropic(tool_results: list[ToolResult]) -> list[dic
         }
         for result in tool_results
     ]
-
-
-def format_tool_result_for_openai(tool_results: list[ToolResult]) -> list[dict]:
-    """Format tool results for OpenAI API."""
-    return [
-        {
-            "role": "tool",
-            "tool_call_id": result.tool_use_id,
-            "content": result.content,
-        }
-        for result in tool_results
-    ]
